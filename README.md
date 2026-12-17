@@ -2,7 +2,21 @@
 
 A PipeWire-native modular audio patchbay, plugin host and effects rack manager for Linux.
 
-**M0 implements read-only inventory only.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
+**M1 Slice 1 adds an optional read-only Wayland graph to the M0 inventory CLI.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
+
+## View your desktop graph
+
+From the repository root in your normal Wayland session, run
+
+```sh
+cargo run --locked --features gui -- --remote "$XDG_RUNTIME_DIR/pipewire-0" --gui
+```
+
+This selects the usual desktop PipeWire socket explicitly. For a custom runtime, substitute the absolute socket path. No fixture, elevated privileges or changes to your running audio setup are needed. The optional GUI uses Wayland and OpenGL/EGL. The first build also compiles the windowing and graphics dependencies.
+
+Hover over a node, port or device for full details. Inputs are on the left and outputs on the right. Round pins represent audio. Square pins carry a type label. Filled pins have observed links. Wire colour follows the output channel for active links. Other states have text labels. Device numbers refer to the strip at the bottom. If the server disconnects, Shoal dims the last confirmed view. Use **Retry** or **R** to reconnect to the same socket. Close the window normally to quit.
+
+The overview fits the full graph automatically. Long names and very dense graphs can be hard to read at small window sizes. Try a maximized window. Navigation, selection and patching are outside this slice. See the [M1 specification](docs/milestones/M1.md) and [Slice 1 results and screenshots](docs/reports/M1-slice-1.md).
 
 ## Build and test
 
@@ -26,9 +40,10 @@ In **terminal 1**, run this from the repository root and leave it running.
 ./scripts/start-fixture
 ```
 
-The starter checks the same synthetic graph as M0 and prints a block of commands. In **terminal 2**, also at the repository root, copy the printed `export SHOAL_TEST_SOCKET=...` line. Then take a snapshot or watch for changes.
+The starter checks the same synthetic graph as M0 and prints a block of commands. In **terminal 2**, also at the repository root, copy the printed `export SHOAL_TEST_SOCKET=...` line. Then open the graphical view, take a snapshot or watch for changes.
 
 ```sh
+cargo run --locked --features gui -- --remote "$SHOAL_TEST_SOCKET" --gui
 cargo run --locked -- --remote "$SHOAL_TEST_SOCKET"
 cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60
 ```
@@ -36,6 +51,7 @@ cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60
 For a shorter node list with optional `jq`, run
 
 ```sh
+cargo run --locked --features gui -- --remote "$SHOAL_TEST_SOCKET" --gui
 cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" |
   jq '.objects[] | select(.type == "Node") | {id, name, class, state}'
 ```

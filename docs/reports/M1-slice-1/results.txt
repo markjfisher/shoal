@@ -1,0 +1,32 @@
+cold ms [192.637, 156.742, 152.994, 152.191, 153.136, 156.476, 150.721, 152.695, 150.933, 149.963]
+overview 1 2
+detail 1 2
+arrival 1 7
+watch revision/ms [(4, 98.71), (7, 85.827), (8, 10.933), (9, 19.343), (10, 10.08)]
+watch revision/ms [(12, 10.058), (15, 31.556), (16, 20.619), (17, 17.867), (18, 9.188)]
+watch revision/ms [(20, 9.828), (23, 33.408), (24, 21.11), (25, 18.142), (26, 9.659)]
+watch revision/ms [(28, 10.05), (30, 17.229), (31, 9.481), (32, 19.038), (33, 10.291)]
+watch revision/ms [(35, 10.64), (37, 19.692), (38, 10.073), (39, 17.612), (40, 9.832)]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+incomplete ms 20.536
+incomplete 1 41
+hardware 1 44
+paused seconds 2.0001 worker revision delta 53 resume ms 8.513 loss False
+paused seconds 2.0001 worker revision delta 54 resume ms 21.027 loss True
+disconnected 1 151
+reconnect 2 ms 152.932
+disconnect ms 18.402
+reconnect 3 ms 153.263
+disconnect ms 19.059
+reconnect 4 ms 152.042
+[
+  {
+    "success": true
+  }
+]
+large 4 2
+silent established connection ms 4557.583
+missing socket ms 84.688
+syncing ms 82.909
+silent socket ms 4063.661
+PASS Counter({'optional SPA params': 178})
