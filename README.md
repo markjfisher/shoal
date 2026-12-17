@@ -18,6 +18,32 @@ python tests/m0/check.py
 
 The last command builds a disposable server, verifies its private socket and process identity, creates synthetic topology, runs the CLI and reference tools against that server, then tears it down. No desktop audio session is needed. Only the fixture controller changes the private graph.
 
+## Try Shoal with a private server
+
+In **terminal 1**, run this from the repository root and leave it running.
+
+```sh
+./scripts/start-fixture
+```
+
+The starter checks the same synthetic graph as M0 and prints a block of commands. In **terminal 2**, also at the repository root, copy the printed `export SHOAL_TEST_SOCKET=...` line. Then take a snapshot or watch for changes.
+
+```sh
+cargo run --locked -- --remote "$SHOAL_TEST_SOCKET"
+cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60
+```
+
+For a shorter node list with optional `jq`, run
+
+```sh
+cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" |
+  jq '.objects[] | select(.type == "Node") | {id, name, class, state}'
+```
+
+The private Unix socket needs no TCP port. The fixture starts with 1 device, 22 nodes, 87 ports and 16 links. It stays still until something changes, so watch can print just the initial snapshot. The starter skips the automated suite and its deliberate server failure.
+
+Stop the watch first, then press **Ctrl+C in terminal 1** to remove the server and temporary files. A running watch will report connection loss if you stop the server first. Copy the new export each time you restart. The variable only affects commands that explicitly use it.
+
 ## Inventory CLI
 
 For an isolated server, supply the absolute Unix socket path explicitly. The CLI has no implicit default or reconnect. Example invocations assume the test server is already running and `SHOAL_TEST_SOCKET` names its socket.

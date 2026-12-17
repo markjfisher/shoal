@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Keep the isolated M0 topology running for manual testing."""
+
+import argparse
+from contextlib import ExitStack
+from pathlib import Path
+import runpy
+import shlex
+import signal
+
+
+def stop(signum, frame):
+    # Unwind the fixture's ExitStack on terminal close and normal termination.
+    raise SystemExit(0)
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    if not __debug__:
+        raise SystemExit("The fixture requires Python assertions. Disable PYTHONOPTIMIZE.")
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+
+    # Load the test helpers without running the acceptance suite or its kill test.
+    repo = Path(__file__).resolve().parents[1]
+    m0 = runpy.run_path(str(repo / "tests/m0/check.py"))
+    remote = m0["REMOTE"]
+    with ExitStack() as stack:
+        server, _, run, _, dump, root, _, _ = m0["fixture"](stack)
+        for pair in m0["PAIRS"]:
+            run("pw-link", "-r", remote, *pair)
+        m0["manifest"](m0["normalize"](dump()), 0)
+
+        print(
+            "Private PipeWire fixture ready. Keep this terminal open. Ctrl+C stops it.\n"
+            "In another terminal at the repository root, run\n\n"
+            f"export SHOAL_TEST_SOCKET={shlex.quote(str(root / remote))}\n"
+            'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET"\n'
+            'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60',
+            flush=True,
+        )
+        status = server.wait()
+        raise SystemExit(f"Fixture server exited unexpectedly (status {status})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
