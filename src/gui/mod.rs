@@ -1,4 +1,5 @@
 mod canvas;
+mod navigation;
 #[cfg(feature = "gui-qa")]
 mod qa;
 use crate::feed::{Feed, Phase, View};
@@ -24,13 +25,25 @@ struct App {
     path: PathBuf,
     view: View,
     feed: Feed,
+    nav: navigation::Navigation,
+    #[cfg(feature = "gui-qa")]
+    driver: Option<qa::Driver>,
 }
 
 impl App {
     fn connect(path: PathBuf, generation: u64, ctx: egui::Context) -> Self {
+        #[cfg(feature = "gui-qa")]
+        let driver = qa::Driver::new(ctx.clone());
         let view = View::initial(generation);
         let feed = Feed::connect(path.clone(), view.clone(), move || ctx.request_repaint());
-        Self { path, view, feed }
+        Self {
+            path,
+            view,
+            feed,
+            nav: Default::default(),
+            #[cfg(feature = "gui-qa")]
+            driver,
+        }
     }
 }
 
@@ -38,15 +51,26 @@ impl eframe::App for App {
     #[cfg(feature = "gui-qa")]
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
         qa::pointer(input);
+        if let Some(d) = &mut self.driver {
+            d.input(input);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         #[cfg(feature = "gui-qa")]
         qa::pause(ui);
         if let Some(view) = self.feed.take() {
-            self.view = view
+            self.view = view;
+            #[cfg(feature = "gui-qa")]
+            if let Some(d) = &self.driver {
+                d.replay(&mut self.view);
+            }
         }
-        let retry = canvas::draw(ui, &self.view, &self.path);
+        let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav);
+        #[cfg(feature = "gui-qa")]
+        if let Some(d) = &self.driver {
+            d.painted(ui, &self.view, &self.nav);
+        }
         if matches!(self.view.phase, Phase::Disconnected(_))
             && (retry || ui.input(|i| i.key_pressed(Key::R)))
         {

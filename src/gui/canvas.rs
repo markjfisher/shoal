@@ -1,18 +1,20 @@
 //! Read-only scene. Only validated observer records produce cards, pins and wires.
+use super::navigation::Navigation;
 use crate::{
     feed::{Phase, View},
     graph::{CARD_WIDTH, Card, FIRST_PIN, Graph, Item, ROW_STEP},
     model::{Facts, Media, Token},
+    workspace::{MIN_PIN_SCALE, Target, friendly},
 };
 use eframe::egui::*;
 use std::{collections::HashMap, path::Path};
 
 const BG: Color32 = Color32::from_rgb(14, 20, 27);
-const PANEL: Color32 = Color32::from_rgb(24, 33, 44);
+pub(super) const PANEL: Color32 = Color32::from_rgb(24, 33, 44);
 const BORDER: Color32 = Color32::from_rgb(54, 70, 87);
-const TEXT: Color32 = Color32::from_rgb(228, 237, 245);
-const DIM: Color32 = Color32::from_rgb(153, 173, 193);
-const MINT: Color32 = Color32::from_rgb(89, 224, 193);
+pub(super) const TEXT: Color32 = Color32::from_rgb(228, 237, 245);
+pub(super) const DIM: Color32 = Color32::from_rgb(153, 173, 193);
+pub(super) const MINT: Color32 = Color32::from_rgb(89, 224, 193);
 const BLUE: Color32 = Color32::from_rgb(122, 184, 255);
 const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
 const LILAC: Color32 = Color32::from_rgb(189, 162, 255);
@@ -79,7 +81,7 @@ fn health(ui: &mut Ui, rect: Rect, view: &View) -> bool {
     false
 }
 
-pub fn draw(ui: &mut Ui, view: &View, path: &Path) -> bool {
+pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(rect, 0, BG);
@@ -95,14 +97,16 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path) -> bool {
         24.,
         TEXT,
     );
-    label(
-        &p,
-        pos2(rect.left() + 148., y),
-        Align2::LEFT_CENTER,
-        "/    System graph",
-        17.,
-        DIM,
-    );
+    if rect.width() >= 1080. {
+        label(
+            &p,
+            pos2(rect.left() + 148., y),
+            Align2::LEFT_CENTER,
+            "/    System graph",
+            17.,
+            DIM,
+        );
+    }
     label(
         &p,
         pos2(rect.right() - 159., y),
@@ -142,27 +146,21 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path) -> bool {
         DIM,
     );
     if let Some(graph) = &view.graph {
-        let ports: usize = graph
-            .cards
-            .iter()
-            .map(|c| c.inputs.len() + c.outputs.len())
-            .sum();
-        if rect.width() > 1100. {
-            label(
-                &p,
-                top.center(),
-                Align2::CENTER_CENTER,
-                format!(
-                    "{} device{}     /     {} nodes     /     {} ports     /     {} links",
-                    graph.devices.len(),
-                    if graph.devices.len() == 1 { "" } else { "s" },
-                    graph.cards.len(),
-                    ports,
-                    graph.wires.len()
-                ),
-                15.,
-                TEXT,
-            );
+        nav.sync(graph, view.revision, nav.area(body), live);
+        if live {
+            nav.resize(graph, rect.size());
+            nav.toolbar(ui, top, graph);
+            nav.panel(ui, body, graph);
+        }
+        let body = if live { nav.area(body) } else { body };
+        nav.sync(graph, view.revision, body, live);
+        if live {
+            let clip = if graph.devices.is_empty() {
+                body
+            } else {
+                body.with_max_y(body.bottom() - 55.)
+            };
+            nav.input(ui, clip, graph);
         }
         if bottom.width() > 940. {
             for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
@@ -178,7 +176,11 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path) -> bool {
             }
         }
         let mut scene = Scene::default();
-        scene.paint(ui, body, graph);
+        scene.paint(ui, body, graph, nav);
+        #[cfg(feature = "gui-qa")]
+        {
+            nav.highlighted = scene.lit.iter().map(|(_, port)| port.id).collect();
+        }
         if !live {
             p.rect_filled(body, 0, Color32::from_black_alpha(95));
         }
@@ -205,6 +207,11 @@ struct Scene<'a> {
     drawn: Vec<[u32; 5]>,
     items: Vec<&'a Item>,
     pins: HashMap<(Token, Token), Pos2>,
+    hover: Option<Target>,
+    active: Vec<Target>,
+    lit: std::collections::HashSet<(Token, Token)>,
+    selected: std::collections::HashSet<Token>,
+    titles: HashMap<Token, String>,
 }
 
 fn channel_color(ch: Option<&str>) -> Color32 {
@@ -217,7 +224,21 @@ fn channel_color(ch: Option<&str>) -> Color32 {
 }
 
 impl<'a> Scene<'a> {
-    fn paint(&mut self, ui: &mut Ui, body: Rect, graph: &'a Graph) {
+    fn paint(&mut self, ui: &mut Ui, body: Rect, graph: &'a Graph, nav: &Navigation) {
+        self.hover = nav.hover;
+        self.selected.clone_from(&nav.ws.selected);
+        if self.selected.len() > 1 {
+            self.active
+                .extend(self.selected.iter().copied().map(Target::node));
+        } else if let Some(target) = nav.ws.focus {
+            self.active.push(target);
+        }
+        if let Some(target) = nav.hover {
+            self.active.push(target);
+        }
+        let mut canvas = ui.new_child(UiBuilder::new().max_rect(body));
+        canvas.set_clip_rect(body);
+        let ui = &mut canvas;
         let p = ui.painter().with_clip_rect(body);
         let mut y = body.top() + 12.;
         while y < body.bottom() {
@@ -241,26 +262,29 @@ impl<'a> Scene<'a> {
             );
             return;
         }
-        let layout = graph.layout(area.width(), area.height() - 36.);
-        let s = layout.scale;
-        for (x, title) in layout.headings {
+        let camera = nav.ws.camera;
+        let s = camera.scale;
+        let area = area.expand2(vec2(12., 16.));
+        let p = p.with_clip_rect(area);
+        ui.set_clip_rect(area);
+        for (x, title) in &nav.ws.headings {
+            let pos = nav.origin + Vec2::from(camera.screen([*x, 0.])) - vec2(0., 27.);
             label(
                 &p,
-                area.min + vec2(x, 9.),
+                pos,
                 Align2::LEFT_CENTER,
                 title,
                 14_f32.min(30. * s),
                 DIM,
             );
         }
-
-        let mut cards = Vec::new();
+        let mut cards = vec![];
         let mut colors = HashMap::new();
-        for item in layout.cards {
-            let card = item.card;
+        for card in &graph.cards {
+            self.titles.insert(card.node.key, friendly(graph, card));
             let r = Rect::from_min_size(
-                area.min + vec2(item.x, item.y + 36.),
-                vec2(CARD_WIDTH * s, item.height),
+                nav.origin + Vec2::from(camera.screen(nav.ws.positions[&card.node.key])),
+                vec2(CARD_WIDTH * s, crate::graph::height(card) * s),
             );
             for (side, ports) in [(r.left(), &card.inputs), (r.right(), &card.outputs)] {
                 for (j, port) in ports.iter().enumerate() {
@@ -360,7 +384,24 @@ impl<'a> Scene<'a> {
             }
         }
         let mut connected = HashMap::new();
-        for wire in &graph.wires {
+        let mut wires: Vec<_> = graph
+            .wires
+            .iter()
+            .map(|w| {
+                (
+                    self.active
+                        .iter()
+                        .any(|t| t.matches(w.from) || t.matches(w.to)),
+                    w,
+                )
+            })
+            .collect();
+        wires.sort_by_key(|(lit, _)| *lit);
+        for (highlight, wire) in wires {
+            if highlight {
+                self.lit.extend([wire.from, wire.to]);
+            }
+
             self.items.push(&wire.link);
             #[cfg(feature = "gui-qa")]
             self.drawn.push([
@@ -390,14 +431,19 @@ impl<'a> Scene<'a> {
                     error.as_deref().unwrap_or_default()
                 ));
             }
+            let color = if !self.active.is_empty() && !highlight {
+                color.gamma_multiply(0.32)
+            } else {
+                color
+            };
             let dx = vec2(((b.x - a.x) * 0.48).max(48. * s), 0.);
             let points = [a, a + dx, b - dx, b];
-            for (weight, ink) in [(6., BG), (2., color)] {
+            for (weight, ink) in [(6., BG), (if highlight { 3.8 } else { 2. }, color)] {
                 p.add(epaint::CubicBezierShape::from_points_stroke(
                     points,
                     false,
                     Color32::TRANSPARENT,
-                    Stroke::new(weight * s, ink),
+                    Stroke::new((weight * s).max(if highlight { 2. } else { 0.8 }), ink),
                 ));
             }
             if state != "active" {
@@ -449,7 +495,25 @@ impl<'a> Scene<'a> {
             (class, DIM)
         };
         let p = ui.painter();
-        p.rect(r, 8, PANEL, Stroke::new(1., BORDER), StrokeKind::Inside);
+        let selected = self.selected.contains(&card.node.key);
+        let hover = self.hover.is_some_and(|h| h.node == card.node.key);
+        let peer = self.lit.iter().any(|(key, _)| *key == card.node.key);
+        let outline = if selected {
+            MINT
+        } else if hover {
+            TEXT
+        } else if peer {
+            BLUE
+        } else {
+            BORDER
+        };
+        p.rect(
+            r,
+            8,
+            PANEL,
+            Stroke::new(if selected || hover { 2. } else { 1. }, outline),
+            StrokeKind::Inside,
+        );
         let header = r.with_max_y(r.top() + 46. * s);
         p.rect_filled(
             Rect::from_min_size(r.min + vec2(12., 10.) * s, vec2(3., 28.) * s),
@@ -472,7 +536,7 @@ impl<'a> Scene<'a> {
             &p.with_clip_rect(left),
             r.min + vec2(24., 15.) * s,
             Align2::LEFT_CENTER,
-            title,
+            &self.titles[&card.node.key],
             17. * s,
             TEXT,
         );
@@ -504,12 +568,16 @@ impl<'a> Scene<'a> {
                 _ => DIM,
             },
         );
-        ui.interact(header, Id::unique(card.node.key), Sense::hover())
-            .on_hover_text(format!(
-                "{title}   #{id}\n{}\n{class}   ·   {state}   {}",
-                description.as_deref().unwrap_or("No description"),
-                error.as_deref().unwrap_or_default()
-            ));
+        ui.interact(
+            header.intersect(ui.clip_rect()),
+            Id::unique(card.node.key),
+            Sense::hover(),
+        )
+        .on_hover_text(format!(
+            "{title}   #{id}\n{}\n{class}   ·   {state}   {}",
+            description.as_deref().unwrap_or("No description"),
+            error.as_deref().unwrap_or_default()
+        ));
         p.line_segment(
             [header.left_bottom(), header.right_bottom()],
             Stroke::new(1., BORDER),
@@ -549,6 +617,11 @@ impl<'a> Scene<'a> {
                     text.insert_str(0, "HW ")
                 }
                 let connected = links.get(&key);
+                let lit =
+                    self.lit.contains(&key) || self.active.iter().any(|t| t.port == Some(port.key));
+                if lit {
+                    p.circle_stroke(point, 8. * s, Stroke::new(1.5, TEXT));
+                }
                 let fill = if connected.is_some() { ink } else { BG };
                 let edge = Stroke::new(1.6 * s, if connected.is_some() { ink } else { DIM });
                 if *media == Some(Media::Audio) {
@@ -575,18 +648,31 @@ impl<'a> Scene<'a> {
                     anchor,
                     text,
                     14. * s,
-                    if connected.is_some() { TEXT } else { DIM },
+                    if lit {
+                        ink
+                    } else if connected.is_some() {
+                        TEXT
+                    } else {
+                        DIM
+                    },
                 );
                 let wires = connected
                     .map(|l| l.join("\n"))
                     .unwrap_or_else(|| "Unlinked".into());
-                ui.interact(hit, Id::unique(key), Sense::hover())
-                    .on_hover_text(format!(
-                        "{title}   /   {name}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
-                        port.key.id,
-                        channel.as_deref().unwrap_or("Unknown channel"),
-                        format.as_deref().unwrap_or("Unknown format")
-                    ));
+                if s < MIN_PIN_SCALE {
+                    continue;
+                }
+                ui.interact(
+                    hit.intersect(ui.clip_rect()),
+                    Id::unique(key),
+                    Sense::hover(),
+                )
+                .on_hover_text(format!(
+                    "{title}   /   {name}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
+                    port.key.id,
+                    channel.as_deref().unwrap_or("Unknown channel"),
+                    format.as_deref().unwrap_or("Unknown format")
+                ));
             }
         }
     }
@@ -681,7 +767,9 @@ mod tests {
             },
             |ui| {
                 let mut scene = Scene::default();
-                scene.paint(ui, ui.max_rect(), &before);
+                let mut nav = Navigation::default();
+                nav.sync(&before, 1, ui.max_rect(), true);
+                scene.paint(ui, ui.max_rect(), &before, &nav);
                 pos = scene.pins[&before.wires[0].from];
             },
         );
@@ -723,7 +811,10 @@ mod tests {
             };
             let mut output = ctx.run_ui(input, |ui| {
                 let mut scene = Scene::default();
-                scene.paint(ui, ui.max_rect(), &graph);
+                let mut nav = Navigation::default();
+                nav.sync(&graph, 1, ui.max_rect(), true);
+                nav.input(ui, ui.max_rect(), &graph);
+                scene.paint(ui, ui.max_rect(), &graph, &nav);
                 let ids: Vec<_> = scene
                     .items
                     .iter()

@@ -51,3 +51,174 @@ pub fn pointer(input: &mut egui::RawInput) {
         input.events.push(event)
     }
 }
+
+// One synthetic input per requested frame. The test driver waits for the GL
+// paint callback before sending the next event. No hooks in the gui build.
+use std::io::BufRead;
+use std::sync::mpsc::{Receiver, sync_channel};
+
+pub struct Driver {
+    events: Receiver<String>,
+    sequence: u64,
+    dense: bool,
+}
+
+impl Driver {
+    pub fn new(ctx: egui::Context) -> Option<Self> {
+        let mode = std::env::var("SHOAL_INTERACTION_TEST").ok()?;
+        let (send, events) = sync_channel(1);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Some(Self {
+            events,
+            sequence: 0,
+            dense: mode == "dense",
+        })
+    }
+
+    pub fn input(&mut self, input: &mut egui::RawInput) {
+        use egui::{Event, Key, Modifiers, PointerButton};
+        let Ok(line) = self.events.try_recv() else {
+            return;
+        };
+        self.sequence += 1;
+        let mut words = line.split_whitespace();
+        let action = words.next().unwrap();
+        let modifiers = match action {
+            "add" | "unadd" => Modifiers::SHIFT,
+            "find" | "undo" | "redo" => Modifiers::COMMAND,
+            _ => Modifiers::NONE,
+        };
+        let events = &mut input.events;
+        let mut number = || words.next().unwrap().parse::<f32>().unwrap();
+        match action {
+            "frame" => {}
+            "wheel" => events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                delta: egui::vec2(0., number()),
+                modifiers,
+            }),
+            "move" | "down" | "up" | "add" | "unadd" | "pan" | "end" => {
+                let pos = egui::pos2(number(), number());
+                events.push(Event::PointerMoved(pos));
+                if action != "move" {
+                    let button = if matches!(action, "pan" | "end") {
+                        PointerButton::Middle
+                    } else {
+                        PointerButton::Primary
+                    };
+                    events.push(Event::PointerButton {
+                        pos,
+                        button,
+                        pressed: matches!(action, "down" | "add" | "pan"),
+                        modifiers,
+                    });
+                }
+            }
+            "text" => events.push(Event::Text(line[5..].into())),
+            _ => {
+                let key = match action {
+                    "undo" => Key::Z,
+                    "redo" => Key::Y,
+                    "find" | "fit" => Key::F,
+                    "escape" => Key::Escape,
+                    "reset" => Key::Home,
+                    "enter" => Key::Enter,
+                    "actual" => Key::Num1,
+                    _ => panic!("unexpected test input"),
+                };
+                for pressed in [true, false] {
+                    events.push(Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        physical_key: None,
+                        modifiers,
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn replay(&self, view: &mut View) {
+        if !self.dense {
+            return;
+        }
+        let Some(graph) = &view.graph else { return };
+        use crate::{
+            graph::Graph,
+            model::{Facts, Inventory},
+        };
+        // Five disjoint copies of the private M0 snapshot, all IDs remapped.
+        let mut inv = Inventory::new(view.generation);
+        let nodes = graph
+            .cards
+            .iter()
+            .flat_map(|c| std::iter::once(&c.node).chain(&c.inputs).chain(&c.outputs));
+        let items = graph
+            .devices
+            .iter()
+            .chain(nodes)
+            .chain(graph.wires.iter().map(|w| &w.link));
+        for item in items {
+            for copy in 0..5 {
+                let mut r = item.record.clone();
+                let shift = copy * 10000;
+                r.id += shift;
+                r.serial = r.serial.map(|s| s + u64::from(shift));
+                match &mut r.facts {
+                    Facts::Node { device, name, .. } => {
+                        *device = device.map(|n| n + shift);
+                        if let Some(name) = name {
+                            name.push_str(&format!(" / {}", copy + 1));
+                        }
+                    }
+                    Facts::Port { node, .. } => *node = node.map(|n| n + shift),
+                    Facts::Link {
+                        output_node,
+                        input_node,
+                        output_port,
+                        input_port,
+                        ..
+                    } => {
+                        for id in [output_node, input_node, output_port, input_port] {
+                            *id += shift;
+                        }
+                    }
+                    _ => {}
+                }
+                let token = inv.announce(r.id);
+                inv.update(token, |_| r);
+            }
+        }
+        view.graph = Some(Arc::new(Graph::project(&inv, inv.snapshot().unwrap())));
+    }
+
+    pub fn painted(&self, ui: &Ui, view: &View, nav: &super::navigation::Navigation) {
+        let Some(graph) = &view.graph else { return };
+        let ws = &nav.ws;
+        let data = serde_json::json!({
+            "seq":self.sequence,"revision":view.revision,
+            "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
+            "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
+            "selected":ws.selected.iter().map(|k|k.id).collect::<Vec<_>>(),
+            "port":ws.focus.and_then(|f|f.port.map(|k|k.id)),
+            "highlighted":nav.highlighted,
+            "hover":nav.hover.and_then(|f|f.port.map(|k|k.id)),
+            "query":nav.query,"search":nav.search,
+            "links":graph.wires.len(),"ports":graph.cards.iter().map(|c|c.inputs.len()+c.outputs.len()).sum::<usize>(),
+        });
+        ui.painter().add(egui::PaintCallback {
+            rect: ui.max_rect(),
+            callback: Arc::new(CallbackFn::new(move |_, _| println!("{data}"))),
+        });
+    }
+}

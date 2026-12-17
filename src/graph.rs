@@ -134,7 +134,7 @@ impl Graph {
 }
 
 pub const CARD_WIDTH: f32 = 362.;
-pub const ROW_STEP: f32 = 22.;
+pub const ROW_STEP: f32 = 24.;
 pub const FIRST_PIN: f32 = 62.;
 const GAP: f32 = 16.;
 const WIRE_SPACE: f32 = 180.;
@@ -144,7 +144,6 @@ pub struct Placement<'a> {
     pub card: &'a Card,
     pub x: f32,
     pub y: f32,
-    pub height: f32,
 }
 
 pub struct Layout<'a> {
@@ -153,7 +152,7 @@ pub struct Layout<'a> {
     pub cards: Vec<Placement<'a>>,
 }
 
-fn height(card: &Card) -> f32 {
+pub fn height(card: &Card) -> f32 {
     60. + card.inputs.len().max(card.outputs.len()) as f32 * ROW_STEP
 }
 
@@ -208,7 +207,7 @@ impl Graph {
             };
             for card in col {
                 let height = height(card) * scale;
-                cards.push(Placement { card, x, y, height });
+                cards.push(Placement { card, x, y });
                 y += height + (GAP + extra) * scale;
             }
             x += (CARD_WIDTH + if i + 1 < linked { gap } else { IDLE_SPACE }) * scale;
