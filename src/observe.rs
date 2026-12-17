@@ -256,7 +256,65 @@ struct Frame<'a> {
     objects: Vec<&'a Record>,
 }
 
-pub fn run(path: &Path, watch: Option<Duration>) -> Result<(), Box<dyn std::error::Error>> {
+type ResultBox = Result<(), Box<dyn std::error::Error>>;
+
+pub trait Observer {
+    fn generation(&self) -> u64 {
+        1
+    }
+    fn syncing(&mut self) {}
+    fn incomplete(&mut self, _reason: &str) {}
+    fn finished(&self) -> bool {
+        false
+    }
+    fn ready(&self) -> bool {
+        true
+    }
+    fn snapshot(&mut self, inventory: &Inventory, records: Vec<&Record>) -> ResultBox;
+}
+
+struct Cli {
+    watch: Option<Duration>,
+    until: Option<Instant>,
+    sequence: u64,
+}
+
+impl Observer for Cli {
+    fn finished(&self) -> bool {
+        self.until.is_some_and(|end| Instant::now() >= end)
+    }
+    fn snapshot(&mut self, inventory: &Inventory, records: Vec<&Record>) -> ResultBox {
+        let frame = Frame {
+            schema: 1,
+            generation: inventory.generation,
+            sequence: self.sequence,
+            complete: true,
+            objects: records,
+        };
+        let line = serde_json::to_vec(&frame)?;
+        let mut out = io::stdout().lock();
+        out.write_all(&line)?;
+        writeln!(out)?;
+        out.flush()?;
+        self.sequence += 1;
+        self.until
+            .get_or_insert_with(|| Instant::now() + self.watch.unwrap_or_default());
+        Ok(())
+    }
+}
+
+pub fn run(path: &Path, watch: Option<Duration>) -> ResultBox {
+    observe(
+        path,
+        &mut Cli {
+            watch,
+            until: None,
+            sequence: 0,
+        },
+    )
+}
+
+pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let start = Instant::now();
     // A connected fd avoids libpipewire's environment overrides and remote fallback.
     let socket = UnixStream::connect(path)?;
@@ -264,8 +322,9 @@ pub fn run(path: &Path, watch: Option<Duration>) -> Result<(), Box<dyn std::erro
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
     let core = context.connect_fd_rc(socket.into(), None)?;
+    sink.syncing();
     let registry = core.get_registry_rc()?;
-    let model = Rc::new(RefCell::new(Inventory::new(1)));
+    let model = Rc::new(RefCell::new(Inventory::new(sink.generation())));
     let health = Rc::new(Health::default());
     let done = Rc::new(Cell::new(None));
     let _core_listener = core
@@ -331,44 +390,48 @@ pub fn run(path: &Path, watch: Option<Duration>) -> Result<(), Box<dyn std::erro
     for phase in ["registry sync", "bind sync"] {
         let seq = core.sync(0)?;
         while done.get() != Some(seq) {
+            if sink.finished() {
+                return Ok(());
+            }
             dispatch();
             health.check(start.elapsed(), phase)?;
         }
     }
 
     let mut pending = Some(start);
-    let mut until = None;
-    let mut sequence = 0u64;
-    let mut out = io::stdout().lock();
+    let mut probe = None;
+    let mut last_probe = Instant::now();
     loop {
         health.check(Duration::ZERO, "server")?;
+        // Silence is normal. Probe the connection, not the rate of graph changes.
+        if let Some(seq) = probe {
+            if done.get() == Some(seq) {
+                probe = None;
+            } else {
+                health.check(last_probe.elapsed(), "server heartbeat")?;
+            }
+        } else if last_probe.elapsed() >= Duration::from_millis(500) {
+            probe = Some(core.sync(0)?);
+            last_probe = Instant::now();
+        }
+
         let mut inventory = model.borrow_mut();
         if inventory.dirty {
-            let since = pending.get_or_insert_with(Instant::now);
             match inventory.snapshot() {
-                Err(reason) => health.check(since.elapsed(), &reason)?,
-                Ok(records) => {
-                    let frame = Frame {
-                        schema: 1,
-                        generation: inventory.generation,
-                        sequence,
-                        complete: true,
-                        objects: records,
-                    };
-                    // Buffer one line so stdout never sees a partially serialized frame.
-                    let line = serde_json::to_vec(&frame)?;
-                    out.write_all(&line)?;
-                    writeln!(out)?;
-                    out.flush()?;
+                Err(reason) => {
+                    sink.incomplete(&reason);
+                    let since = pending.get_or_insert_with(Instant::now);
+                    health.check(since.elapsed(), &reason)?;
+                }
+                Ok(records) if sink.ready() => {
+                    sink.snapshot(&inventory, records)?;
                     inventory.dirty = false;
                     pending = None;
-                    sequence += 1;
-                    let Some(duration) = watch else { return Ok(()) };
-                    until.get_or_insert_with(|| Instant::now() + duration);
                 }
+                Ok(_) => pending = None,
             }
         }
-        if until.is_some_and(|end| Instant::now() >= end) {
+        if sink.finished() {
             inventory.snapshot()?;
             return Ok(());
         }

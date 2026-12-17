@@ -1,0 +1,740 @@
+//! Read-only scene. Only validated observer records produce cards, pins and wires.
+use crate::{
+    feed::{Phase, View},
+    graph::{CARD_WIDTH, Card, FIRST_PIN, Graph, Item, ROW_STEP},
+    model::{Facts, Media, Token},
+};
+use eframe::egui::*;
+use std::{collections::HashMap, path::Path};
+
+const BG: Color32 = Color32::from_rgb(14, 20, 27);
+const PANEL: Color32 = Color32::from_rgb(24, 33, 44);
+const BORDER: Color32 = Color32::from_rgb(54, 70, 87);
+const TEXT: Color32 = Color32::from_rgb(228, 237, 245);
+const DIM: Color32 = Color32::from_rgb(153, 173, 193);
+const MINT: Color32 = Color32::from_rgb(89, 224, 193);
+const BLUE: Color32 = Color32::from_rgb(122, 184, 255);
+const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
+const LILAC: Color32 = Color32::from_rgb(189, 162, 255);
+const RED: Color32 = Color32::from_rgb(255, 136, 123);
+
+fn label(p: &Painter, at: Pos2, align: Align2, value: impl ToString, size: f32, color: Color32) {
+    p.text(at, align, value, FontId::proportional(size), color);
+}
+
+fn legend(p: &Painter, at: Pos2, name: &str, accent: Color32) {
+    p.circle_filled(at, 4., accent);
+    label(p, at + vec2(12., 0.), Align2::LEFT_CENTER, name, 14., TEXT);
+}
+
+fn mark(p: &Painter, at: Pos2) {
+    for (i, h) in [4., 9., 15., 7., 11., 5.].into_iter().enumerate() {
+        let pt = at + vec2(i as f32 * 5., 0.);
+        p.rect_filled(Rect::from_center_size(pt, vec2(3., h * 2.)), 2, MINT);
+    }
+}
+
+fn health(ui: &mut Ui, rect: Rect, view: &View) -> bool {
+    let p = ui.painter();
+    let center = rect.center().y;
+    let (name, reason, color) = match &view.phase {
+        Phase::Connecting => ("Connecting", "Waiting for PipeWire", GOLD),
+        Phase::Synchronizing => ("Synchronizing", "Reading registry and bound objects", GOLD),
+        Phase::Incomplete(reason) => ("Incomplete", reason.as_str(), GOLD),
+        Phase::Disconnected(reason) => ("Disconnected", reason.as_str(), RED),
+        Phase::Live => ("Live", "", MINT),
+    };
+    legend(p, pos2(rect.right() - 123., center), name, color);
+    if matches!(view.phase, Phase::Live) {
+        return false;
+    }
+    let y = rect.bottom() + 20.;
+    let banner = Rect::from_min_size(rect.left_bottom(), vec2(rect.width(), 40.));
+    p.rect_filled(banner, 0, color.gamma_multiply(0.16));
+    let prefix = if view.graph.is_some() {
+        "Stale graph"
+    } else {
+        name
+    };
+    label(
+        &p.with_clip_rect(banner.shrink2(vec2(130., 0.))),
+        pos2(rect.left() + 132., y),
+        Align2::LEFT_CENTER,
+        reason,
+        14.,
+        TEXT,
+    );
+    label(
+        p,
+        pos2(rect.left() + 24., y),
+        Align2::LEFT_CENTER,
+        prefix,
+        15.,
+        color,
+    );
+    if matches!(view.phase, Phase::Disconnected(_)) {
+        let retry = Rect::from_center_size(pos2(rect.right() - 72., y), vec2(108., 28.));
+        return ui.put(retry, Button::new("Retry    R")).clicked();
+    }
+    false
+}
+
+pub fn draw(ui: &mut Ui, view: &View, path: &Path) -> bool {
+    let rect = ui.max_rect();
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 0, BG);
+    let top = rect.with_max_y(rect.top() + 60.);
+    let y = top.center().y;
+    p.rect_filled(top, 0, PANEL);
+    mark(&p, pos2(rect.left() + 26., y));
+    label(
+        &p,
+        pos2(rect.left() + 66., y),
+        Align2::LEFT_CENTER,
+        "Shoal",
+        24.,
+        TEXT,
+    );
+    label(
+        &p,
+        pos2(rect.left() + 148., y),
+        Align2::LEFT_CENTER,
+        "/    System graph",
+        17.,
+        DIM,
+    );
+    label(
+        &p,
+        pos2(rect.right() - 159., y),
+        Align2::RIGHT_CENTER,
+        "READ ONLY",
+        13.,
+        DIM,
+    );
+    let retry = health(ui, top, view);
+    let live = matches!(view.phase, Phase::Live);
+    let body = rect
+        .with_min_y(top.bottom() + if live { 0. } else { 40. })
+        .with_max_y(rect.bottom() - 42.);
+    let bottom = rect.with_min_y(body.bottom());
+    let y = bottom.center().y;
+    p.rect_filled(bottom, 0, PANEL);
+    label(
+        &p,
+        pos2(rect.left() + 24., y),
+        Align2::LEFT_CENTER,
+        format!(
+            "PipeWire   /   {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        14.,
+        DIM,
+    );
+    label(
+        &p,
+        pos2(rect.right() - 24., y),
+        Align2::RIGHT_CENTER,
+        format!(
+            "Connection {}     ·     Revision {}",
+            view.generation, view.revision
+        ),
+        14.,
+        DIM,
+    );
+    if let Some(graph) = &view.graph {
+        let ports: usize = graph
+            .cards
+            .iter()
+            .map(|c| c.inputs.len() + c.outputs.len())
+            .sum();
+        if rect.width() > 1100. {
+            label(
+                &p,
+                top.center(),
+                Align2::CENTER_CENTER,
+                format!(
+                    "{} device{}     /     {} nodes     /     {} ports     /     {} links",
+                    graph.devices.len(),
+                    if graph.devices.len() == 1 { "" } else { "s" },
+                    graph.cards.len(),
+                    ports,
+                    graph.wires.len()
+                ),
+                15.,
+                TEXT,
+            );
+        }
+        if bottom.width() > 940. {
+            for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
+                .iter()
+                .enumerate()
+            {
+                legend(
+                    &p,
+                    pos2(bottom.center().x - 150. + i as f32 * 85., y),
+                    name,
+                    *color,
+                );
+            }
+        }
+        let mut scene = Scene::default();
+        scene.paint(ui, body, graph);
+        if !live {
+            p.rect_filled(body, 0, Color32::from_black_alpha(95));
+        }
+        #[cfg(feature = "gui-qa")]
+        super::qa::painted(ui, view, &scene.items, &scene.drawn);
+    } else {
+        label(
+            &p,
+            body.center(),
+            Align2::CENTER_CENTER,
+            "No confirmed topology",
+            20.,
+            DIM,
+        );
+        #[cfg(feature = "gui-qa")]
+        super::qa::painted(ui, view, &[], &[]);
+    }
+    retry
+}
+
+#[derive(Default)]
+struct Scene<'a> {
+    #[cfg(feature = "gui-qa")]
+    drawn: Vec<[u32; 5]>,
+    items: Vec<&'a Item>,
+    pins: HashMap<(Token, Token), Pos2>,
+}
+
+fn channel_color(ch: Option<&str>) -> Color32 {
+    match ch {
+        Some("FL") => MINT,
+        Some("FR") => BLUE,
+        Some(c) if c.starts_with("AUX") => GOLD,
+        _ => LILAC,
+    }
+}
+
+impl<'a> Scene<'a> {
+    fn paint(&mut self, ui: &mut Ui, body: Rect, graph: &'a Graph) {
+        let p = ui.painter().with_clip_rect(body);
+        let mut y = body.top() + 12.;
+        while y < body.bottom() {
+            let mut x = body.left() + 12.;
+            while x < body.right() {
+                p.circle_filled(pos2(x, y), 1., Color32::from_rgb(32, 43, 55));
+                x += 24.;
+            }
+            y += 24.;
+        }
+        let mut area = body.shrink2(vec2(34., 20.));
+        self.devices(ui, graph, &mut area);
+        if graph.cards.is_empty() {
+            label(
+                &p,
+                area.center(),
+                Align2::CENTER_CENTER,
+                "No visible nodes",
+                20.,
+                DIM,
+            );
+            return;
+        }
+        let layout = graph.layout(area.width(), area.height() - 36.);
+        let s = layout.scale;
+        for (x, title) in layout.headings {
+            label(
+                &p,
+                area.min + vec2(x, 9.),
+                Align2::LEFT_CENTER,
+                title,
+                14_f32.min(30. * s),
+                DIM,
+            );
+        }
+
+        let mut cards = Vec::new();
+        let mut colors = HashMap::new();
+        for item in layout.cards {
+            let card = item.card;
+            let r = Rect::from_min_size(
+                area.min + vec2(item.x, item.y + 36.),
+                vec2(CARD_WIDTH * s, item.height),
+            );
+            for (side, ports) in [(r.left(), &card.inputs), (r.right(), &card.outputs)] {
+                for (j, port) in ports.iter().enumerate() {
+                    if let Facts::Port { channel, .. } = &port.record.facts {
+                        colors.insert(port.key, channel_color(channel.as_deref()));
+                    }
+                    self.pins.insert(
+                        (card.node.key, port.key),
+                        pos2(side, r.top() + (FIRST_PIN + ROW_STEP * j as f32) * s),
+                    );
+                }
+            }
+            cards.push((card, r));
+        }
+        let connected = self.wires(&p, graph, &colors, s);
+        for (card, r) in cards {
+            self.card(ui, card, r, s, &connected);
+        }
+    }
+
+    fn devices(&mut self, ui: &mut Ui, graph: &'a Graph, area: &mut Rect) {
+        let p = ui.painter();
+        if !graph.devices.is_empty() {
+            let width = area.width() / graph.devices.len() as f32;
+            for (i, d) in graph.devices.iter().enumerate() {
+                self.items.push(d);
+                let Facts::Device {
+                    name,
+                    description,
+                    class,
+                } = &d.record.facts
+                else {
+                    unreachable!()
+                };
+                let r = Rect::from_min_size(
+                    area.left_bottom() + vec2(i as f32 * width, -32.),
+                    vec2((width - 6.).max(1.), 32.),
+                );
+                let assigned=graph.cards.iter().filter(|c| {
+                    matches!(c.node.record.facts, Facts::Node{device:Some(n),..} if n==d.key.id)
+                }).count();
+                let title = description
+                    .as_ref()
+                    .or(name.as_ref())
+                    .map_or("Unknown", String::as_str);
+                let caption = if assigned == 0 {
+                    "unattached".into()
+                } else {
+                    format!("{assigned} attached")
+                };
+                let text = format!("Device #{}    ·    {title}    ·    {caption}", d.key.id);
+                p.rect_filled(r, 6, PANEL);
+                label(
+                    &p.with_clip_rect(r),
+                    r.left_center() + vec2(10., 0.),
+                    Align2::LEFT_CENTER,
+                    &text,
+                    14.,
+                    DIM,
+                );
+                ui.interact(r, Id::unique(d.key), Sense::hover())
+                    .on_hover_text(format!(
+                        "{text}\n{}   ·   {}",
+                        name.as_deref().unwrap_or("Unknown"),
+                        class.as_deref().unwrap_or("Unknown class")
+                    ));
+            }
+            area.max.y -= 46.;
+        }
+    }
+
+    fn wires(
+        &mut self,
+        p: &Painter,
+        graph: &'a Graph,
+        colors: &HashMap<Token, Color32>,
+        s: f32,
+    ) -> HashMap<(Token, Token), Vec<String>> {
+        let mut names = HashMap::new();
+        for card in &graph.cards {
+            let Facts::Node { name: node, .. } = &card.node.record.facts else {
+                unreachable!()
+            };
+            for port in card.inputs.iter().chain(&card.outputs) {
+                let Facts::Port { name, .. } = &port.record.facts else {
+                    unreachable!()
+                };
+                names.insert(
+                    port.key,
+                    format!(
+                        "{} / {}  #{}",
+                        node.as_deref().unwrap_or("Unnamed"),
+                        name.as_deref().unwrap_or("Unnamed"),
+                        port.key.id
+                    ),
+                );
+            }
+        }
+        let mut connected = HashMap::new();
+        for wire in &graph.wires {
+            self.items.push(&wire.link);
+            #[cfg(feature = "gui-qa")]
+            self.drawn.push([
+                wire.link.key.id,
+                wire.from.0.id,
+                wire.from.1.id,
+                wire.to.0.id,
+                wire.to.1.id,
+            ]);
+            let a = self.pins[&wire.from];
+            let b = self.pins[&wire.to];
+            let Facts::Link { state, error, .. } = &wire.link.record.facts else {
+                unreachable!()
+            };
+            let state = state.as_deref().unwrap_or("unknown");
+            let color = match state {
+                "active" => colors[&wire.from.1],
+                "paused" => GOLD,
+                "error" => RED,
+                _ => DIM,
+            };
+            for (key, dir, peer) in [(wire.from, "to", wire.to.1), (wire.to, "from", wire.from.1)] {
+                connected.entry(key).or_insert_with(Vec::new).push(format!(
+                    "Link #{}   {dir} {}   ·   {state} {}",
+                    wire.link.key.id,
+                    names[&peer],
+                    error.as_deref().unwrap_or_default()
+                ));
+            }
+            let dx = vec2(((b.x - a.x) * 0.48).max(48. * s), 0.);
+            let points = [a, a + dx, b - dx, b];
+            for (weight, ink) in [(6., BG), (2., color)] {
+                p.add(epaint::CubicBezierShape::from_points_stroke(
+                    points,
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new(weight * s, ink),
+                ));
+            }
+            if state != "active" {
+                label(
+                    p,
+                    a.lerp(b, 0.5),
+                    Align2::CENTER_BOTTOM,
+                    state,
+                    13. * s,
+                    color,
+                );
+            }
+        }
+        connected
+    }
+
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        card: &'a Card,
+        r: Rect,
+        s: f32,
+        links: &HashMap<(Token, Token), Vec<String>>,
+    ) {
+        self.items.push(&card.node);
+        let Facts::Node {
+            name,
+            description,
+            class,
+            device,
+            state,
+            error,
+        } = &card.node.record.facts
+        else {
+            unreachable!()
+        };
+        let class = class.as_deref().unwrap_or("Unknown");
+        let (kind, accent) = if device.is_some() {
+            ("Device", GOLD)
+        } else if class.starts_with("Stream/") {
+            ("Application", BLUE)
+        } else if class == "Audio/Source/Virtual" {
+            ("Virtual source", LILAC)
+        } else if class == "Audio/Source" {
+            ("Source", LILAC)
+        } else if class == "Audio/Sink" {
+            ("Sink", MINT)
+        } else {
+            (class, DIM)
+        };
+        let p = ui.painter();
+        p.rect(r, 8, PANEL, Stroke::new(1., BORDER), StrokeKind::Inside);
+        let header = r.with_max_y(r.top() + 46. * s);
+        p.rect_filled(
+            Rect::from_min_size(r.min + vec2(12., 10.) * s, vec2(3., 28.) * s),
+            2,
+            accent,
+        );
+        let title = name
+            .as_deref()
+            .or(description.as_deref())
+            .unwrap_or("Unnamed");
+        let state = state.as_deref().unwrap_or("unknown");
+        let tag = if let Some(d) = device {
+            format!("{kind} #{d}")
+        } else {
+            kind.to_owned()
+        };
+        let id = card.node.key.id;
+        let left = header.with_max_x(r.right() - 100. * s);
+        label(
+            &p.with_clip_rect(left),
+            r.min + vec2(24., 15.) * s,
+            Align2::LEFT_CENTER,
+            title,
+            17. * s,
+            TEXT,
+        );
+        label(
+            &p.with_clip_rect(left),
+            r.min + vec2(24., 32.) * s,
+            Align2::LEFT_CENTER,
+            tag,
+            12. * s,
+            accent,
+        );
+        label(
+            p,
+            r.right_top() + vec2(-13., 15.) * s,
+            Align2::RIGHT_CENTER,
+            format!("#{id}"),
+            13. * s,
+            DIM,
+        );
+        label(
+            p,
+            r.right_top() + vec2(-13., 32.) * s,
+            Align2::RIGHT_CENTER,
+            state,
+            12. * s,
+            match state {
+                "running" => MINT,
+                "error" => RED,
+                _ => DIM,
+            },
+        );
+        ui.interact(header, Id::unique(card.node.key), Sense::hover())
+            .on_hover_text(format!(
+                "{title}   #{id}\n{}\n{class}   ·   {state}   {}",
+                description.as_deref().unwrap_or("No description"),
+                error.as_deref().unwrap_or_default()
+            ));
+        p.line_segment(
+            [header.left_bottom(), header.right_bottom()],
+            Stroke::new(1., BORDER),
+        );
+
+        for (input, side) in [(true, &card.inputs), (false, &card.outputs)] {
+            for port in side {
+                self.items.push(port);
+                let key = (card.node.key, port.key);
+                let point = self.pins[&key];
+                let Facts::Port {
+                    name,
+                    media,
+                    format,
+                    channel,
+                    physical,
+                    ..
+                } = &port.record.facts
+                else {
+                    unreachable!()
+                };
+                let name = name.as_deref().unwrap_or("Unnamed");
+                let (tag, ink) = match media {
+                    Some(Media::Audio) => ("", channel_color(channel.as_deref())),
+                    Some(Media::Midi) => ("MIDI ", GOLD),
+                    Some(Media::Control) => ("CTRL ", LILAC),
+                    Some(Media::Video) => ("VIDEO ", BLUE),
+                    None => ("? ", DIM),
+                };
+                let mut text = format!("{tag}{name}");
+                if let Some(ch) = channel
+                    && !name.ends_with(ch)
+                {
+                    text.push_str(&format!(" {ch}"))
+                }
+                if *physical == Some(true) {
+                    text.insert_str(0, "HW ")
+                }
+                let connected = links.get(&key);
+                let fill = if connected.is_some() { ink } else { BG };
+                let edge = Stroke::new(1.6 * s, if connected.is_some() { ink } else { DIM });
+                if *media == Some(Media::Audio) {
+                    p.circle(point, 5. * s, fill, edge);
+                } else {
+                    p.rect(
+                        Rect::from_center_size(point, Vec2::splat(10. * s)),
+                        1,
+                        fill,
+                        edge,
+                        StrokeKind::Middle,
+                    );
+                }
+                let (sign, anchor, dir) = if input {
+                    (1., Align2::LEFT_CENTER, "Input")
+                } else {
+                    (-1., Align2::RIGHT_CENTER, "Output")
+                };
+                let hit =
+                    Rect::from_center_size(point + vec2(sign * 84. * s, 0.), vec2(186., 22.) * s);
+                label(
+                    &p.with_clip_rect(hit.shrink2(vec2(8. * s, 0.))),
+                    point + vec2(sign * 14. * s, 0.),
+                    anchor,
+                    text,
+                    14. * s,
+                    if connected.is_some() { TEXT } else { DIM },
+                );
+                let wires = connected
+                    .map(|l| l.join("\n"))
+                    .unwrap_or_else(|| "Unlinked".into());
+                ui.interact(hit, Id::unique(key), Sense::hover())
+                    .on_hover_text(format!(
+                        "{title}   /   {name}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
+                        port.key.id,
+                        channel.as_deref().unwrap_or("Unknown channel"),
+                        format.as_deref().unwrap_or("Unknown format")
+                    ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Direction, Inventory, Record};
+
+    fn add(inv: &mut Inventory, id: u32, facts: Facts) {
+        let token = inv.announce(id);
+        inv.update(token, |_| Record {
+            id,
+            serial: Some(id.into()),
+            permissions: 0o400,
+            facts,
+        });
+    }
+
+    fn node() -> Facts {
+        Facts::Node {
+            name: Some("Duplicate".into()),
+            description: None,
+            class: None,
+            state: Some("idle".into()),
+            device: None,
+            error: None,
+        }
+    }
+
+    fn port(node: u32, direction: Direction, local_id: u32) -> Facts {
+        Facts::Port {
+            node: Some(node),
+            local_id: Some(local_id),
+            name: None,
+            direction,
+            channel: None,
+            format: None,
+            media: None,
+            physical: None,
+            monitor: None,
+        }
+    }
+
+    fn project(inv: &Inventory) -> Graph {
+        Graph::project(inv, inv.snapshot().unwrap())
+    }
+
+    #[test]
+    fn reused_node_and_reordered_ports_do_not_retarget_wires() {
+        let mut inv = Inventory::new(1);
+        add(&mut inv, 1, node());
+        add(&mut inv, 2, node());
+        add(&mut inv, 3, port(1, Direction::Output, 1));
+        add(&mut inv, 4, port(2, Direction::Input, 0));
+        for id in [5, 6] {
+            add(
+                &mut inv,
+                id,
+                Facts::Link {
+                    output_node: 1,
+                    output_port: 3,
+                    input_node: 2,
+                    input_port: 4,
+                    state: Some("active".into()),
+                    error: None,
+                },
+            );
+        }
+        let first = project(&inv);
+        let original = first.wires[0].from;
+        add(&mut inv, 7, port(1, Direction::Output, 0));
+        let changed = project(&inv);
+        assert_eq!(changed.cards[0].outputs[1].key, original.1);
+        assert_eq!(changed.wires[0].from, original);
+        inv.remove(1);
+        assert!(inv.snapshot().is_err());
+        add(&mut inv, 1, node());
+        assert_ne!(project(&inv).wires[0].from, original);
+
+        // Exercise a command drag through a mid-gesture removal, secondary
+        // click and cancel. No editing callbacks exist in the read-only canvas.
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1920., 1080.));
+        let mut pos = Pos2::ZERO;
+        let before = project(&inv);
+        let mut first_pass = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                let mut scene = Scene::default();
+                scene.paint(ui, ui.max_rect(), &before);
+                pos = scene.pins[&before.wires[0].from];
+            },
+        );
+        first_pass.textures_delta.clear();
+        let mods = Modifiers::COMMAND;
+        let button = |button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: mods,
+        };
+        let events = [
+            Event::PointerMoved(pos),
+            button(PointerButton::Primary, true),
+            Event::PointerMoved(pos + vec2(120., 0.)),
+            button(PointerButton::Primary, false),
+            button(PointerButton::Secondary, true),
+            button(PointerButton::Secondary, false),
+            Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+        ];
+        for (i, event) in events.into_iter().enumerate() {
+            if i == 2 {
+                inv.remove(7);
+            }
+            if i == 3 {
+                add(&mut inv, 9, node());
+            }
+            let graph = project(&inv);
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut scene = Scene::default();
+                scene.paint(ui, ui.max_rect(), &graph);
+                let ids: Vec<_> = scene
+                    .items
+                    .iter()
+                    .filter(|i| matches!(i.record.facts, Facts::Link { .. }))
+                    .map(|i| i.key.id)
+                    .collect();
+                assert_eq!(ids, [5, 6]);
+                assert_eq!(scene.pins.len(), if i < 2 { 3 } else { 2 });
+            });
+            assert!(!output.shapes.is_empty());
+            output.textures_delta.clear();
+        }
+    }
+}

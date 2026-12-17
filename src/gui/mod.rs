@@ -1,0 +1,61 @@
+mod canvas;
+#[cfg(feature = "gui-qa")]
+mod qa;
+use crate::feed::{Feed, Phase, View};
+use eframe::egui::{self, Key};
+use std::path::PathBuf;
+
+pub fn run(path: PathBuf) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1600., 960.])
+            .with_min_inner_size([700., 480.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Shoal · Read-only patchbay",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::connect(path, 1, cc.egui_ctx.clone())))),
+    )
+    .map_err(|e| e.to_string())
+}
+
+struct App {
+    path: PathBuf,
+    view: View,
+    feed: Feed,
+}
+
+impl App {
+    fn connect(path: PathBuf, generation: u64, ctx: egui::Context) -> Self {
+        let view = View::initial(generation);
+        let feed = Feed::connect(path.clone(), view.clone(), move || ctx.request_repaint());
+        Self { path, view, feed }
+    }
+}
+
+impl eframe::App for App {
+    #[cfg(feature = "gui-qa")]
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        qa::pointer(input);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        #[cfg(feature = "gui-qa")]
+        qa::pause(ui);
+        if let Some(view) = self.feed.take() {
+            self.view = view
+        }
+        let retry = canvas::draw(ui, &self.view, &self.path);
+        if matches!(self.view.phase, Phase::Disconnected(_))
+            && (retry || ui.input(|i| i.key_pressed(Key::R)))
+        {
+            *self = Self::connect(
+                self.path.clone(),
+                self.view.generation + 1,
+                ui.ctx().clone(),
+            );
+            ui.ctx().request_repaint();
+        }
+    }
+}

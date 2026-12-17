@@ -2,7 +2,7 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct Token {
     generation: u64,
     binding: u64,
@@ -139,6 +139,15 @@ impl Inventory {
         if entry.record.as_ref() != Some(&new) {
             entry.record = Some(new);
             self.dirty = true;
+        }
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn token(&self, id: u32) -> Token {
+        Token {
+            id,
+            generation: self.generation,
+            binding: self.entries[&id].binding,
         }
     }
 

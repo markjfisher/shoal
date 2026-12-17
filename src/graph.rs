@@ -1,0 +1,222 @@
+//! Immutable canvas projection. No widget indices or names identify endpoints.
+use crate::model::{Direction, Facts, Inventory, Record, Token};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub struct Item {
+    pub key: Token,
+    pub record: Record,
+}
+
+pub struct Card {
+    pub node: Item,
+    pub inputs: Vec<Item>,
+    pub outputs: Vec<Item>,
+}
+
+pub struct Wire {
+    pub link: Item,
+    pub from: (Token, Token),
+    pub to: (Token, Token),
+}
+
+#[derive(Default)]
+pub struct Graph {
+    pub devices: Vec<Item>,
+    pub cards: Vec<Card>,
+    pub wires: Vec<Wire>,
+}
+
+impl Graph {
+    // Called only after Inventory::snapshot validates parents and endpoints.
+    pub fn project(inventory: &Inventory, records: Vec<&Record>) -> Self {
+        let mut graph = Self::default();
+        let mut nodes = BTreeMap::new();
+        let mut ports = Vec::new();
+        for r in records {
+            let item = Item {
+                key: inventory.token(r.id),
+                record: r.clone(),
+            };
+            match r.facts {
+                Facts::Device { .. } => graph.devices.push(item),
+                Facts::Node { .. } => {
+                    nodes.insert(
+                        r.id,
+                        Card {
+                            node: item,
+                            inputs: vec![],
+                            outputs: vec![],
+                        },
+                    );
+                }
+                Facts::Port {
+                    node: Some(n),
+                    direction,
+                    ..
+                } => ports.push((n, direction, item)),
+                Facts::Link {
+                    output_node,
+                    output_port,
+                    input_node,
+                    input_port,
+                    ..
+                } => graph.wires.push(Wire {
+                    link: item,
+                    from: (inventory.token(output_node), inventory.token(output_port)),
+                    to: (inventory.token(input_node), inventory.token(input_port)),
+                }),
+                _ => unreachable!("validated port parent"),
+            }
+        }
+        for (n, direction, item) in ports {
+            let card = nodes.get_mut(&n).expect("validated node");
+            match direction {
+                Direction::Input => card.inputs.push(item),
+                Direction::Output => card.outputs.push(item),
+            }
+        }
+        graph.cards = nodes.into_values().collect();
+        for card in &mut graph.cards {
+            for side in [&mut card.inputs, &mut card.outputs] {
+                side.sort_by_key(|p| match p.record.facts {
+                    Facts::Port { local_id, .. } => (local_id, p.key.id),
+                    _ => unreachable!(),
+                });
+            }
+        }
+        graph
+    }
+
+    /// Group directed layers, keeping unlinked endpoints separate. Break cycles
+    /// deterministically for placement only. Never discard or infer a connection.
+    pub fn columns(&self) -> (Vec<Vec<&Card>>, Vec<&Card>) {
+        let mut parents = HashMap::<u32, HashSet<u32>>::new();
+        for wire in &self.wires {
+            parents.entry(wire.from.0.id).or_default();
+            parents
+                .entry(wire.to.0.id)
+                .or_default()
+                .insert(wire.from.0.id);
+        }
+        let (mut remaining, idle): (Vec<_>, Vec<_>) = self
+            .cards
+            .iter()
+            .partition(|c| parents.contains_key(&c.node.key.id));
+        let mut rank = HashMap::new();
+        let mut columns = vec![];
+        while !remaining.is_empty() {
+            let mut layer = vec![];
+            remaining.retain(|c| {
+                if parents[&c.node.key.id].iter().all(|p| rank.contains_key(p)) {
+                    layer.push(*c);
+                    false
+                } else {
+                    true
+                }
+            });
+            if layer.is_empty() {
+                layer.push(remaining.remove(0));
+            }
+            layer.sort_by_key(|c| {
+                parents[&c.node.key.id]
+                    .iter()
+                    .filter_map(|p| rank.get(p))
+                    .max()
+                    .copied()
+            });
+            for (i, c) in layer.iter().enumerate() {
+                rank.insert(c.node.key.id, i);
+            }
+            columns.push(layer);
+        }
+        (columns, idle)
+    }
+}
+
+pub const CARD_WIDTH: f32 = 362.;
+pub const ROW_STEP: f32 = 22.;
+pub const FIRST_PIN: f32 = 62.;
+const GAP: f32 = 16.;
+const WIRE_SPACE: f32 = 180.;
+const IDLE_SPACE: f32 = 40.;
+
+pub struct Placement<'a> {
+    pub card: &'a Card,
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
+}
+
+pub struct Layout<'a> {
+    pub scale: f32,
+    pub headings: Vec<(f32, String)>,
+    pub cards: Vec<Placement<'a>>,
+}
+
+fn height(card: &Card) -> f32 {
+    60. + card.inputs.len().max(card.outputs.len()) as f32 * ROW_STEP
+}
+
+fn column_height(cards: &[&Card]) -> f32 {
+    cards.iter().map(|c| height(c) + GAP).sum()
+}
+
+impl Graph {
+    /// Coordinates are in logical points relative to the graph area. Reserve
+    /// extra horizontal space between linked columns for wire crossings.
+    pub fn layout(&self, width: f32, height_available: f32) -> Layout<'_> {
+        let (mut columns, idle) = self.columns();
+        let linked = columns.len();
+        let max_h = columns.iter().map(|c| column_height(c)).fold(0., f32::max);
+        let mut best = (0., 1);
+        // Try different numbers of rows in the unlinked part of the graph.
+        for chunk in (1..=idle.len().max(1)).rev() {
+            let h = idle.chunks(chunk).map(column_height).fold(max_h, f32::max);
+            let w = linked as f32 * CARD_WIDTH
+                + linked.saturating_sub(1) as f32 * WIRE_SPACE
+                + idle.len().div_ceil(chunk) as f32 * (CARD_WIDTH + IDLE_SPACE);
+            let scale = (width / w).min(height_available / h);
+            if scale > best.0 {
+                best = (scale, chunk)
+            }
+        }
+        columns.extend(idle.chunks(best.1).map(|chunk| chunk.to_vec()));
+        let scale = best.0.clamp(0.01, 2.2);
+        let channels = linked.saturating_sub(1) as f32;
+        let fixed = columns.len() as f32 * CARD_WIDTH
+            + columns.len().saturating_sub(linked.max(1)) as f32 * IDLE_SPACE;
+        let gap = ((width / scale - fixed) / channels.max(1.)).clamp(WIRE_SPACE, 400.);
+        let mut x = (width - (fixed + channels * gap) * scale) * 0.5;
+        let mut cards = Vec::with_capacity(self.cards.len());
+        let mut headings = Vec::new();
+        for (i, col) in columns.iter().enumerate() {
+            let title = if i >= linked {
+                "UNLINKED"
+            } else if i == 0 {
+                "SOURCES"
+            } else if i + 1 == linked {
+                "DESTINATIONS"
+            } else {
+                "THROUGH"
+            };
+            headings.push((x, format!("{title}    /    {}", col.len())));
+            let mut y = 0.;
+            let extra = if i < linked && col.len() > 1 {
+                (max_h - column_height(col)) / (col.len() - 1) as f32
+            } else {
+                0.
+            };
+            for card in col {
+                let height = height(card) * scale;
+                cards.push(Placement { card, x, y, height });
+                y += height + (GAP + extra) * scale;
+            }
+            x += (CARD_WIDTH + if i + 1 < linked { gap } else { IDLE_SPACE }) * scale;
+        }
+        Layout {
+            scale,
+            headings,
+            cards,
+        }
+    }
+}
