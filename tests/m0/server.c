@@ -5,7 +5,14 @@
 #include <unistd.h>
 
 static struct pw_context *context;
-static struct pw_impl_node *temporary;
+static struct pw_impl_node *temporary, *capture;
+static int mark_physical(void *data, struct pw_impl_port *port)
+{
+    return pw_impl_port_update_properties(
+               port, &SPA_DICT_ITEMS(SPA_DICT_ITEM("port.physical", "true"))) < 0
+               ? -1
+               : 0;
+}
 static uint32_t device_id;
 
 static struct pw_impl_node *adapter(const char *name, const char *class, bool capture)
@@ -68,7 +75,7 @@ static void command(void *data, int fd, uint32_t mask)
         if (!device || pw_impl_device_register(device, NULL) < 0)
             exit(1);
         device_id = pw_global_get_id(pw_impl_device_get_global(device));
-        adapter("capture", "Audio/Source/Virtual", true);
+        capture = adapter("capture", "Audio/Source/Virtual", true);
         const char *sinks[] = {"null_sink",     "games_sink",       "music_sink", "desktop_sink",
                                "chrome_sink",   "discord_sink",     "slack_sink", "master_sink",
                                "recorder_sink", "master_gain_input"};
@@ -83,6 +90,36 @@ static void command(void *data, int fd, uint32_t mask)
             snprintf(name, sizeof name, "app%d", i);
             adapter(name, "Stream/Output/Audio", false);
         }
+        break;
+    }
+    case 'h': {
+        struct pw_impl_device *idle = pw_context_create_device(
+            context,
+            pw_properties_new("device.name", "m1-idle", "device.description", "Spare interface",
+                              "media.class", "Audio/Device", NULL),
+            0);
+        if (!idle || pw_impl_device_register(idle, NULL) < 0 ||
+            pw_impl_node_for_each_port(capture, PW_DIRECTION_OUTPUT, mark_physical, NULL) < 0)
+            exit(1);
+        break;
+    }
+    case '?':
+        pw_impl_node_update_properties(capture,
+                                       &SPA_DICT_ITEMS(SPA_DICT_ITEM("device.id", "999999")));
+        break;
+    case '!': {
+        char id[16];
+        snprintf(id, sizeof id, "%u", device_id);
+        pw_impl_node_update_properties(capture, &SPA_DICT_ITEMS(SPA_DICT_ITEM("device.id", id)));
+        break;
+    }
+    case 't': {
+        static unsigned revision;
+        char value[32];
+        snprintf(value, sizeof value, "Update %u", ++revision);
+        if (pw_impl_node_update_properties(
+                capture, &SPA_DICT_ITEMS(SPA_DICT_ITEM("node.description", value))) <= 0)
+            exit(1);
         break;
     }
     case '+':

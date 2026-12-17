@@ -81,6 +81,11 @@ def fixture(stack):
         result.check_returncode()
         return result.stdout
 
+    return provision(root, env, start, run, diagnostics)
+
+
+def provision(root, env, start, run, diagnostics):
+    """Start (or restart) the compiled daemon in the same private runtime."""
     server = start(root / "server")
     for _ in range(100):
         if (root / REMOTE).is_socket():
