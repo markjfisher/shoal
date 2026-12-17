@@ -36,6 +36,8 @@ def main():
             "Private PipeWire fixture ready. Keep this terminal open. Ctrl+C stops it.\n"
             "In another terminal at the repository root, run\n\n"
             f"export SHOAL_TEST_SOCKET={shlex.quote(str(root / remote))}\n"
+            'cargo run --release --locked --features gui -- --remote "$SHOAL_TEST_SOCKET" --gui\n\n'
+            'Optional inventory commands\n'
             'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET"\n'
             'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60',
             flush=True,
