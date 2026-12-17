@@ -1,6 +1,6 @@
 # Shoal — project charter and development brief
 
-**Status:** M0 accepted. M1 specification approved on 17 December 2026. Only Slice 1 is authorized. Stop for review before Slice 2.
+**Status:** M0 accepted. M1 specification approved on 17 December 2026. M1 Slice 1 accepted on the owner's desktop. Retain the custom egui canvas and visual style. Slice 2 is authorized for read-only navigation and layout. Stop for review before Slice 3.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
