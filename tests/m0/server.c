@@ -1,0 +1,124 @@
+// Test-only private daemon. No connection to an upstream server or device enumeration.
+#include <pipewire/impl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static struct pw_context *context;
+static struct pw_impl_node *temporary;
+static uint32_t device_id;
+
+static struct pw_impl_node *adapter(const char *name, const char *class, bool capture)
+{
+    struct pw_properties *props = pw_properties_new(
+        "factory.name", "support.null-audio-sink", "node.name", name, "node.description",
+        "Test endpoint", "media.class", class, "audio.position",
+        capture ? "[ AUX0 AUX1 AUX2 ]" : "[ FL FR ]", "adapter.auto-port-config",
+        "{ mode = dsp monitor = true position = preserve }", NULL);
+    if (capture)
+        pw_properties_setf(props, "device.id", "%u", device_id);
+    struct pw_impl_node *node = pw_impl_factory_create_object(
+        pw_context_find_factory(context, "adapter"), NULL, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE,
+        props, SPA_ID_INVALID);
+    if (!node) {
+        perror("adapter");
+        exit(1);
+    }
+    return node;
+}
+
+// Synchronous audit also sees globals too short-lived for a snapshot.
+static FILE *audit;
+static void added(void *data, struct pw_global *global)
+{
+    fprintf(audit, "+ %u %s\n", pw_global_get_id(global), pw_global_get_type(global));
+}
+static void removed(void *data, struct pw_global *global)
+{
+    fprintf(audit, "- %u %s\n", pw_global_get_id(global), pw_global_get_type(global));
+}
+static const struct pw_context_events events = {
+    .version = PW_VERSION_CONTEXT_EVENTS,
+    .global_added = added,
+    .global_removed = removed,
+};
+
+static void command(void *data, int fd, uint32_t mask)
+{
+    char c;
+    if (read(fd, &c, 1) != 1)
+        exit(0);
+    switch (c) {
+    case 'a':
+        // Drain the audit synchronously between controller operations.
+        rewind(audit);
+        int ch;
+        while ((ch = fgetc(audit)) != EOF)
+            putchar(ch);
+        if (ftruncate(fileno(audit), 0) < 0)
+            exit(1);
+        rewind(audit);
+        break;
+    case 's': {
+        struct pw_impl_device *device = pw_context_create_device(
+            context,
+            pw_properties_new("device.name", "m0-device", "device.description", "Synthetic",
+                              "media.class", "Audio/Device", NULL),
+            0);
+        if (!device || pw_impl_device_register(device, NULL) < 0)
+            exit(1);
+        device_id = pw_global_get_id(pw_impl_device_get_global(device));
+        adapter("capture", "Audio/Source/Virtual", true);
+        const char *sinks[] = {"null_sink",     "games_sink",       "music_sink", "desktop_sink",
+                               "chrome_sink",   "discord_sink",     "slack_sink", "master_sink",
+                               "recorder_sink", "master_gain_input"};
+        const char *sources[] = {"mic_sink", "discord_mic_sink", "transcribe_sink"};
+        for (size_t i = 0; i < SPA_N_ELEMENTS(sinks); i++)
+            adapter(sinks[i], "Audio/Sink", false);
+        for (size_t i = 0; i < SPA_N_ELEMENTS(sources); i++)
+            adapter(sources[i], "Audio/Source/Virtual", false);
+        adapter("master_gain_output", "Audio/Source", false);
+        for (int i = 0; i < 6; i++) {
+            char name[16];
+            snprintf(name, sizeof name, "app%d", i);
+            adapter(name, "Stream/Output/Audio", false);
+        }
+        break;
+    }
+    case '+':
+        temporary = adapter("temporary", "Audio/Sink", false);
+        break;
+    case '=':
+        pw_impl_node_update_properties(
+            temporary, &SPA_DICT_ITEMS(SPA_DICT_ITEM_INIT("node.description", "Changed in place")));
+        break;
+    case '-':
+        pw_impl_node_destroy(temporary);
+        temporary = NULL;
+        break;
+    default:
+        exit(1);
+    }
+    puts("ok");
+    fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+    pw_init(&argc, &argv);
+    struct pw_main_loop *loop = pw_main_loop_new(NULL);
+    struct pw_loop *l = pw_main_loop_get_loop(loop);
+    context = pw_context_new(l, pw_properties_new("config.name", "fixture.conf", NULL), 0);
+    if (!context) {
+        perror("context");
+        return 1;
+    }
+    struct spa_hook hook;
+    audit = tmpfile();
+    if (!audit)
+        return 1;
+    pw_context_add_listener(context, &hook, &events, NULL);
+    pw_loop_add_io(l, STDIN_FILENO, SPA_IO_IN, false, command, NULL);
+    pw_main_loop_run(loop);
+    return 0;
+}
