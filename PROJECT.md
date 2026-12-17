@@ -1,9 +1,19 @@
 # Shoal — project charter and development brief
 
-**Status:** Initial owner-approved project name; proposed requirements and engineering direction, pending discovery.  
+**Status:** Native PipeWire direction and bounded M0 approved on 17 December 2026. M1 requires separate review.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
+
+### Owner decisions after discovery · 17 December 2026
+
+These decisions qualify the original proposals and sequencing below. See [discovery](docs/discovery.md) and [M0](docs/milestones/M0.md).
+
+- PipeWire is authoritative for observed topology. Shoal owns explicitly managed intent. Disconnect inside Shoal removes intent. Temporary endpoint loss retains it for restoration. Unexpected external disconnection pauses reconciliation and reports divergence.
+- Prefer independent PipeWire rack boundaries with compiled internal graphs, subject to testing. JACK and Carla remain fallbacks. Investigate per-rack process isolation before M3. Protect unrelated racks where possible. Failed rack ports may disappear temporarily if recovery is reliable.
+- Generic parameters are mandatory. Prefer floating native editors and defer embedding. Preserve typed MIDI visibility now. MIDI routing will be required later, with active MIDI processing deferred.
+- Judge replacement by functional chain equivalence. LV2 and LADSPA substitutes are acceptable, including for ZamComp. VST3 remains P1. Revisit LADSPA versus LV2 order at the first hosting milestone using complexity and actual coverage.
+- Arch source-first delivery. Prefer permissive licensing and independent libraries. License and long-term dependency choices remain open.
 
 ## 1. Mission
 

@@ -1,6 +1,6 @@
 # Shoal discovery and decision proposal
 
-17 December 2026 · For owner review · [Charter](../PROJECT.md) §8 · [Proposed M0](milestones/M0.md)
+17 December 2026 · Historical proposal, see [owner decisions](../PROJECT.md#owner-decisions-after-discovery--17-december-2026) · [Charter](../PROJECT.md) §8 · [Proposed M0](milestones/M0.md)
 
 **Choose native PipeWire for observation and routing.** Start with a read-only Rust client after approval. Later expose each independently patchable rack as a PipeWire filter with declared ports. Compile its internal wiring outside the audio callback. Keep JACK as a fallback for processing, and Carla as a migration baseline and possible compatibility host. None of these choices commits us to a GUI toolkit, plugin wrapper or license today.
 
