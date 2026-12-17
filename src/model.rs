@@ -1,0 +1,314 @@
+//! Process-local identity and a projection of the four observed interface types.
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Token {
+    generation: u64,
+    binding: u64,
+    pub id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Record {
+    pub id: u32,
+    pub serial: Option<u64>,
+    pub permissions: u32,
+    #[serde(flatten)]
+    pub facts: Facts,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type")]
+pub enum Facts {
+    Device {
+        name: Option<String>,
+        description: Option<String>,
+        class: Option<String>,
+    },
+    Node {
+        name: Option<String>,
+        description: Option<String>,
+        class: Option<String>,
+        device: Option<u32>,
+        state: Option<String>,
+        error: Option<String>,
+    },
+    Port {
+        node: Option<u32>,
+        local_id: Option<u32>,
+        name: Option<String>,
+        direction: Direction,
+        channel: Option<String>,
+        format: Option<String>,
+        media: Option<Media>,
+        physical: Option<bool>,
+        monitor: Option<bool>,
+    },
+    Link {
+        output_node: u32,
+        output_port: u32,
+        input_node: u32,
+        input_port: u32,
+        state: Option<String>,
+        error: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Input,
+    Output,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Media {
+    Audio,
+    Midi,
+    Video,
+    Control,
+}
+
+impl Media {
+    pub fn from_format(format: &str) -> Option<Self> {
+        match format.to_ascii_lowercase().split_whitespace().last()? {
+            "midi" | "ump" => Some(Self::Midi),
+            "audio" => Some(Self::Audio),
+            "video" => Some(Self::Video),
+            "control" => Some(Self::Control),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Entry {
+    binding: u64,
+    record: Option<Record>,
+}
+
+pub struct Inventory {
+    pub generation: u64,
+    next: u64,
+    entries: BTreeMap<u32, Entry>,
+    pub dirty: bool,
+}
+
+impl Inventory {
+    pub fn new(generation: u64) -> Self {
+        Self {
+            generation,
+            next: 0,
+            entries: BTreeMap::new(),
+            dirty: true,
+        }
+    }
+
+    pub fn announce(&mut self, id: u32) -> Token {
+        self.next += 1;
+        self.entries.insert(
+            id,
+            Entry {
+                binding: self.next,
+                record: None,
+            },
+        );
+        self.dirty = true;
+        Token {
+            generation: self.generation,
+            binding: self.next,
+            id,
+        }
+    }
+
+    pub fn remove(&mut self, id: u32) {
+        self.dirty |= self.entries.remove(&id).is_some();
+    }
+
+    // A delayed info callback cannot resurrect a removed or rebound global.
+    pub fn update(&mut self, token: Token, merge: impl FnOnce(Option<&Record>) -> Record) {
+        let Some(entry) = self.entries.get_mut(&token.id) else {
+            return;
+        };
+        if token.generation != self.generation || entry.binding != token.binding {
+            return;
+        }
+        let new = merge(entry.record.as_ref());
+        if entry.record.as_ref() != Some(&new) {
+            entry.record = Some(new);
+            self.dirty = true;
+        }
+    }
+
+    fn get(&self, id: u32) -> Option<&Facts> {
+        Some(&self.entries.get(&id)?.record.as_ref()?.facts)
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<&Record>, String> {
+        let mut records = Vec::with_capacity(self.entries.len());
+        for (&id, entry) in &self.entries {
+            let r = entry
+                .record
+                .as_ref()
+                .ok_or_else(|| format!("missing bind info for {id}"))?;
+            let valid = match &r.facts {
+                Facts::Device { .. } => true,
+                Facts::Node { device, state, .. } => {
+                    state.is_some()
+                        && device.is_none_or(|d| matches!(self.get(d), Some(Facts::Device { .. })))
+                }
+                Facts::Port { node, .. } => {
+                    node.is_some_and(|n| matches!(self.get(n), Some(Facts::Node { .. })))
+                }
+                Facts::Link {
+                    input_node,
+                    input_port,
+                    output_node,
+                    output_port,
+                    state,
+                    ..
+                } => {
+                    state.is_some()
+                        && matches!(self.get(*input_port),
+                        Some(Facts::Port { node: Some(n), direction: Direction::Input, .. }) if n == input_node)
+                        && matches!(self.get(*output_port),
+                        Some(Facts::Port { node: Some(n), direction: Direction::Output, .. }) if n == output_node)
+                }
+            };
+            if !valid {
+                return Err(format!("unresolved references or state for global {id}"));
+            }
+            records.push(r);
+        }
+        Ok(records)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: u32, serial: u64, facts: Facts) -> Record {
+        Record {
+            id,
+            serial: Some(serial),
+            permissions: 0o400,
+            facts,
+        }
+    }
+
+    fn node() -> Facts {
+        Facts::Node {
+            name: Some("same".into()),
+            description: Some("shared label".into()),
+            class: None,
+            device: None,
+            state: Some("idle".into()),
+            error: None,
+        }
+    }
+
+    fn port(direction: Direction) -> Facts {
+        Facts::Port {
+            node: Some(1),
+            local_id: Some(0),
+            name: None,
+            direction,
+            channel: None,
+            format: None,
+            media: None,
+            physical: None,
+            monitor: None,
+        }
+    }
+
+    #[test]
+    fn child_before_parent_and_missing_channel() {
+        let mut model = Inventory::new(1);
+        let child = model.announce(2);
+        model.update(child, |_| record(2, 12, port(Direction::Output)));
+        assert!(model.snapshot().is_err());
+        let parent = model.announce(1);
+        assert!(model.snapshot().is_err());
+        model.update(parent, |_| record(1, 11, node()));
+        let rows = model.snapshot().unwrap();
+        assert_eq!(rows[0].id, 1);
+        assert!(matches!(rows[1].facts, Facts::Port { channel: None, .. }));
+        model.remove(1);
+        assert!(model.snapshot().is_err());
+    }
+
+    #[test]
+    fn duplicate_info_and_identical_names() {
+        let mut model = Inventory::new(1);
+        for id in [1, 2] {
+            let token = model.announce(id);
+            model.update(token, |_| record(id, id.into(), node()));
+            model.dirty = false;
+            model.update(token, |_| record(id, id.into(), node()));
+            assert!(!model.dirty);
+        }
+        assert_eq!(model.snapshot().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn remove_while_binding_then_reuse_id() {
+        let mut model = Inventory::new(1);
+        let removed = model.announce(7);
+        model.remove(7);
+        model.update(removed, |_| panic!("resurrected"));
+        assert!(model.snapshot().unwrap().is_empty());
+        let first = model.announce(7);
+        model.update(first, |_| record(7, 61, node()));
+        model.remove(7);
+        let current = model.announce(7);
+        model.update(current, |_| record(7, 65, node()));
+        model.update(first, |_| panic!("stale callback"));
+        assert_eq!(model.snapshot().unwrap()[0].serial, Some(65));
+    }
+
+    #[test]
+    fn generation_invalidates_callbacks_even_with_identical_ids_and_binding_order() {
+        let old = Inventory::new(1).announce(7);
+        let mut fresh = Inventory::new(2);
+        fresh.announce(7);
+        fresh.update(old, |_| panic!("old generation"));
+        assert!(fresh.snapshot().is_err());
+    }
+
+    #[test]
+    fn link_requires_both_ports_with_matching_parents_and_directions() {
+        let mut model = Inventory::new(1);
+        let tokens = [
+            node(),
+            port(Direction::Input),
+            port(Direction::Input),
+            Facts::Link {
+                input_node: 1,
+                input_port: 2,
+                output_node: 1,
+                output_port: 3,
+                state: Some("paused".into()),
+                error: None,
+            },
+        ];
+        for (id, facts) in (1..).zip(tokens) {
+            let token = model.announce(id);
+            model.update(token, |_| record(id, id.into(), facts));
+        }
+        assert!(model.snapshot().is_err());
+        let new = model.announce(3);
+        model.update(new, |_| record(3, 10, port(Direction::Output)));
+        assert_eq!(model.snapshot().unwrap().len(), 4);
+        model.remove(3);
+        assert!(model.snapshot().is_err());
+    }
+
+    #[test]
+    fn unknown_format_is_not_assumed_audio() {
+        assert_eq!(Media::from_format("8 bit raw midi"), Some(Media::Midi));
+        assert_eq!(Media::from_format("other"), None);
+    }
+}

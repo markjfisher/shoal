@@ -1,0 +1,446 @@
+use crate::model::{Direction, Facts, Inventory, Media, Record, Token};
+use pipewire as pw;
+use pw::{
+    device::Device,
+    link::{Link, LinkChangeMask, LinkState},
+    node::{Node, NodeChangeMask, NodeState},
+    port::Port,
+    proxy::{Listener, ProxyT},
+    registry::{GlobalObject, Registry},
+    spa::utils::dict::DictRef,
+    types::ObjectType,
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io::{self, Write},
+    os::unix::net::UnixStream,
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+type Shared = Rc<RefCell<Inventory>>;
+
+// Drop the hook before its proxy. Both stay on the dispatch thread.
+struct Binding {
+    _listener: Box<dyn Listener>,
+    _proxy: Box<dyn ProxyT>,
+}
+
+struct Properties<'a>(Option<&'a DictRef>);
+
+impl Properties<'_> {
+    fn string(&self, key: &str) -> Option<String> {
+        self.0?.get(key).map(str::to_owned)
+    }
+    fn number<T: std::str::FromStr>(&self, key: &str) -> Option<T> {
+        parse(key, self.0?.get(key)?)
+    }
+    fn flag(&self, key: &str) -> Option<bool> {
+        match self.0?.get(key)? {
+            "1" => Some(true),
+            "0" => Some(false),
+            s => parse(key, s),
+        }
+    }
+}
+
+fn parse<T: std::str::FromStr>(key: &str, value: &str) -> Option<T> {
+    value
+        .parse()
+        .map_err(|_| eprintln!("invalid {key} value {value:?}, treating as unknown"))
+        .ok()
+}
+
+fn node_update(
+    old: Option<&Facts>,
+    p: Properties<'_>,
+    mask: NodeChangeMask,
+    state_change: Option<NodeState<'_>>,
+) -> Facts {
+    let mut next = old.cloned().unwrap_or(Facts::Node {
+        name: None,
+        description: None,
+        class: None,
+        device: None,
+        state: None,
+        error: None,
+    });
+    if let Facts::Node {
+        name,
+        description,
+        class,
+        device,
+        state,
+        error,
+    } = &mut next
+    {
+        if mask.contains(NodeChangeMask::PROPS) {
+            *name = p.string("node.name");
+            *description = p.string("node.description");
+            *class = p.string("media.class");
+            *device = p.number("device.id");
+        }
+        if let Some(new_state) = state_change {
+            *error = None;
+            *state = Some(
+                match new_state {
+                    NodeState::Error(s) => {
+                        *error = Some(s.into());
+                        "error"
+                    }
+                    NodeState::Creating => "creating",
+                    NodeState::Suspended => "suspended",
+                    NodeState::Idle => "idle",
+                    NodeState::Running => "running",
+                }
+                .into(),
+            );
+        }
+    }
+    next
+}
+
+fn bind(
+    registry: &Registry,
+    obj: &GlobalObject<&DictRef>,
+    model: Shared,
+    token: Token,
+) -> Result<Binding, pw::Error> {
+    let permissions = obj.permissions.bits();
+    let id = token.id;
+    // Info events carry complete property dictionaries when properties change.
+    // State-only notifications must retain the previous dictionary and vice versa.
+    macro_rules! listen {
+        ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr) => {{
+            let proxy: $ty = registry.bind(obj)?;
+            let listener = proxy
+                .add_listener_local()
+                .info(move |$info| {
+                    model.borrow_mut().update(token, |prior| {
+                        let $p = Properties($info.props());
+                        let $old = prior.map(|r| &r.facts);
+                        let serial = $p
+                            .number("object.serial")
+                            .or_else(|| prior.and_then(|r| r.serial));
+                        Record {
+                            id,
+                            serial,
+                            permissions,
+                            facts: $facts,
+                        }
+                    });
+                })
+                .register();
+            Ok(Binding {
+                _listener: Box::new(listener),
+                _proxy: Box::new(proxy),
+            })
+        }};
+    }
+    match obj.type_ {
+        ObjectType::Device => listen!(Device, |info, p, old| {
+            if let Some(previous) = old.filter(|_| {
+                !info
+                    .change_mask()
+                    .contains(pw::device::DeviceChangeMask::PROPS)
+            }) {
+                previous.clone()
+            } else {
+                Facts::Device {
+                    name: p.string("device.name"),
+                    description: p.string("device.description"),
+                    class: p.string("media.class"),
+                }
+            }
+        }),
+        ObjectType::Port => listen!(Port, |info, p, old| {
+            if let Some(previous) =
+                old.filter(|_| !info.change_mask().contains(pw::port::PortChangeMask::PROPS))
+            {
+                previous.clone()
+            } else {
+                let format = p.string("format.dsp");
+                Facts::Port {
+                    node: p.number("node.id"),
+                    local_id: p.number("port.id"),
+                    name: p.string("port.name"),
+                    direction: if info.direction() == pw::spa::utils::Direction::Input {
+                        Direction::Input
+                    } else {
+                        Direction::Output
+                    },
+                    channel: p.string("audio.channel"),
+                    media: format.as_deref().and_then(Media::from_format),
+                    format,
+                    physical: p.flag("port.physical"),
+                    monitor: p.flag("port.monitor"),
+                }
+            }
+        }),
+        ObjectType::Node => listen!(Node, |info, p, old| {
+            let mask = info.change_mask();
+            node_update(
+                old,
+                p,
+                mask,
+                mask.contains(NodeChangeMask::STATE).then(|| info.state()),
+            )
+        }),
+        ObjectType::Link => listen!(Link, |info, p, old| {
+            if let Some(previous) =
+                old.filter(|_| !info.change_mask().contains(LinkChangeMask::STATE))
+            {
+                previous.clone()
+            } else {
+                let mut error = None;
+                let state = match info.state() {
+                    LinkState::Error(s) => {
+                        error = Some(s.into());
+                        "error"
+                    }
+                    LinkState::Unlinked => "unlinked",
+                    LinkState::Init => "init",
+                    LinkState::Negotiating => "negotiating",
+                    LinkState::Allocating => "allocating",
+                    LinkState::Paused => "paused",
+                    LinkState::Active => "active",
+                };
+                Facts::Link {
+                    output_node: info.output_node_id(),
+                    output_port: info.output_port_id(),
+                    input_node: info.input_node_id(),
+                    input_port: info.input_port_id(),
+                    state: Some(state.into()),
+                    error,
+                }
+            }
+        }),
+        _ => unreachable!("filtered by registry listener"),
+    }
+}
+
+const DEADLINE: Duration = Duration::from_secs(4);
+
+#[derive(Default)]
+struct Health {
+    failure: RefCell<Option<String>>,
+}
+
+impl Health {
+    fn bind_failed(&self, interface: &str, id: u32, error: impl std::fmt::Display) {
+        self.fail(format!("bind {interface} {id} failed: {error}"));
+    }
+
+    fn fail(&self, reason: String) {
+        self.failure.borrow_mut().get_or_insert(reason);
+    }
+    fn check(&self, elapsed: Duration, waiting: &str) -> Result<(), String> {
+        if let Some(e) = self.failure.take() {
+            return Err(e);
+        }
+        if elapsed >= DEADLINE {
+            return Err(format!("timeout waiting for {waiting}"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Frame<'a> {
+    schema: u32,
+    generation: u64,
+    sequence: u64,
+    complete: bool,
+    objects: Vec<&'a Record>,
+}
+
+pub fn run(path: &Path, watch: Option<Duration>) -> Result<(), Box<dyn std::error::Error>> {
+    let start = Instant::now();
+    // A connected fd avoids libpipewire's environment overrides and remote fallback.
+    let socket = UnixStream::connect(path)?;
+    socket.set_nonblocking(true)?;
+    let main = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&main, None)?;
+    let core = context.connect_fd_rc(socket.into(), None)?;
+    let registry = core.get_registry_rc()?;
+    let model = Rc::new(RefCell::new(Inventory::new(1)));
+    let health = Rc::new(Health::default());
+    let done = Rc::new(Cell::new(None));
+    let _core_listener = core
+        .add_listener_local()
+        .done({
+            let done = done.clone();
+            move |id, seq| {
+                if id == pw::core::PW_ID_CORE {
+                    done.set(Some(seq))
+                }
+            }
+        })
+        .error({
+            let health = health.clone();
+            move |id, _, code, msg| {
+                health.fail(format!("PipeWire error on proxy {id} ({code}): {msg}"))
+            }
+        })
+        .register();
+
+    let bindings = Rc::new(RefCell::new(HashMap::new()));
+    let _registry_listener = registry
+        .add_listener_local()
+        .global({
+            let registry = registry.downgrade();
+            let model = model.clone();
+            let health = health.clone();
+            let bindings = bindings.clone();
+            move |obj| {
+                if !matches!(
+                    obj.type_,
+                    ObjectType::Node | ObjectType::Port | ObjectType::Device | ObjectType::Link
+                ) {
+                    return;
+                }
+                let Some(registry) = registry.upgrade() else {
+                    return;
+                };
+                let token = model.borrow_mut().announce(obj.id);
+                match bind(&registry, obj, model.clone(), token) {
+                    Ok(binding) => {
+                        bindings.borrow_mut().insert(obj.id, binding);
+                    }
+                    Err(e) => health.bind_failed(obj.type_.to_str(), obj.id, e),
+                }
+            }
+        })
+        .global_remove({
+            let model = model.clone();
+            move |id| {
+                model.borrow_mut().remove(id);
+                bindings.borrow_mut().remove(&id);
+            }
+        })
+        .register();
+
+    let dispatch = || {
+        main.loop_()
+            .iterate(pw::loop_::Timeout::Finite(Duration::from_millis(25)));
+    };
+    // First barrier covers registry enumeration. The second covers binds issued
+    // by enumeration callbacks. New arrivals remain pending until info arrives.
+    for phase in ["registry sync", "bind sync"] {
+        let seq = core.sync(0)?;
+        while done.get() != Some(seq) {
+            dispatch();
+            health.check(start.elapsed(), phase)?;
+        }
+    }
+
+    let mut pending = Some(start);
+    let mut until = None;
+    let mut sequence = 0u64;
+    let mut out = io::stdout().lock();
+    loop {
+        health.check(Duration::ZERO, "server")?;
+        let mut inventory = model.borrow_mut();
+        if inventory.dirty {
+            let since = pending.get_or_insert_with(Instant::now);
+            match inventory.snapshot() {
+                Err(reason) => health.check(since.elapsed(), &reason)?,
+                Ok(records) => {
+                    let frame = Frame {
+                        schema: 1,
+                        generation: inventory.generation,
+                        sequence,
+                        complete: true,
+                        objects: records,
+                    };
+                    // Buffer one line so stdout never sees a partially serialized frame.
+                    let line = serde_json::to_vec(&frame)?;
+                    out.write_all(&line)?;
+                    writeln!(out)?;
+                    out.flush()?;
+                    inventory.dirty = false;
+                    pending = None;
+                    sequence += 1;
+                    let Some(duration) = watch else { return Ok(()) };
+                    until.get_or_insert_with(|| Instant::now() + duration);
+                }
+            }
+        }
+        if until.is_some_and(|end| Instant::now() >= end) {
+            inventory.snapshot()?;
+            return Ok(());
+        }
+        drop(inventory);
+        dispatch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pw::properties::properties;
+
+    #[test]
+    fn state_and_property_changes_are_independent() {
+        let props = properties! {"node.name"=>"mic", "device.id"=>"9"};
+        let initial = node_update(
+            None,
+            Properties(Some(props.dict())),
+            NodeChangeMask::PROPS,
+            Some(NodeState::Idle),
+        );
+        let updated = node_update(
+            Some(&initial),
+            Properties(None),
+            NodeChangeMask::STATE,
+            Some(NodeState::Running),
+        );
+        assert!(
+            matches!(&updated,Facts::Node{name:Some(n),device:Some(9),state:Some(s),..} if n=="mic" && s=="running")
+        );
+        let new = properties! {"node.name"=>"renamed"};
+        let renamed = node_update(
+            Some(&updated),
+            Properties(Some(new.dict())),
+            NodeChangeMask::PROPS,
+            None,
+        );
+        assert!(
+            matches!(&renamed,Facts::Node{name:Some(n),device:None,state:Some(s),..} if n=="renamed" && s=="running")
+        );
+    }
+
+    #[test]
+    fn malformed_optional_values_are_unknown() {
+        let props = properties! {"device.id"=>"-4","port.monitor"=>"perhaps"};
+        let p = Properties(Some(props.dict()));
+        assert_eq!(p.number::<u32>("device.id"), None);
+        assert_eq!(p.flag("port.monitor"), None);
+    }
+
+    #[test]
+    fn denied_bind_fails_before_publication() {
+        let health = Health::default();
+        health.bind_failed("Node", 6, io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(
+            health
+                .check(Duration::ZERO, "bind sync")
+                .unwrap_err()
+                .contains("permission denied")
+        );
+    }
+
+    #[test]
+    fn missing_sync_has_a_deadline() {
+        let health = Health::default();
+        assert!(health.check(Duration::ZERO, "registry sync").is_ok());
+        assert!(
+            health
+                .check(DEADLINE, "registry sync")
+                .unwrap_err()
+                .contains("registry sync")
+        );
+    }
+}
