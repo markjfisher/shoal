@@ -1,6 +1,6 @@
 # Shoal — project charter and development brief
 
-**Status:** M0 accepted. M1 specification approved on 17 December 2026. M1 Slice 1 accepted on the owner's desktop. Retain the custom egui canvas and visual style. Slice 2 is authorized for read-only navigation and layout. Stop for review before Slice 3.
+**Status:** M0 and M1 Slices 1 and 2 accepted. M1 Slice 3 authorized for explicit temporary audio patching. Stop for owner review before M2.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
@@ -10,7 +10,9 @@
 These decisions qualify the original proposals and sequencing below. See [discovery](docs/discovery.md) and [M0](docs/milestones/M0.md).
 
 - PipeWire is authoritative for observed topology. Shoal owns explicitly managed intent. Disconnect inside Shoal removes intent. Temporary endpoint loss retains it for restoration. Unexpected external disconnection pauses reconciliation and reports divergence.
-- M1 starts with a read-only custom egui canvas. PipeWire alone confirms topology. Future pending operations must remain separate. M1 patching will use temporary connection-owned links and disconnect only those created by Shoal. Safe removal of explicitly selected external links remains deferred R02 functionality.
+- Preserve the accepted custom egui canvas, smooth node movement, mouse-centred zoom, background pan, global text scaling, node and port highlighting with secondary rings, shaped audio and MIDI pins, wire underpasses, highlighted wires on top and inspector navigation.
+- Consider named viewport bookmarks, optional minimap/navigation and persisted camera state alongside M2 layout persistence. These UX requirements are outside M1.
+- M1 starts read-only. PipeWire alone confirms topology. Keep pending operations separate. M1 patching uses temporary connection-owned links and disconnects only those created by Shoal. Safe removal of explicitly selected external links remains deferred R02 functionality.
 - Prefer independent PipeWire rack boundaries with compiled internal graphs, subject to testing. JACK and Carla remain fallbacks. Investigate per-rack process isolation before M3. Protect unrelated racks where possible. Failed rack ports may disappear temporarily if recovery is reliable.
 - Generic parameters are mandatory. Prefer floating native editors and defer embedding. Preserve typed MIDI visibility now. MIDI routing will be required later, with active MIDI processing deferred.
 - Judge replacement by functional chain equivalence. LV2 and LADSPA substitutes are acceptable, including for ZamComp. VST3 remains P1. Revisit LADSPA versus LV2 order at the first hosting milestone using complexity and actual coverage.
