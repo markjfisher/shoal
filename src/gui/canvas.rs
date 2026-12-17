@@ -107,13 +107,13 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
             DIM,
         );
     }
-    label(
-        &p,
-        pos2(rect.right() - 159., y),
-        Align2::RIGHT_CENTER,
-        "READ ONLY",
-        13.,
-        DIM,
+    if nav.patch.socket.is_empty() {
+        nav.patch.socket = path.display().to_string();
+    }
+    nav.patch.toggle(
+        ui,
+        Rect::from_center_size(pos2(rect.right() - 210., y), vec2(132., 30.)),
+        matches!(view.phase, Phase::Live),
     );
     let retry = health(ui, top, view);
     let live = matches!(view.phase, Phase::Live);
@@ -209,6 +209,7 @@ struct Scene<'a> {
     pins: HashMap<(Token, Token), Pos2>,
     hover: Option<Target>,
     active: Vec<Target>,
+    cables: Vec<Token>,
     lit: std::collections::HashSet<(Token, Token)>,
     selected: std::collections::HashSet<Token>,
     titles: HashMap<Token, String>,
@@ -226,6 +227,8 @@ fn channel_color(ch: Option<&str>) -> Color32 {
 impl<'a> Scene<'a> {
     fn paint(&mut self, ui: &mut Ui, body: Rect, graph: &'a Graph, nav: &Navigation) {
         self.hover = nav.hover;
+        self.cables
+            .extend([nav.patch.wire, nav.patch.hovered].into_iter().flatten());
         self.selected.clone_from(&nav.ws.selected);
         if self.selected.len() > 1 {
             self.active
@@ -300,6 +303,24 @@ impl<'a> Scene<'a> {
             cards.push((card, r));
         }
         let connected = self.wires(&p, graph, &colors, s);
+        if let Some((e, _, origin)) = nav.patch.drag
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && origin.distance(pos) > 5.
+        {
+            let start = self.pins.get(&e).copied().unwrap_or(origin);
+            let curve = epaint::CubicBezierShape::from_points_stroke(
+                super::patchbay::curve(start, pos, s),
+                false,
+                Color32::TRANSPARENT,
+                Stroke::NONE,
+            );
+            p.extend(Shape::dashed_line(
+                &curve.flatten(Some(0.5)),
+                Stroke::new(3., GOLD),
+                9.,
+                6.,
+            ));
+        }
         for (card, r) in cards {
             self.card(ui, card, r, s, &connected);
         }
@@ -389,9 +410,11 @@ impl<'a> Scene<'a> {
             .iter()
             .map(|w| {
                 (
-                    self.active
-                        .iter()
-                        .any(|t| t.matches(w.from) || t.matches(w.to)),
+                    self.cables.contains(&w.link.key)
+                        || self
+                            .active
+                            .iter()
+                            .any(|t| t.matches(w.from) || t.matches(w.to)),
                     w,
                 )
             })
@@ -431,13 +454,12 @@ impl<'a> Scene<'a> {
                     error.as_deref().unwrap_or_default()
                 ));
             }
-            let color = if !self.active.is_empty() && !highlight {
+            let color = if (!self.active.is_empty() || !self.cables.is_empty()) && !highlight {
                 color.gamma_multiply(0.32)
             } else {
                 color
             };
-            let dx = vec2(((b.x - a.x) * 0.48).max(48. * s), 0.);
-            let points = [a, a + dx, b - dx, b];
+            let points = super::patchbay::curve(a, b, s);
             for (weight, ink) in [(6., BG), (if highlight { 3.8 } else { 2. }, color)] {
                 p.add(epaint::CubicBezierShape::from_points_stroke(
                     points,

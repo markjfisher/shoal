@@ -1,5 +1,6 @@
 mod canvas;
 mod navigation;
+mod patchbay;
 #[cfg(feature = "gui-qa")]
 mod qa;
 use crate::feed::{Feed, Phase, View};
@@ -14,7 +15,7 @@ pub fn run(path: PathBuf) -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(
-        "Shoal · Read-only patchbay",
+        "Shoal · PipeWire patchbay",
         options,
         Box::new(move |cc| Ok(Box::new(App::connect(path, 1, cc.egui_ctx.clone())))),
     )
@@ -66,12 +67,15 @@ impl eframe::App for App {
                 d.replay(&mut self.view);
             }
         }
+        self.nav.patch.begin(&self.view, &self.feed.1, ui.ctx());
         let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav);
+        self.nav.patch.dialog(ui.ctx(), &self.view, &self.feed.1);
         #[cfg(feature = "gui-qa")]
         if let Some(d) = &self.driver {
             d.painted(ui, &self.view, &self.nav);
         }
         if matches!(self.view.phase, Phase::Disconnected(_))
+            && !self.nav.patch.busy()
             && (retry || ui.input(|i| i.key_pressed(Key::R)))
         {
             *self = Self::connect(

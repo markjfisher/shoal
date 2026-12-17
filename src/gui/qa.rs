@@ -98,6 +98,7 @@ impl Driver {
         let events = &mut input.events;
         let mut number = || words.next().unwrap().parse::<f32>().unwrap();
         match action {
+            "pause" => std::thread::sleep(std::time::Duration::from_secs(2)),
             "frame" => {}
             "wheel" => events.push(Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
@@ -212,6 +213,8 @@ impl Driver {
             "selected":ws.selected.iter().map(|k|k.id).collect::<Vec<_>>(),
             "port":ws.focus.and_then(|f|f.port.map(|k|k.id)),
             "highlighted":nav.highlighted,
+            "operation":nav.patch.status.id,"phase":view.phase,"buttons":nav.patch.buttons,"patching":nav.patch.enabled,"owned":nav.patch.status.owned.iter().map(|t|t.id).collect::<Vec<_>>(),
+            "pending":nav.patch.status.pending,"lines":nav.patch.status.lines,"wire":nav.patch.wire.map(|t|t.id),
             "hover":nav.hover.and_then(|f|f.port.map(|k|k.id)),
             "query":nav.query,"search":nav.search,
             "links":graph.wires.len(),"ports":graph.cards.iter().map(|c|c.inputs.len()+c.outputs.len()).sum::<usize>(),

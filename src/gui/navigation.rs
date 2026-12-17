@@ -9,6 +9,7 @@ use eframe::egui::*;
 
 #[derive(Default)]
 pub struct Navigation {
+    pub patch: super::patchbay::Patchbay,
     pub ws: Workspace,
     #[cfg(feature = "gui-qa")]
     pub highlighted: Vec<u32>,
@@ -25,6 +26,7 @@ pub struct Navigation {
     pending_center: Option<Target>,
     button: Option<PointerButton>,
     pressed_target: Option<Target>,
+    pressed_revision: u64,
 }
 
 impl Navigation {
@@ -54,7 +56,7 @@ impl Navigation {
     }
 
     pub fn area(&self, body: Rect) -> Rect {
-        if self.search || self.inspector {
+        if self.search || self.inspector || self.patch.wire.is_some() {
             body.with_max_x(body.right() - (body.width() * 0.4).min(346.))
         } else {
             body
@@ -67,6 +69,7 @@ impl Navigation {
         }
     }
     fn clear(&mut self) {
+        self.patch.wire = None;
         self.ws.selected.clear();
         self.ws.focus = None;
         self.inspector = false;
@@ -179,6 +182,7 @@ impl Navigation {
                 self.search = false;
             } else {
                 self.inspector = false;
+                self.patch.wire = None;
             }
             return;
         }
@@ -217,6 +221,8 @@ impl Navigation {
                     }
                 }
             });
+        } else if let Some(k) = self.patch.wire {
+            self.patch.wire_details(ui, graph, k);
         } else if let Some(target) = self.ws.focus
             && let Some(card) = graph.cards.iter().find(|c| c.node.key == target.node)
         {
@@ -284,6 +290,13 @@ impl Navigation {
                             port: Some(end.1),
                         });
                     }
+                    if self.patch.status.owned.contains(&wire.link.key)
+                        && ui
+                            .button(format!("Inspect temporary link #{}", wire.link.key.id))
+                            .clicked()
+                    {
+                        self.patch.wire = Some(wire.link.key);
+                    }
                     count += 1;
                 }
                 if count == 0 {
@@ -296,6 +309,7 @@ impl Navigation {
         if let Some(target) = jump {
             self.search = false;
             self.inspector = true;
+            self.patch.wire = None;
             self.pending_center = Some(target);
             ui.ctx().request_repaint();
         }
@@ -305,6 +319,11 @@ impl Navigation {
         if let Some(target) = self.pending_center.take() {
             self.focus(graph, target);
         }
+        if self.patch.busy() {
+            self.hover = None;
+            self.patch.hovered = None;
+            return;
+        }
         let events = ui.input(|i| i.events.clone());
         for event in events {
             match event {
@@ -313,7 +332,9 @@ impl Navigation {
                     pressed: true,
                     ..
                 } => {
-                    if self.ws.dragging() {
+                    if self.patch.drag.take().is_some() {
+                        self.button = None
+                    } else if self.ws.dragging() {
                         self.ws.cancel();
                         self.button = None;
                     } else if self.search {
@@ -364,6 +385,12 @@ impl Navigation {
                     } else if button == PointerButton::Primary
                         && let Some(t) = hit
                     {
+                        self.patch.wire = None;
+                        if self.patch.enabled
+                            && let Some(k) = t.port
+                        {
+                            self.patch.drag = Some(((t.node, k), self.patch.revision, pos));
+                        }
                         let multi = modifiers.shift || modifiers.command;
                         if !multi && t.port.is_none() && self.ws.selected.contains(&t.node) {
                             self.ws.focus = Some(t);
@@ -376,6 +403,7 @@ impl Navigation {
                     } else {
                         continue;
                     }
+                    self.pressed_revision = self.patch.revision;
                     self.pressed_target = hit;
                     self.button = Some(button);
                 }
@@ -390,6 +418,27 @@ impl Navigation {
                     let at = (pos - self.origin).into();
                     self.ws.motion(at);
                     self.ws.release();
+                    if let Some((start, rev, origin)) = self.patch.drag.take()
+                        && origin.distance(pos) > 5.
+                    {
+                        if rev != self.patch.revision {
+                            self.patch.error =
+                                Some("Stale drag. Review the latest topology.".into())
+                        } else if clip.contains(pos)
+                            && let Some(t) = self.ws.hit(graph, at)
+                            && let Some(port) = t.port
+                        {
+                            self.patch.preview(
+                                crate::patch::Pair(start, (t.node, port)),
+                                None,
+                                rev,
+                            );
+                        } else {
+                            let message = "Drag from an audio output to an input. Zoom in to target individual ports.";
+                            self.patch.error = Some(message.into());
+                        }
+                        continue;
+                    }
                     if button == PointerButton::Primary
                         && ui.input(|i| i.pointer.primary_clicked())
                         && clip.contains(pos)
@@ -409,11 +458,21 @@ impl Navigation {
                             }
                         } else {
                             self.clear();
+                            if self.pressed_revision != self.patch.revision {
+                                continue;
+                            }
+                            let hits = self.wires_at(graph, pos);
+                            if hits.len() == 1 {
+                                self.patch.wire = Some(hits[0]);
+                            } else {
+                                self.patch.hits = hits;
+                            }
                         }
                         ui.ctx().request_repaint();
                     }
                 }
                 Event::WindowFocused(false) => {
+                    self.patch.drag = None;
                     self.ws.cancel();
                     self.button = None;
                 }
@@ -433,6 +492,13 @@ impl Navigation {
             .input(|i| i.pointer.hover_pos())
             .filter(|p| clip.contains(*p))
             .and_then(|p| self.ws.hit(graph, (p - self.origin).into()));
+        self.patch.hovered = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| clip.contains(*p) && self.hover.is_none() && !self.ws.dragging())
+            .and_then(|p| self.wires_at(graph, p).first().copied());
+        if self.patch.hovered.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         if self.ws.dragging() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
