@@ -42,7 +42,7 @@ impl View {
 
 type Slot = Mutex<Option<View>>;
 
-pub struct Feed(Arc<Slot>);
+pub struct Feed(Arc<Slot>, pub crate::patch::Client);
 
 impl Feed {
     pub fn connect(path: PathBuf, initial: View, repaint: impl Fn() + Send + 'static) -> Self {
@@ -54,7 +54,9 @@ impl Feed {
                 repaint()
             }
         });
+        let (client, server) = crate::patch::channel(wake.clone());
         let mut sink = Publisher {
+            server,
             slot: Arc::downgrade(&slot),
             wake,
             current: initial,
@@ -62,10 +64,11 @@ impl Feed {
         };
         thread::spawn(move || {
             if let Err(error) = observe::observe(&path, &mut sink) {
+                sink.server.disconnected();
                 sink.send(Phase::Disconnected(error.to_string()));
             }
         });
-        Self(slot)
+        Self(slot, client)
     }
 
     pub fn take(&self) -> Option<View> {
@@ -74,6 +77,7 @@ impl Feed {
 }
 
 struct Publisher {
+    server: crate::patch::Server,
     slot: Weak<Slot>,
     wake: mpsc::SyncSender<()>,
     current: View,
@@ -95,6 +99,9 @@ impl Publisher {
 }
 
 impl Observer for Publisher {
+    fn patch(&self) -> Option<(&View, &crate::patch::Server)> {
+        Some((&self.current, &self.server))
+    }
     fn generation(&self) -> u64 {
         self.current.generation
     }
@@ -133,8 +140,10 @@ mod tests {
     #[test]
     fn paused_consumer_gets_one_wake_and_only_the_latest_status() {
         let (wake, rx) = mpsc::sync_channel(1);
-        let feed = Feed(Arc::new(Mutex::new(None)));
+        let (client, server) = crate::patch::channel(wake.clone());
+        let feed = Feed(Arc::new(Mutex::new(None)), client);
         let mut producer = Publisher {
+            server,
             slot: Arc::downgrade(&feed.0),
             wake,
             current: View::initial(4),

@@ -259,6 +259,10 @@ struct Frame<'a> {
 type ResultBox = Result<(), Box<dyn std::error::Error>>;
 
 pub trait Observer {
+    #[cfg(feature = "gui")]
+    fn patch(&self) -> Option<(&crate::feed::View, &crate::patch::Server)> {
+        None
+    }
     fn generation(&self) -> u64 {
         1
     }
@@ -327,6 +331,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let model = Rc::new(RefCell::new(Inventory::new(sink.generation())));
     let health = Rc::new(Health::default());
     let done = Rc::new(Cell::new(None));
+    #[cfg(feature = "gui")]
+    let errors: crate::patch::native::Errors = Default::default();
+    #[cfg(feature = "gui")]
+    let mut worker = crate::patch::Worker::default();
     let _core_listener = core
         .add_listener_local()
         .done({
@@ -339,7 +347,13 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         })
         .error({
             let health = health.clone();
+            #[cfg(feature = "gui")]
+            let errors = errors.clone();
             move |id, _, code, msg| {
+                #[cfg(feature = "gui")]
+                if crate::patch::native::error(&errors, id, msg) {
+                    return;
+                }
                 health.fail(format!("PipeWire error on proxy {id} ({code}): {msg}"))
             }
         })
@@ -434,6 +448,18 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         if sink.finished() {
             inventory.snapshot()?;
             return Ok(());
+        }
+        #[cfg(feature = "gui")]
+        if (!inventory.dirty || pending.is_some())
+            && let Some((view, server)) = sink.patch()
+            && worker.tick(view, server, |pair, i| {
+                crate::patch::native::Handle::create(&core, &errors, pair, i)
+            })
+        {
+            // Refresh from the reducer after a server round trip. No command replay.
+            last_probe = Instant::now();
+            probe = Some(core.sync(0)?);
+            inventory.dirty = true;
         }
         drop(inventory);
         dispatch();

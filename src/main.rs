@@ -8,6 +8,8 @@ mod gui;
 mod model;
 mod observe;
 #[cfg(feature = "gui")]
+mod patch;
+#[cfg(feature = "gui")]
 mod workspace;
 
 use std::{env, path::Path, process::ExitCode, time::Duration};

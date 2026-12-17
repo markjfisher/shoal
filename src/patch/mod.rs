@@ -1,0 +1,229 @@
+//! Pure routing decisions over a confirmed snapshot. Nothing in this module
+//! infers ownership from names, endpoint equality or object properties.
+pub mod native;
+mod worker;
+use crate::{
+    graph::{Card, Graph, Item, Wire},
+    model::{Facts, Media, Token},
+};
+use std::collections::HashSet;
+pub use worker::{Client, Server, Status, Worker, channel};
+
+pub type End = (Token, Token);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pair(pub End, pub End);
+impl Pair {
+    pub fn matches(self, w: &Wire) -> bool {
+        self == Self(w.from, w.to)
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leg {
+    pub pair: Pair,
+    pub existing: Option<Token>,
+    pub contributors: Vec<Token>,
+    pub label: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub legs: Vec<Leg>,
+    pub remove: bool,
+}
+#[derive(Clone)]
+pub struct Request {
+    pub id: u64,
+    pub generation: u64,
+    pub revision: u64,
+    pub plan: Plan,
+    pub fan_in: bool,
+}
+pub fn endpoint(g: &Graph, e: End, out: bool) -> Result<(&Card, &Item), String> {
+    let c = g
+        .cards
+        .iter()
+        .find(|c| c.node.key == e.0)
+        .ok_or("Node disappeared or was replaced")?;
+    let ports = if out { &c.outputs } else { &c.inputs };
+    let p = ports
+        .iter()
+        .find(|p| p.key == e.1)
+        .ok_or("Use an existing output to input. Port changed or direction is wrong")?;
+    Ok((c, p))
+}
+pub fn describe(g: &Graph, e: End, out: bool) -> String {
+    let Ok((c, p)) = endpoint(g, e, out) else {
+        return "Missing endpoint".into();
+    };
+    let Facts::Port { name, channel, .. } = &p.record.facts else {
+        unreachable!()
+    };
+    format!(
+        "{} #{} / {} [{}] #{}",
+        crate::workspace::friendly(g, c),
+        e.0.id,
+        name.as_deref().unwrap_or("?"),
+        channel.as_deref().unwrap_or("?"),
+        e.1.id
+    )
+}
+fn channel_name(p: &Item) -> Option<&str> {
+    if let Facts::Port { channel, .. } = &p.record.facts {
+        channel.as_deref()
+    } else {
+        None
+    }
+}
+fn stereo_end(g: &Graph, e: End, out: bool, ch: &str) -> Result<End, String> {
+    let (c, p) = endpoint(g, e, out)?;
+    if !matches!(channel_name(p), Some("FL" | "FR")) {
+        return Err("Stereo requires FL and FR. Patch AUX or mono individually".into());
+    }
+    let mut ports = if out { &c.outputs } else { &c.inputs }
+        .iter()
+        .filter(|p| channel_name(p) == Some(ch));
+    let first = ports
+        .next()
+        .ok_or_else(|| format!("Missing {ch} on node #{}", e.0.id))?;
+    if ports.next().is_some() {
+        return Err(format!(
+            "Ambiguous {ch} on node #{}. Patch individually",
+            e.0.id
+        ));
+    }
+    Ok((e.0, first.key))
+}
+fn stereo_pair(g: &Graph, left: Pair, right: Pair) -> Result<(), String> {
+    for (ch, p) in [("FL", left), ("FR", right)] {
+        if stereo_end(g, left.0, true, ch)? != p.0 || stereo_end(g, left.1, false, ch)? != p.1 {
+            return Err("Stereo membership changed".into());
+        }
+    }
+    Ok(())
+}
+fn feedback(g: &Graph, pairs: &[Pair]) -> bool {
+    // Treat every node as potentially forwarding to all outputs, including monitors.
+    pairs.iter().any(|Pair((src, _), (dst, _))| {
+        let mut stack = vec![*dst];
+        let mut seen = HashSet::new();
+        while let Some(n) = stack.pop() {
+            if n == *src {
+                return true;
+            }
+            if seen.insert(n) {
+                stack.extend(g.wires.iter().filter(|w| w.from.0 == n).map(|w| w.to.0));
+                stack.extend(pairs.iter().filter(|p| p.0.0 == n).map(|p| p.1.0));
+            }
+        }
+        false
+    })
+}
+pub fn plan(
+    g: &Graph,
+    pair: Pair,
+    stereo: bool,
+    remove: Option<Token>,
+    owned: &HashSet<Token>,
+) -> Result<Plan, String> {
+    let pairs = if stereo {
+        let mut pairs = vec![];
+        for ch in ["FL", "FR"] {
+            pairs.push(Pair(
+                stereo_end(g, pair.0, true, ch)?,
+                stereo_end(g, pair.1, false, ch)?,
+            ));
+        }
+        if !pairs.contains(&pair) {
+            return Err("Start stereo from matching left or right channels".into());
+        }
+        pairs
+    } else {
+        vec![pair]
+    };
+    if remove.is_none() && feedback(g, &pairs) {
+        return Err(
+            "Potential feedback through this node or its monitors. Choose another destination"
+                .into(),
+        );
+    }
+    let mut legs = vec![];
+    for p in pairs {
+        for (e, out) in [(p.0, true), (p.1, false)] {
+            let (c, port) = endpoint(g, e, out)?;
+            if !matches!(
+                port.record.facts,
+                Facts::Port {
+                    media: Some(Media::Audio),
+                    ..
+                }
+            ) {
+                return Err("Only identified audio ports can be patched".into());
+            }
+            // Link creation uses the factory. Ports expose RX, not a mutable port method.
+            if c.node.record.permissions & 0o700 != 0o700
+                || port.record.permissions & 0o500 != 0o500
+            {
+                return Err(format!("Insufficient permissions for port #{}", e.1.id));
+            }
+        }
+        let mut matches = g.wires.iter().filter(|w| p.matches(w));
+        let existing = if let Some(key) = remove {
+            let w = if pair == p {
+                matches.find(|w| w.link.key == key)
+            } else {
+                let first = matches.next();
+                if matches.next().is_some() {
+                    return Err("Ambiguous stereo companion. Remove individually".into());
+                }
+                first
+            }
+            .ok_or("Missing link. Inspect the current topology")?;
+            if !owned.contains(&w.link.key) {
+                return Err(
+                    "External link. Only this connection’s temporary links can be removed".into(),
+                );
+            }
+            Some(w.link.key)
+        } else {
+            matches.next().map(|w| w.link.key)
+        };
+        let contributors = g
+            .wires
+            .iter()
+            .filter(|w| w.to == p.1 && !p.matches(w))
+            .map(|w| w.link.key)
+            .collect();
+        legs.push(Leg {
+            pair: p,
+            existing,
+            contributors,
+            label: format!("{} to {}", describe(g, p.0, true), describe(g, p.1, false)),
+        });
+    }
+    Ok(Plan {
+        legs,
+        remove: remove.is_some(),
+    })
+}
+impl Plan {
+    pub fn fan_in(&self) -> bool {
+        !self.remove
+            && self
+                .legs
+                .iter()
+                .any(|l| l.existing.is_none() && !l.contributors.is_empty())
+    }
+    pub fn validate(&self, g: &Graph, owned: &HashSet<Token>) -> Result<(), String> {
+        let first = &self.legs[0];
+        let now = plan(
+            g,
+            first.pair,
+            self.legs.len() == 2,
+            if self.remove { first.existing } else { None },
+            owned,
+        )?;
+        if self != &now {
+            return Err("Topology changed. Review the current connections".into());
+        }
+        Ok(())
+    }
+}
