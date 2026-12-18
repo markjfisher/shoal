@@ -1,0 +1,158 @@
+//! Independent headless routing authority. Disk and IPC are confined to the
+//! coordinator and its client threads, away from the PipeWire dispatch loop.
+mod ipc;
+mod manager;
+mod plan;
+use crate::{
+    feed::{Feed, Phase, View},
+    graph::Graph,
+    model::{Facts, Token},
+    patch::{self, Pair, Plan},
+    session::{
+        self, Result, Route, Session,
+        store::{self, Editor},
+    },
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+fn error(code: u8, why: &str) -> Value {
+    json!({"version":1,"code":code,"message":why})
+}
+fn print(value: &Value, machine: bool) -> u8 {
+    if machine {
+        println!("{value}");
+    } else {
+        if let Some(msg) = value["message"].as_str() {
+            println!("{msg}");
+        }
+        if let Some(token) = value["expect"].as_str() {
+            println!(
+                "{} · {} · {} · revision {} · generation {} observation {}",
+                value["session"].as_str().unwrap(),
+                value["service"].as_str().unwrap(),
+                value["phase"],
+                value["revision"],
+                value["generation"],
+                value["observation"]
+            );
+            println!("--expect {token}");
+        }
+        for key in ["fault", "pending"] {
+            if !value[key].is_null() {
+                println!("{key} · {}", value[key]);
+            }
+        }
+        for row in value["routes"].as_array().into_iter().flatten() {
+            println!(
+                "{} · {} · {} · {}\n  {} to {}\n  matches {} · links {} · last {}",
+                row["intent"]["key"].as_str().unwrap(),
+                row["state"].as_str().unwrap(),
+                row["reason"].as_str().unwrap(),
+                row["next"].as_str().unwrap(),
+                row["intent"]["output"],
+                row["intent"]["input"],
+                row["pair"],
+                row["links"],
+                row["last"]
+            );
+            if value["explain"] == true {
+                println!("  selectors {}", row["selectors"]);
+            }
+        }
+        if let Some(lines) = value["plan"].as_array() {
+            for l in lines {
+                println!("{}", l.as_str().unwrap());
+            }
+        }
+        if let Some(result) = value.get("result") {
+            println!("Result {result}");
+        }
+    }
+    value["code"].as_u64().unwrap_or(2) as u8
+}
+
+pub fn cli(mut args: Vec<String>) -> Option<u8> {
+    let machine = args.last().is_some_and(|s| s == "--json");
+    if machine {
+        args.pop();
+    }
+    if let [flag, file] = args.as_slice()
+        && flag == "--validate"
+    {
+        return Some(print(
+            &match store::load(Path::new(file)) {
+                Ok(s) => {
+                    json!({"version":1,"code":0,"uuid":s.uuid,"revision":s.revision,"routes_count":s.routes.len(),"message":format!("Valid schema {} · {} · revision {} · {} nodes, {} routes, {} bookmarks",s.schema,s.uuid,s.revision,s.nodes.len(),s.routes.len(),s.bookmarks.len())})
+                }
+                Err(e) => error(2, &e),
+            },
+            machine,
+        ));
+    }
+    if let [remote, path, dry, file] = args.as_slice()
+        && remote == "--remote"
+        && dry == "--dry-run"
+    {
+        let v = match store::load(Path::new(file)) {
+            Ok(s) if Path::new(path).is_absolute() => plan::offline(Path::new(path), s),
+            Ok(_) => error(2, "Expected absolute remote"),
+            Err(e) => error(2, &e),
+        };
+        if !machine && v.get("plan").is_some() {
+            for line in v["plan"].as_array().unwrap() {
+                println!("{}", line.as_str().unwrap());
+            }
+            return Some(v["code"].as_u64().unwrap() as u8);
+        }
+        return Some(print(&v, machine));
+    }
+    let [flag, path, session_flag, name, op, rest @ ..] = args.as_slice() else {
+        return None;
+    };
+    if flag != "--remote" || session_flag != "--session" {
+        return None;
+    }
+    let bad = |why: &str| Some(print(&error(2, why), machine));
+    if !Path::new(path).is_absolute() || store::session_path(name).is_err() {
+        return bad("Invalid remote or session name");
+    }
+    let remote = Path::new(path)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(path));
+    if op == "serve" && rest.is_empty() {
+        return Some(match manager::run(remote, name) {
+            Ok(()) => 0,
+            Err(e) => print(&error(4, &e), machine),
+        });
+    }
+    let mut msg = ipc::Message {
+        version: 1,
+        remote,
+        session: name.clone(),
+        op: op.clone(),
+        expect: None,
+        argument: None,
+        release: false,
+    };
+    let mut iter = rest.iter();
+    while let Some(word) = iter.next() {
+        match word.as_str() {
+            "--expect" if msg.expect.is_none() => msg.expect = iter.next().cloned(),
+            "--release" if op == "forget" => msg.release = true,
+            _ if msg.argument.is_none() && !word.starts_with("--") => {
+                msg.argument = Some(word.clone())
+            }
+            _ => return bad("Invalid arguments"),
+        }
+    }
+    Some(ipc::client(msg, machine).unwrap_or_else(|e| print(&error(4, &e), machine)))
+}

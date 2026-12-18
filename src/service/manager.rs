@@ -1,0 +1,745 @@
+use super::*;
+use ipc::{Listener, Message, Reply};
+use plan::{Bound, Row};
+
+const REVIEW: &str = "Interrupted operation · review before resume";
+const HISTORY: usize = 128;
+
+struct Job {
+    plan: Plan,
+    replanned: bool,
+    keys: Vec<String>,
+    remove: bool,
+    ticket: String,
+}
+struct Manager {
+    remote: PathBuf,
+    name: String,
+    instance: String,
+    sequence: u64,
+    active: bool,
+    fault: Option<String>,
+    stopping: bool,
+    editor: Editor,
+    feed: Feed,
+    view: View,
+    peer: Arc<AtomicI32>,
+    verified: i32,
+    connected: u64,
+    reconnect: Instant,
+    pending: Option<Job>,
+    owned: HashSet<Token>,
+    bindings: HashMap<String, Bound>,
+    last: HashMap<String, String>,
+    results: VecDeque<(String, String)>,
+    rows: Vec<Row>,
+    dirty: bool,
+    writes: u64,
+    watchers: Vec<Reply>,
+    peak: usize,
+    queue_peak: usize,
+    dropped: usize,
+}
+
+fn connect(remote: &Path, generation: u64) -> (Feed, View, Arc<AtomicI32>) {
+    let pid = Arc::new(AtomicI32::new(0));
+    let view = View::initial(generation);
+    let feed = Feed::subscribe(remote.into(), view.clone(), || {}, Some(pid.clone()));
+    (feed, view, pid)
+}
+
+pub fn run(remote: PathBuf, name: &str) -> Result<()> {
+    let mut listener = Listener::bind(&remote)?;
+    let path = store::session_path(name)?;
+    let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
+    let unclean = editor.interrupted()?;
+    if unclean {
+        let mut routes = editor.base.routes.clone();
+        for r in &mut routes {
+            r.paused
+                .get_or_insert_with(|| "Unclean service exit · review before resume".into());
+        }
+        editor.routing(routes)?;
+        editor.running(false)?;
+    }
+    let (feed, view, peer) = connect(&remote, 1);
+    let mut m = Manager {
+        remote,
+        name: name.into(),
+        instance: session::uuid()?,
+        sequence: 0,
+        active: false,
+        fault: None,
+        stopping: false,
+        editor,
+        feed,
+        view,
+        peer,
+        verified: 0,
+        connected: 0,
+        reconnect: Instant::now(),
+        pending: None,
+        owned: HashSet::new(),
+        bindings: HashMap::new(),
+        last: HashMap::new(),
+        results: VecDeque::new(),
+        rows: vec![],
+        dirty: true,
+        writes: 0,
+        watchers: vec![],
+        peak: 0,
+        queue_peak: 0,
+        dropped: 0,
+    };
+    let mut sent = 0;
+    loop {
+        listener.accept();
+        m.peak = listener.peak;
+        m.poll();
+        m.publish(&mut sent);
+
+        // Handle at most one edit per iteration. A linearization point for
+        // status, durable edits and watch updates, independent of socket I/O.
+        let next = {
+            let mut stats = listener.load.lock().unwrap();
+            m.queue_peak = stats.1;
+            listener.requests.try_recv().inspect(|_| stats.0 -= 1)
+        };
+        if let Ok((msg, reply)) = next {
+            let watch = msg.op == "watch";
+            let response = m.command(msg);
+            let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
+            m.watchers.retain(|w| w.client.strong_count() != 0);
+            if watch && valid && m.watchers.len() >= ipc::CLIENTS / 2 {
+                let _ = reply.queue.try_send(ipc::frame(&error(4, "Watch limit")));
+            } else {
+                let _ = reply.queue.try_send(ipc::frame(&response));
+                if watch && valid {
+                    m.watchers.push(reply);
+                }
+            }
+        }
+        m.publish(&mut sent);
+        if m.stopping {
+            std::thread::sleep(Duration::from_millis(40));
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+impl Manager {
+    fn publish(&mut self, sent: &mut u64) {
+        if self.sequence != *sent && !self.watchers.is_empty() {
+            let bytes = ipc::frame(&self.snapshot(None));
+            self.watchers.retain(|w| {
+                if w.queue.try_send(bytes.clone()).is_err() {
+                    self.dropped += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        *sent = self.sequence;
+    }
+    fn expect(&self) -> String {
+        format!(
+            "{}.{}.{}.{}.{}",
+            self.instance,
+            self.view.generation,
+            self.view.revision,
+            self.editor.base.revision,
+            self.sequence
+        )
+    }
+    fn remember(&mut self, ticket: String, outcome: String) {
+        self.results.retain(|(id, _)| id != &ticket);
+        if self.results.len() == HISTORY {
+            self.results.pop_front();
+        }
+        self.results.push_back((ticket, outcome));
+    }
+    fn save(&mut self, routes: Vec<Route>) -> Result<()> {
+        if let Some(e) = &self.fault {
+            return Err(e.clone());
+        }
+        if let Err(e) = self.editor.routing(routes) {
+            self.fault = Some(e.clone());
+            self.active = false;
+            return Err(e);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    fn refresh(&mut self) {
+        self.rows = if let Some(g) = &self.view.graph {
+            plan::rows(&self.editor.base, g, &self.owned)
+        } else {
+            vec![]
+        };
+    }
+    fn receive(&mut self) {
+        if let Some(view) = self.feed.take() {
+            self.view = view;
+            self.dirty = true;
+            if matches!(self.view.phase, Phase::Disconnected(_)) {
+                self.reconnect = Instant::now() + Duration::from_millis(200);
+                self.owned.clear();
+                if let Some(j) = self.pending.take() {
+                    for key in j.keys {
+                        self.last.insert(key, "Unknown · server lost".into());
+                    }
+                    self.remember(j.ticket, "Unknown · server lost".into());
+                }
+            }
+        }
+    }
+    fn poll(&mut self) {
+        self.receive();
+        if matches!(self.view.phase, Phase::Disconnected(_)) && Instant::now() >= self.reconnect {
+            (self.feed, self.view, self.peer) = connect(&self.remote, self.view.generation + 1);
+            self.dirty = true;
+        }
+        if self.live() {
+            let pid = self.peer.load(Ordering::Acquire);
+            if pid != self.verified || self.view.generation != self.connected {
+                self.on_connection(pid);
+            }
+            let status = self.feed.1.status();
+            if self.owned != status.owned {
+                self.owned = status.owned.clone();
+                self.dirty = true;
+            }
+            if self.pending.is_some() && status.id != 0 && !status.pending {
+                // Take a confirmation snapshot published before the worker
+                // result even if it arrived between polls.
+                self.receive();
+                if self.live() {
+                    self.finish(status);
+                }
+            } else if status.unknown
+                && let Some(job) = &self.pending
+            {
+                let id = job.ticket.clone();
+                if self
+                    .results
+                    .back()
+                    .is_none_or(|(_, s)| !s.starts_with("Unknown"))
+                {
+                    self.remember(id, "Unknown · awaiting worker confirmation".into());
+                    self.dirty = true;
+                }
+            }
+        }
+        if self.dirty {
+            self.refresh();
+            if self.active && self.live() && self.fault.is_none() {
+                self.reconcile();
+                self.refresh();
+            }
+            // One published revision per main loop. Commands can also
+            // invalidate a ticket between two observation publications.
+            self.sequence += 1;
+            self.dirty = false;
+        }
+    }
+    fn live(&self) -> bool {
+        matches!(self.view.phase, Phase::Live)
+    }
+    fn on_connection(&mut self, pid: i32) {
+        if self.verified != 0
+            && self.active
+            && (pid == self.verified
+                || Path::new(&format!("/proc/{}", self.verified))
+                    .try_exists()
+                    .unwrap_or(true))
+        {
+            let mut routes = self.editor.base.routes.clone();
+            for r in &mut routes {
+                r.paused
+                    .get_or_insert_with(|| "Server continuity uncertain · review".into());
+            }
+            let _ = self.save(routes);
+            self.active = false;
+        }
+        self.bindings.clear();
+        self.verified = pid;
+        self.connected = self.view.generation;
+    }
+    fn reconcile(&mut self) {
+        let g = self.view.graph.as_ref().unwrap().clone();
+        let mut routes = self.editor.base.routes.clone();
+        let mut eligible = None;
+        for (r, row) in routes.iter_mut().zip(&self.rows) {
+            if r.paused.is_some() {
+                continue;
+            }
+            if let Some(old) = self.bindings.get(&r.key).copied() {
+                let endpoints = patch::endpoint(&g, old.pair.0, true).is_ok()
+                    && patch::endpoint(&g, old.pair.1, false).is_ok();
+                if !endpoints {
+                    self.bindings.remove(&r.key);
+                } else if row.pair != Some(old.pair)
+                    || row.link != Some(old.link)
+                    || row.state != "satisfied"
+                {
+                    r.paused = Some(format!(
+                        "Diverged · previous link #{} changed with endpoints present · {}",
+                        old.link.id,
+                        if row.state == "ready" {
+                            "link missing"
+                        } else {
+                            &row.reason
+                        }
+                    ));
+                    continue;
+                }
+            }
+            if row.state == "satisfied" {
+                self.bindings.insert(
+                    r.key.clone(),
+                    Bound {
+                        pair: row.pair.unwrap(),
+                        link: row.link.unwrap(),
+                    },
+                );
+            } else if row.state == "ready" && eligible.is_none() {
+                eligible = Some((r.key.clone(), row.pair.unwrap()));
+            }
+        }
+        if routes != self.editor.base.routes && self.save(routes).is_err() {
+            return;
+        }
+        if self.pending.is_none()
+            && let Some((key, pair)) = eligible
+            && let Ok(plan) = patch::plan(&g, pair, false, None, &self.owned)
+        {
+            let mut routes = self.editor.base.routes.clone();
+            routes.iter_mut().find(|r| r.key == key).unwrap().paused = Some(REVIEW.into());
+            if self.save(routes).is_ok() {
+                self.dispatch(vec![key], plan, format!("auto-{}", self.expect()), None);
+            }
+        }
+    }
+    fn dispatch(&mut self, keys: Vec<String>, plan: Plan, ticket: String, removed: Option<Route>) {
+        #[cfg(feature = "service-qa")]
+        if std::env::var("SHOAL_INTERRUPT").as_deref()
+            == Ok(if plan.remove { "deletion" } else { "creation" })
+        {
+            std::process::exit(72);
+        }
+        #[cfg(feature = "service-qa")]
+        if std::env::var_os("SHOAL_DELAY_DISPATCH").is_some() {
+            std::thread::sleep(Duration::from_millis(350));
+        }
+        self.writes += 1;
+        let remove = plan.remove;
+        // Resolve exact semantic membership on the PipeWire worker, including
+        // a stereo companion between legs. Never trust a captured numeric ID.
+        let mut preview = self.editor.base.clone();
+        let mut targets = Vec::new();
+        // For a release, carry the reviewed selectors to the worker even
+        // though the durable document no longer contains that route.
+        preview.routes.extend(removed);
+        {
+            for r in &mut preview.routes {
+                if keys.contains(&r.key) {
+                    r.paused = None;
+                }
+            }
+            let graph = self.view.graph.as_deref().unwrap();
+            let rows = plan::rows(&preview, graph, &self.owned);
+            for leg in &plan.legs {
+                if let Some(i) = rows.iter().position(|r| r.pair == Some(leg.pair)) {
+                    targets.push((i, leg.pair));
+                }
+            }
+        }
+        let count = plan.legs.len();
+        let check = move |g: &Graph| {
+            let rows = plan::rows(&preview, g, &HashSet::new());
+            if targets.len() != count
+                || targets
+                    .iter()
+                    .any(|(i, p)| rows[*i].pair != Some(*p) || rows[*i].state == "blocked")
+            {
+                return Err("Selector membership or safety changed".into());
+            }
+            Ok(())
+        };
+        let request = patch::Request {
+            id: self.writes,
+            generation: self.view.generation,
+            revision: self.view.revision,
+            plan: plan.clone(),
+        };
+        let outcome = match self.feed.1.submit_checked(request, Box::new(check)) {
+            Ok(()) => {
+                self.pending = Some(Job {
+                    plan,
+                    replanned: false,
+                    keys: keys.clone(),
+                    remove,
+                    ticket: ticket.clone(),
+                });
+                "Pending".to_owned()
+            }
+            Err(e) => format!("Not submitted · {e}"),
+        };
+        for k in keys {
+            self.last.insert(k, outcome.clone());
+        }
+        self.remember(ticket, outcome);
+        self.dirty = true;
+    }
+    fn finish(&mut self, status: patch::Status) {
+        let job = self.pending.take().unwrap();
+        self.feed.1.acknowledge(false);
+        self.refresh();
+        // A stale refusal happens before the factory is called. Permit one
+        // fresh plan for automatic creates only, with the same incarnations.
+        if status.stale_before_dispatch
+            && !job.replanned
+            && job.ticket.starts_with("auto-")
+            && self.active
+            && let Some(i) = self
+                .editor
+                .base
+                .routes
+                .iter()
+                .position(|r| r.key == job.keys[0])
+            && self.rows[i].pair == Some(job.plan.legs[0].pair)
+            && self.rows[i].state == "ready"
+            && let Some(g) = &self.view.graph
+            && let Ok(plan) = patch::plan(g, job.plan.legs[0].pair, false, None, &self.owned)
+            && plan == job.plan
+        {
+            self.dispatch(job.keys, plan, job.ticket, None);
+            if let Some(j) = &mut self.pending {
+                j.replanned = true;
+            }
+            return;
+        }
+        let mut result = status.lines.join(" / ").replace("Temporary ·", "Service ·");
+        if !job.remove {
+            let mut routes = self.editor.base.routes.clone();
+            let external_won = status.stale_before_dispatch
+                && job.plan.legs.len() == 1
+                && routes.iter().zip(&self.rows).any(|(r, row)| {
+                    r.key == job.keys[0]
+                        && row.pair == Some(job.plan.legs[0].pair)
+                        && row.state == "satisfied"
+                        && row.link.is_some_and(|k| !self.owned.contains(&k))
+                });
+            if external_won {
+                result = "Satisfied by concurrent external link · no creation".into();
+            }
+            let confirmed = external_won
+                || !status.failed
+                    && job.keys.iter().all(|key| {
+                        routes.iter().zip(&self.rows).any(|(r, row)| {
+                            r.key == *key
+                                && row.state == "satisfied"
+                                && row.link.is_some_and(|k| self.owned.contains(&k))
+                        })
+                    });
+            for (r, row) in routes.iter_mut().zip(&self.rows) {
+                if !job.keys.contains(&r.key) {
+                    continue;
+                }
+                if confirmed {
+                    r.paused = None;
+                    self.bindings.insert(
+                        r.key.clone(),
+                        Bound {
+                            pair: row.pair.unwrap(),
+                            link: row.link.unwrap(),
+                        },
+                    );
+                } else {
+                    r.paused = Some("Unconfirmed creation · inspect before resume".into());
+                }
+            }
+            if !confirmed {
+                result = format!("Failed or unconfirmed · {result}");
+            }
+            #[cfg(feature = "service-qa")]
+            if confirmed && std::env::var("SHOAL_INTERRUPT").as_deref() == Ok("confirmation") {
+                std::process::exit(72);
+            }
+            if let Err(e) = self.save(routes) {
+                result = format!("Storage failure · inspect residuals · {e} · {result}");
+            }
+        } else if status.failed {
+            result = format!("Intent removed · inspect residual link · {result}");
+        }
+        for k in job.keys {
+            if job.remove {
+                self.last.remove(&k);
+            } else {
+                self.last.insert(k, result.clone());
+            }
+        }
+        self.remember(job.ticket, result);
+        self.dirty = true;
+    }
+    fn snapshot(&self, only: Option<&str>) -> Value {
+        let s = &self.editor.base;
+        let mut code = if self.live() && self.fault.is_none() {
+            0
+        } else {
+            4
+        };
+        let mut routes = vec![];
+        let nodes = s
+            .nodes
+            .iter()
+            .map(|n| (&n.key, &n.selector))
+            .collect::<HashMap<_, _>>();
+        for (i, r) in s.routes.iter().enumerate() {
+            if only.is_some_and(|key| r.key != key) {
+                continue;
+            }
+            let mut out = if let Some(row) = self.rows.get(i) {
+                if code == 0 && r.paused.is_none() && !matches!(row.state, "ready" | "satisfied") {
+                    code = 1;
+                }
+                row.report(r, self.last.get(&r.key))
+            } else {
+                json!({"intent":r,"state":"unknown","reason":"No snapshot","next":"Reconnect"})
+            };
+            out["desired"] = json!(if r.paused.is_some() {
+                "paused"
+            } else {
+                "enabled"
+            });
+            out["selectors"] = json!([nodes[&r.output.node], nodes[&r.input.node]]);
+            if let Some(reason) = &r.paused {
+                out["observed"] = out["state"].take();
+                out["observed_reason"] = out["reason"].take();
+                out["state"] = json!("paused");
+                out["reason"] = json!(reason);
+                out["next"] = json!("Review and resume explicitly");
+            }
+            routes.push(out);
+        }
+        let pending = self.pending.as_ref().map(|j| {
+            let status = self.feed.1.status();
+            json!({"request":j.ticket, "keys":j.keys, "remove":j.remove,
+                "unknown":status.unknown,"diagnostics":status.lines})
+        });
+        let mut links = vec![];
+        let mut ports = vec![];
+        if let Some(g) = &self.view.graph {
+            for w in &g.wires {
+                links.push(json!({"token":w.link.key,"from":w.from,"to":w.to,"owned":self.owned.contains(&w.link.key),"serial":w.link.record.serial,"facts":w.link.record.facts}));
+            }
+            for c in &g.cards {
+                ports.push(json!({"node":c.node.key,"inputs":c.inputs.iter().map(|p|p.key).collect::<Vec<_>>(),"outputs":c.outputs.iter().map(|p|p.key).collect::<Vec<_>>()}));
+            }
+        }
+        json!({"version":1,"code":code,"session":self.name,"uuid":s.uuid,"instance":self.instance,
+            "service":if self.active{"active"}else{"inactive"},"generation":self.view.generation,"observation":self.view.revision,
+            "revision":s.revision,"sequence":self.sequence,"phase":self.view.phase,"expect":self.expect(),"routes":routes,
+            "pending":pending,"submissions":self.writes,"fault":self.fault,"links":links,"nodes":ports,"explain":only.is_some(),
+            "limits":{"clients":ipc::CLIENTS,"peak_clients":self.peak,"queue_peak":self.queue_peak,"queue":ipc::QUEUE,"frame":ipc::FRAME,"history":HISTORY,"disconnected_watchers":self.dropped}})
+    }
+    fn command(&mut self, msg: Message) -> Value {
+        if msg.remote != self.remote || msg.session != self.name {
+            return error(2, "Wrong remote or session");
+        }
+        let arg = msg.argument.as_deref();
+        match (msg.op.as_str(), arg) {
+            ("status" | "watch", None) => return self.snapshot(None),
+            ("explain", Some(key)) if self.editor.base.routes.iter().any(|r| r.key == key) => {
+                return self.snapshot(Some(key));
+            }
+            ("result", Some(id)) => {
+                return match self.results.iter().find(|(ticket, _)| ticket == id) {
+                    Some((_, result)) => {
+                        json!({"version":1,"code":0,"id":id,"result":result,"instance":self.instance})
+                    }
+                    None => error(1, "Unknown request · expired, restarted or never accepted"),
+                };
+            }
+            ("activate" | "stop", None) | ("add" | "pause" | "resume" | "forget", Some(_)) => {}
+            _ => {
+                return error(
+                    2,
+                    "Expected status, watch, explain ID, result TOKEN or an edit with --expect TOKEN",
+                );
+            }
+        }
+        let ticket = self.expect();
+        if msg.expect.as_ref() != Some(&ticket) {
+            return error(
+                3,
+                "Stale, replayed or missing --expect · request fresh status",
+            );
+        }
+        if self.pending.is_some() {
+            return error(3, "Operation pending · inspect result and resync");
+        }
+        if msg.op == "stop" {
+            if self.live()
+                && self.editor.interrupted().unwrap_or(false)
+                && self.fault.is_none()
+                && let Err(e) = self.editor.running(false)
+            {
+                return error(4, &e);
+            }
+            self.stopping = true;
+            return error(0, "Stopping · service links will expire");
+        }
+        if !self.live() || self.fault.is_some() {
+            return error(4, "Writes frozen · verify connection and storage");
+        }
+        match store::load(&store::session_path(&self.name).unwrap()) {
+            Ok(doc) if doc == self.editor.base => {}
+            Ok(_) => return error(3, "Stale session on disk · restart and review"),
+            Err(e) => return error(4, &e),
+        }
+        self.sequence += 1;
+        let result = self.edit(&msg, &ticket);
+        self.refresh();
+        // Pin satisfied matches at the instant of the reviewed edit. A loss
+        // before the next poll must not turn into a new creation request.
+        if self.active && result.is_ok() {
+            for (r, row) in self.editor.base.routes.iter().zip(&self.rows) {
+                if r.paused.is_none() && row.state == "satisfied" {
+                    self.bindings.entry(r.key.clone()).or_insert_with(|| Bound {
+                        pair: row.pair.unwrap(),
+                        link: row.link.unwrap(),
+                    });
+                }
+            }
+        }
+        self.dirty = true;
+        match result {
+            Ok(text) => {
+                if self.pending.is_none() {
+                    self.remember(ticket.clone(), text.clone());
+                }
+                json!({"version":1,"code":0,"id":ticket,"message":format!("{text} · result {ticket}"),"revision":self.editor.base.revision,"instance":self.instance})
+            }
+            Err(e) => {
+                self.remember(ticket, e.clone());
+                error(if self.fault.is_some() { 4 } else { 2 }, &e)
+            }
+        }
+    }
+    fn edit(&mut self, msg: &Message, ticket: &str) -> Result<String> {
+        let s = self.editor.base.clone();
+        if msg.op == "activate" {
+            if !self.active && !self.editor.interrupted()? {
+                self.editor.running(true)?;
+            }
+            self.active = true;
+            return Ok("Activation accepted · inspect status for individual routes".into());
+        }
+        let arg = msg.argument.as_ref().unwrap();
+        let g = self.view.graph.as_deref().unwrap();
+        if msg.op == "add" {
+            if !self.active {
+                return Err("Activate first".into());
+            }
+            let added: Vec<Route> = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+            if !(1..=2).contains(&added.len()) || added.iter().any(|r| r.paused.is_some()) {
+                return Err("Supply one enabled route or an explicit FL/FR pair".into());
+            }
+            let mut next = s.clone();
+            next.routes.extend(added.clone());
+            next.validate()?;
+            let rows = plan::rows(&next, g, &self.owned);
+            let new = &rows[s.routes.len()..];
+            if new
+                .iter()
+                .any(|r| !matches!(r.state, "ready" | "satisfied"))
+            {
+                return Err("Missing, conflicting or unsafe route".into());
+            }
+            let plan = patch::plan(g, new[0].pair.unwrap(), new.len() == 2, None, &self.owned)?;
+            if !plan
+                .legs
+                .iter()
+                .zip(new)
+                .all(|(leg, row)| Some(leg.pair) == row.pair)
+            {
+                return Err("Require exact FL then FR".into());
+            }
+            let mut keys = vec![];
+            for (r, row) in next.routes[s.routes.len()..].iter_mut().zip(new) {
+                if row.state == "ready" {
+                    r.paused = Some(REVIEW.into());
+                    keys.push(r.key.clone());
+                }
+            }
+            self.save(next.routes)?;
+            if !keys.is_empty() {
+                self.dispatch(keys, plan, ticket.into(), None);
+            }
+            return Ok("Addition recorded · inspect result".into());
+        }
+        let i = s
+            .routes
+            .iter()
+            .position(|r| &r.key == arg)
+            .ok_or("Unknown route")?;
+        let row = &self.rows[i];
+        let mut routes = s.routes;
+        match msg.op.as_str() {
+            "pause" => routes[i].paused = Some("Owner paused".into()),
+            "resume" => {
+                if !self.active || !matches!(row.state, "satisfied" | "ready" | "waiting") {
+                    return Err("Activate and resolve conflicts first".into());
+                }
+                if self
+                    .bindings
+                    .get(arg)
+                    .is_some_and(|b| self.owned.contains(&b.link) && row.link != Some(b.link))
+                {
+                    return Err("Previously owned binding still present".into());
+                }
+                routes[i].paused = None;
+            }
+            "forget" => {
+                let existing = self
+                    .bindings
+                    .get(arg)
+                    .map(|b| b.link)
+                    .filter(|k| self.owned.contains(k));
+                let key = row.link.filter(|k| self.owned.contains(k)).or(existing);
+                if row.links.len() > 1 {
+                    return Err("Conflicting links · review first".into());
+                }
+                let removal = if let Some(link) = key {
+                    if !msg.release {
+                        return Err("Owned link · pass --release to forget and disconnect".into());
+                    }
+                    if row.link != Some(link) {
+                        return Err("Changed binding · review first".into());
+                    }
+                    Some(patch::disconnect(g, &[link], &self.owned)?)
+                } else {
+                    None
+                };
+                let forgotten = routes.remove(i);
+                self.save(routes)?;
+                self.bindings.remove(arg);
+                self.last.remove(arg);
+                if let Some(plan) = removal {
+                    self.dispatch(vec![arg.clone()], plan, ticket.into(), Some(forgotten));
+                    return Ok("Intent removed · inspect release result".into());
+                }
+                return Ok("Intent removed · external links untouched".into());
+            }
+            _ => unreachable!(),
+        }
+        self.save(routes)?;
+        if msg.op == "resume" {
+            self.bindings.remove(arg);
+        }
+        Ok(format!("{} committed", msg.op))
+    }
+}

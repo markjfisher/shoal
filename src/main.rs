@@ -1,25 +1,32 @@
 #![forbid(unsafe_code)]
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "service"))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod feed;
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "service"))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod graph;
 #[cfg(feature = "gui")]
 mod gui;
 mod model;
 mod observe;
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "service"))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod patch;
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "service"))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod session;
-#[cfg(feature = "gui")]
+#[cfg(any(feature = "gui", feature = "service"))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod workspace;
 
+#[cfg(feature = "service")]
+mod service;
 use std::{env, path::Path, process::ExitCode, time::Duration};
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui feature: --remote PATH --gui [--session NAME] | --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE";
+    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]";
     let args: Vec<_> = env::args().skip(1).collect();
-    #[cfg(feature = "gui")]
+    #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
         [op, file] if op == "--validate" => {
             let s = session::store::load(Path::new(file))?;
@@ -52,7 +59,7 @@ fn run() -> Result<(), String> {
         return Err(USAGE.into());
     }
     let watch = match rest {
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "service"))]
         [option, file] if option == "--dry-run" => {
             return session::dry_run(path, session::store::load(Path::new(file))?)
                 .map_err(|e| e.to_string());
@@ -79,6 +86,10 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "service")]
+    if let Some(code) = service::cli(env::args().skip(1).collect()) {
+        return code.into();
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

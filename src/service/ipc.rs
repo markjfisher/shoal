@@ -1,0 +1,269 @@
+//! One bounded request per same-user connection. Streaming readers receive
+//! complete snapshots. A full output queue closes the subscription.
+use super::*;
+use std::sync::Mutex;
+use std::{
+    fs::{self, File, OpenOptions},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread,
+};
+
+pub const CLIENTS: usize = 12;
+pub const QUEUE: usize = 8;
+pub const FRAME: usize = 4 * 1024 * 1024;
+pub struct Reply {
+    pub queue: SyncSender<Arc<Vec<u8>>>,
+    pub client: std::sync::Weak<()>,
+}
+pub struct Listener {
+    listener: UnixListener,
+    path: PathBuf,
+    _lock: File,
+    live: Arc<()>,
+    enqueue: SyncSender<(Message, Reply)>,
+    pub requests: Receiver<(Message, Reply)>,
+    pub peak: usize,
+    pub load: Arc<Mutex<(usize, usize)>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Message {
+    pub version: u32,
+    pub remote: PathBuf,
+    pub session: String,
+    pub op: String,
+    pub argument: Option<String>,
+    pub expect: Option<String>,
+    pub release: bool,
+}
+
+fn path(remote: &Path) -> Result<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("Missing XDG_RUNTIME_DIR")?);
+    if !root.is_absolute() {
+        return Err("Expected an absolute runtime directory".into());
+    }
+    let mut hash = DefaultHasher::new();
+    remote.hash(&mut hash);
+    Ok(root
+        .join("shoal")
+        .join(format!("{:016x}.sock", hash.finish())))
+}
+fn peer(stream: &UnixStream) -> Result<()> {
+    let u = rustix::net::sockopt::socket_peercred(stream).map_err(|e| e.to_string())?;
+    verify_uid(u.uid.as_raw(), rustix::process::geteuid().as_raw())
+}
+fn verify_uid(peer: u32, own: u32) -> Result<()> {
+    if peer != own {
+        return Err("Peer uid mismatch".into());
+    }
+    Ok(())
+}
+fn read(reader: &mut impl BufRead) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    reader
+        .take(FRAME as u64 + 1)
+        .read_until(b'\n', &mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > FRAME || bytes.last() != Some(&b'\n') {
+        return Err("Oversize or incomplete frame".into());
+    }
+    Ok(bytes)
+}
+pub fn frame(value: &Value) -> Arc<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(value).unwrap();
+    if bytes.len() >= FRAME {
+        bytes = serde_json::to_vec(&error(2, "Snapshot exceeds IPC frame limit")).unwrap();
+    }
+    bytes.push(b'\n');
+    Arc::new(bytes)
+}
+fn connection(
+    mut stream: UnixStream,
+    tx: SyncSender<(Message, Reply)>,
+    load: Arc<Mutex<(usize, usize)>>,
+) {
+    let timeout = Some(Duration::from_secs(2));
+    if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
+        return;
+    }
+    let request = peer(&stream)
+        .and_then(|_| read(&mut BufReader::new(&stream)))
+        .and_then(|bytes| serde_json::from_slice::<Message>(&bytes).map_err(|e| e.to_string()));
+    let msg = match request {
+        Ok(m) if m.version == 1 => m,
+        other => {
+            let why = other
+                .err()
+                .unwrap_or_else(|| "Unsupported IPC version · expected 1".into());
+            let _ = stream.write_all(&frame(&error(2, &why)));
+            return;
+        }
+    };
+    let (send, recv) = mpsc::sync_channel(1);
+    let client = Arc::new(());
+    let send = Reply {
+        queue: send,
+        client: Arc::downgrade(&client),
+    };
+    let mut stats = load.lock().unwrap();
+    if tx.try_send((msg, send)).is_err() {
+        drop(stats);
+        let _ = stream.write_all(&frame(&error(4, "Request queue full · resync")));
+        return;
+    }
+    stats.0 += 1;
+    stats.1 = stats.1.max(stats.0);
+    drop(stats);
+    // Reclaim an idle subscription when its reader exits even if the
+    // graph is silent. The protocol accepts no second request on this fd.
+    if stream
+        .set_read_timeout(Some(Duration::from_millis(2)))
+        .is_err()
+    {
+        return;
+    }
+    loop {
+        match recv.recv_timeout(Duration::from_secs(1)) {
+            Ok(bytes) => {
+                if stream.write_all(&bytes).is_err() {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => match stream.read(&mut [0]) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                _ => break,
+            },
+        }
+    }
+}
+impl Listener {
+    pub fn bind(remote: &Path) -> Result<Self> {
+        let path = path(remote)?;
+        let dir = path.parent().unwrap();
+        if !dir.exists() {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| e.to_string())?;
+        }
+        let meta = dir.symlink_metadata().map_err(|e| e.to_string())?;
+        if !meta.is_dir()
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+        {
+            return Err("Require a private runtime directory".into());
+        }
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path.with_extension("lock"))
+            .map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| "Remote already managed")?;
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+        let listener = UnixListener::bind(&path).map_err(|e| e.to_string())?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let (enqueue, requests) = mpsc::sync_channel(QUEUE);
+        Ok(Self {
+            listener,
+            path,
+            _lock: lock,
+            live: Arc::new(()),
+            enqueue,
+            requests,
+            peak: 0,
+            load: Default::default(),
+        })
+    }
+    pub fn accept(&mut self) {
+        for _ in 0..CLIENTS {
+            let Ok((s, _)) = self.listener.accept() else {
+                break;
+            };
+            if Arc::strong_count(&self.live) > CLIENTS {
+                let _ = s.set_nonblocking(true);
+                let _ = (&s).write_all(&frame(&error(4, "Client limit · resync")));
+                continue;
+            }
+            let lease = self.live.clone();
+            self.peak = self.peak.max(Arc::strong_count(&self.live) - 1);
+            let queue = self.enqueue.clone();
+            let load = self.load.clone();
+            thread::spawn(move || {
+                connection(s, queue, load);
+                drop(lease);
+            });
+        }
+    }
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+pub fn client(msg: Message, json: bool) -> Result<u8> {
+    let mut stream = UnixStream::connect(path(&msg.remote)?)
+        .map_err(|e| format!("Service unavailable · {e}"))?;
+    peer(&stream)?;
+    let watch = msg.op == "watch";
+    if !watch {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .map_err(|e| e.to_string())?;
+    }
+    let data = serde_json::to_vec(&msg).map_err(|e| e.to_string())?;
+    stream
+        .write_all(&data)
+        .and_then(|_| stream.write_all(b"\n"))
+        .map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(stream);
+    let mut last = None;
+    loop {
+        let value: Value =
+            serde_json::from_slice(&read(&mut reader)?).map_err(|e| e.to_string())?;
+        if value["version"] != 1 {
+            return Err("Invalid response version".into());
+        }
+        let code = value["code"].as_u64().ok_or("Missing outcome")? as u8;
+        if let Some(seq) = value["sequence"].as_u64() {
+            if let Some(prev) = last
+                && prev + 1 != seq
+            {
+                return Ok(print(&error(3, "Revision gap · resync"), json));
+            }
+            last = Some(seq);
+        }
+        print(&value, json);
+        if !watch || code > 1 {
+            return Ok(code);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn uid_gate() {
+        assert!(super::verify_uid(101, 100).is_err());
+        assert!(super::verify_uid(100, 100).is_ok());
+    }
+}
