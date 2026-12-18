@@ -1,6 +1,6 @@
 # Shoal — project charter and development brief
 
-**Status:** M0 and M1 accepted. [M2 specification](docs/milestones/M2.md) approved. Slice A authorised, then owner review before B.
+**Status:** M0 and M1 accepted. [M2 specification](docs/milestones/M2.md) approved. [Slice A](docs/reports/M2-slice-A.md) ready for owner review. Stop before B.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).

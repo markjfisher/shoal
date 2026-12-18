@@ -1,0 +1,249 @@
+=== rust · passed ===
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/deps/shoal-1f41b34805ee006d)
+
+running 10 tests
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+test model::tests::child_before_parent_and_missing_channel ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== unit · passed ===
+running 25 tests
+test feed::tests::paused_consumer_gets_one_wake_and_only_the_latest_status ... ok
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test model::tests::child_before_parent_and_missing_channel ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+test patch::worker::tests::automatic_pairing_requires_matching_unambiguous_audio_metadata ... ok
+test patch::worker::tests::busy_until_ack_and_late_observation_never_retries ... ok
+test patch::worker::tests::failed_compensation_keeps_residual_visible_until_observed_absent ... ok
+test patch::worker::tests::reject_direction_midi_unknown_permissions_self_monitor_cycle_and_replacement ... ok
+test patch::worker::tests::partial_removal_reports_remaining_leg_and_never_recreates ... ok
+test patch::worker::tests::stale_is_refused_but_fan_in_dispatches_without_confirmation ... ok
+test workspace::tests::marquee_visible_segments_order_and_identity ... ok
+test patch::worker::tests::stereo_needs_exact_unique_channels ... ok
+test patch::worker::tests::arbitrary_batch_revalidates_ownership_and_stops_on_timeout_or_lost_authority ... ok
+test workspace::tests::replacement_does_not_inherit_selection_drag_or_history ... ok
+test workspace::tests::adjacent_rows_have_separate_targets_and_disable_at_low_zoom ... ok
+test workspace::tests::alignment_distribution_mixed_history_and_stale_group ... ok
+test gui::canvas::tests::selection_snapshot_survives_additions_but_never_retargets_reused_ids ... ok
+test gui::canvas::tests::reused_node_and_reordered_ports_do_not_retarget_wires ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== m0 · passed ===
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [5.749, 4.027, 3.919, 3.867, 3.726, 3.925, 3.756, 3.979, 3.776, 3.771]
+watch initial ms 3.767
+B3 cycle 1 ms [0.897, 1.052, 0.824, 0.426, 0.755]
+B3 cycle 2 ms [0.891, 0.948, 1.256, 0.451, 0.785]
+B3 cycle 3 ms [0.815, 0.825, 0.822, 0.388, 0.804]
+B3 cycle 4 ms [0.929, 0.788, 0.833, 0.638, 0.824]
+B3 cycle 5 ms [0.838, 0.883, 0.975, 0.499, 0.971]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 31 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 0.73 ms No such file or directory (os error 2)
+B5 silent 4012.482 ms timeout waiting for registry sync
+B5 terminated server 7.263 ms shoal: /tmp/shoal-nwzoocpj/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+
+=== check-gui · monitor error during churn ===
+cold ms [211.272, 168.94, 170.643, 227.636, 174.532, 168.699, 173.756, 169.669, 168.687, 172.453]
+overview 1 2
+detail 1 2
+arrival 1 7
+watch revision/ms [(4, 35.664), (7, 42.123), (8, 13.631), (9, 11.133), (10, 11.57)]
+watch revision/ms [(12, 13.348), (15, 48.788), (16, 21.51), (17, 9.634), (18, 9.668)]
+watch revision/ms [(20, 13.764), (23, 31.039), (24, 10.046), (25, 9.664), (26, 14.181)]
+watch revision/ms [(28, 9.788), (31, 45.428), (32, 25.823), (33, 13.426), (34, 10.164)]
+watch revision/ms [(36, 27.26), (39, 41.615), (40, 16.784), (41, 9.161), (42, 11.629)]
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m1/check.py", line 328, in <module>
+    main(stack)
+    ~~~~^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m1/check.py", line 258, in main
+    monitor.finish(allowed, diag)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "tests/m0/check.py", line 419, in finish
+    diagnostics("pw-dump", self.errors.read())
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m0/check.py", line 76, in diagnostics
+    raise AssertionError(line)
+AssertionError: [E][08:38:13.431434] default      | [       pw-dump.c: 1509 on_core_error()] error id:149 seq:1359 res:-2 (No such file or directory): no global 147
+
+=== check-retry · passed ===
+cold ms [193.07, 156.757, 153.724, 153.158, 157.107, 158.358, 155.605, 154.527, 156.661, 153.889]
+overview 1 2
+detail 1 2
+arrival 1 6
+watch revision/ms [(4, 26.051), (6, 32.315), (7, 12.025), (8, 11.576), (9, 10.507)]
+watch revision/ms [(11, 10.728), (13, 9.612), (14, 10.108), (15, 9.471), (16, 10.149)]
+watch revision/ms [(18, 10.395), (20, 25.05), (21, 25.192), (22, 9.541), (23, 9.276)]
+watch revision/ms [(25, 11.512), (28, 45.092), (29, 13.831), (30, 9.828), (31, 9.646)]
+watch revision/ms [(33, 10.413), (35, 9.363), (36, 10.178), (37, 9.348), (38, 10.873)]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+incomplete ms 12.888
+incomplete 1 39
+hardware 1 42
+paused seconds 2.0001 worker revision delta 53 resume ms 9.803 loss False
+paused seconds 2.0001 worker revision delta 54 resume ms 13.595 loss True
+disconnected 1 149
+reconnect 2 ms 145.81
+disconnect ms 10.74
+reconnect 3 ms 145.972
+disconnect ms 12.182
+reconnect 4 ms 146.879
+[
+  {
+    "success": true
+  }
+]
+large 4 2
+silent established connection ms 4495.968
+missing socket ms 91.397
+syncing ms 88.055
+silent socket ms 4070.364
+PASS Counter({'optional SPA params': 178})
+
+=== patch-gui · monitor error in failure mode ===
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+1 leg create/remove ms [(77.55, 99.97), (53.16, 103.24), (46.85, 113.92), (31.97, 119.86), (48.66, 99.15), (36.32, 116.57), (46.76, 114.5), (51.91, 112.53), (49.4, 101.01), (31.97, 95.9)]
+preview 5.082 36 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+created 5.472 40 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+inspect 5.791 40 [] None None [0.8770492076873779, 54.50396728515625, 116.0]
+2 leg create/remove ms [(71.41, 108.2), (63.95, 131.43), (63.21, 132.28), (64.48, 135.17), (65.26, 131.62), (64.46, 128.24), (65.32, 128.34), (72.12, 131.19), (65.6, 136.04), (65.9, 130.01)]
+contributors 10.185 98 [91] 94 32 [0.8770492076873779, 54.50396728515625, 116.0]
+mix 10.722 102 [101] 104 32 [0.8770492076873779, 54.50396728515625, 116.0]
+confirmed fan-in and fan-out, duplicate, external replacement {142: 396} {142: 416}
+PASS cycles Counter({'Client': 231, 'Port': 200, 'Node': 40, 'Link': 33})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+choice 1.434 9 [91] 94 None [0.8770492076873779, 54.50396728515625, 116.0]
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+failure-notice 1.132 5 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Rolled back #142 · absent', 'Failed · link-factory: unknown input port 4294967294']
+failed 1.554 5 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+failure-notice 2.14 7 [26] 30 63 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Already present · #143 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Failed · link-factory: unknown input port 4294967294']
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m1/patch.py", line 476, in <module>
+    run_test(stack, mode)
+    ~~~~~~~~^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m1/patch.py", line 449, in run_test
+    diag("pw-dump", monitor.errors.read())
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m0/check.py", line 76, in diagnostics
+    raise AssertionError(line)
+AssertionError: [E][08:37:38.459263] default      | [       pw-dump.c: 1509 on_core_error()] error id:144 seq:1190 res:-2 (No such file or directory): no global 142
+
+=== patch-retry · passed ===
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+failure-notice 1.054 5 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Rolled back #142 · absent', 'Failed · link-factory: unknown input port 4294967294']
+failed 1.445 5 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+failure-notice 2.004 7 [26] 30 63 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Already present · #143 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Failed · link-factory: unknown input port 4294967294']
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+[
+  {
+    "success": true
+  }
+]
+close 1.3 6 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+normal release ms 205.318
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+kill release ms 82.752
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+sever release ms 91.18
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+PASS lifetime Counter({'Client': 61, 'Port': 36, 'Node': 7, 'Link': 6})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+direction 1.274 2 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+feedback 1.578 2 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+stale 2.094 3 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+desktop 2.968 3 [26] 29 62 [1.2459015846252441, -6.31201171875, 116.0]
+large 4.185 7 [] None None [1.9836065769195557, -127.9442138671875, 116.0]
+individual 4.809 8 [] None None [1.9836065769195557, -127.9442138671875, 116.0]
+aux 5.782 10 [14] 18 62 [1.9836065769195557, -127.9442138671875, 116.0]
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pending 1.081 2 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+unknown 1.539 3 [26] 30 None [0.8770492076873779, 54.50396728515625, 156.0]
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pause ms 2020.5314910272136 revision delta 54 Live ['Temporary · #142 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62']
+PASS pause
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pause-loss ms 2024.3436269811355 revision delta 55 {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'} ['Temporary · #142 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62']
+PASS pause-loss
+
+=== canvas-gui · passed ===
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+marquee 0.786 2 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+selection 1.205 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 123] None None [0.8770492076873779, 18.819580078125, 116.0]
+four directions and four modifier states passed 0.8770492076873779
+align 3.095 2 [91, 26, 61] None None [0.8770492076873779, 18.819580078125, 116.0]
+box-2560 4.149 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 123] None None [1.2459015846252441, -57.00390625, 116.0]
+four directions and four modifier states passed 1.2459015846252441
+box-3840 6.433 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 123] None None [1.9836065769195557, -208.651123046875, 116.0]
+four directions and four modifier states passed 1.9836065769195557
+filter 10.041 8 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+review 10.527 8 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+batch results ['Removed #141 · absent · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Removed #142 · absent · Games sink #26 / monitor_FR [FR] #30 to Recorder sink #61 / playback_FR [FR] #63', 'Removed #143 · absent · App0 #91 / monitor_FL [FL] #94 to Recorder sink #61 / playback_FL [FL] #62'] post-submit wait ms 67.15
+recorder idle after use True
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+
+=== baseline · passed ===
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+benchmark 2.274 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 122] None None [1.9836065769195557, -208.651123046875, 116.0]
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.076682173006702 1060 28.092479013139382 31.870386970695108 37.71606896771118 0
+PASS baseline
+
+=== dense · interrupted, exit 143 ===
+scene 110 435 80 [0.17313911020755768, 31.00347900390625, 116.0] [1852.0, 856.0]
+dense 2.469 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 122, 10014, 10021, 10026, 10031, 10036, 10041, 10046, 10051, 10056, 10061, 10066, 10071, 10076, 10081, 10086, 10091, 10096, 10101, 10106, 10111, 10116, 10122, 20014, 20021, 20026, 20031, 20036, 20041, 20046, 20051, 20056, 20061, 20066, 20071, 20076, 20081, 20086, 20091, 20096, 20101, 20106, 20111, 20116, 20122, 30014, 30021, 30026, 30031, 30036, 30041, 30046, 30051, 30056, 30061, 30066, 30071, 30076, 30081, 30086, 30091, 30096, 30101, 30106, 30111, 30116, 30122, 40014, 40021, 40026, 40031, 40036, 40041, 40046, 40051, 40056, 40061, 40066, 40071, 40076, 40081, 40086, 40091, 40096, 40101, 40106, 40111, 40116, 40122] None None [0.39158564805984497, -181.0950927734375, 116.00006103515625]
+
+=== dense-retry · passed ===
+scene 110 435 80 [0.17313911020755768, 31.00347900390625, 116.0] [1852.0, 856.0]
+dense 2.42 2 [14, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66, 71, 76, 81, 86, 91, 96, 101, 106, 111, 116, 123, 10014, 10021, 10026, 10031, 10036, 10041, 10046, 10051, 10056, 10061, 10066, 10071, 10076, 10081, 10086, 10091, 10096, 10101, 10106, 10111, 10116, 10123, 20014, 20021, 20026, 20031, 20036, 20041, 20046, 20051, 20056, 20061, 20066, 20071, 20076, 20081, 20086, 20091, 20096, 20101, 20106, 20111, 20116, 20123, 30014, 30021, 30026, 30031, 30036, 30041, 30046, 30051, 30056, 30061, 30066, 30071, 30076, 30081, 30086, 30091, 30096, 30101, 30106, 30111, 30116, 30123, 40014, 40021, 40026, 40031, 40036, 40041, 40046, 40051, 40056, 40061, 40066, 40071, 40076, 40081, 40086, 40091, 40096, 40101, 40106, 40111, 40116, 40123] None None [0.39158564805984497, -181.0950927734375, 116.00006103515625]
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.065837636997458 960 30.57157149305567 36.07385297073051 56.65708897868171 0
+PASS dense
+
+=== check-final · passed ===
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+no initial overlap
+overview 0.622 2 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+desktop 1.287 2 [] None None [1.2459015846252441, -57.00390625, 116.0]
+large 2.079 2 [] None None [1.9836065769195557, -208.651123046875, 116.0]
+zoom 2.555 2 [] None None [2.304621934890747, -452.8023681640625, -10.87799072265625]
+pan 4.265 2 [] None None [1.9836065769195557, -158.651123046875, 146.0]
+max zoom anchor error 0.0001299266355007081
+group 5.003 2 [91, 96, 101] None None [1.9836065769195557, -208.651123046875, 116.0]
+arrival 5.811 7 [91, 96, 101] None None [0.8770492076873779, 18.819580078125, 116.0]
+restored 6.247 10 [91, 96, 101] None None [0.8770492076873779, 18.819580078125, 116.0]
+25 changes: largest position error 7.008705708676176e-06
+AUX0 18 to [72, 77]
+fanout 7.821 41 [] None 18 [0.8629032373428345, 34.0, 116.0]
+inspector 8.111 41 [26] 27 27 [0.8629032373428345, 34.0, 116.0]
+Games left 27 from [94, 19]
+search 8.463 41 [] None None [1.25, 173.09808349609375, 260.6666564941406]
+focused 8.735 41 [14] None None [1.25, 173.09808349609375, 461.5]
+distinct 100% port hits 87
+PASS check

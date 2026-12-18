@@ -4,7 +4,7 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
-[M1 is accepted](docs/reports/M1-refinement.md). The [M2 proposal](docs/milestones/M2.md) is under review. The controls below describe M1.
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is ready for owner review.
 
 ## View your desktop graph
 
@@ -23,7 +23,11 @@ Hover over a node, port or device for full details. Inputs are on the left and o
 | Action | Control |
 |---|---|
 | Zoom around the pointer | Scroll over the canvas |
-| Pan | Drag the background, middle-drag anywhere on the canvas or hold Space and drag |
+| Pan | Middle-drag anywhere on the canvas or hold Space and left-drag |
+| Box-select | Left-drag empty canvas over nodes and visible wire segments |
+| Modify a box | **Shift** adds, **Ctrl** toggles and **Ctrl+Shift** subtracts |
+| Toggle a node or connection | **Shift**-click or **Ctrl**-click |
+| Act on a selection | Right-click a member or empty background |
 | Fit the current arrangement | **F** or **Fit all** |
 | Return to 100% | **1** or click the zoom percentage |
 | Inspect | Click a node, port or wire. Follow a connection by clicking its peer in the inspector |
@@ -33,6 +37,8 @@ Hover over a node, port or device for full details. Inputs are on the left and o
 | Cancel a drag, dismiss search or clear selection | **Esc** |
 | Undo or redo layout | **Ctrl+Z** or **Ctrl+Shift+Z** |
 | Rebuild the layout | **Home** or **Reset** |
+
+Right-click a selected node to make it the alignment anchor. Use **Left**, **Centre X**, **Right**, **Top**, **Centre Y** or **Bottom** to align selected nodes. Distribution keeps the two outer nodes fixed and equalises the gaps. Mixed selections move and arrange only the nodes. **Frame selection** fits the selected bodies and cable paths.
 
 Hover or select to highlight related links. Below 83⅓% zoom, enlarge a node before targeting its ports. Search includes raw names, descriptions, channel labels and IDs. Use **Fit all** to find new arrivals outside the current view. Layout changes last until reconnect or exit. Layout undo and redo only affect node placement.
 
@@ -91,7 +97,9 @@ Verify the window says **shoal-m0** and shows 16 links. The initial **Read only*
 3. Try an AUX output with Stereo on. Only the individual cable should appear. Ambiguous, missing and non-matching channel labels keep the gesture single. If one leg already exists, drag the missing leg to complete the pair.
 4. Hover over another output or a feedback path. A red cross and brief reason indicate rejection. Drop on empty canvas or press Esc to cancel. No new link should appear.
 
-Zoom in if the ports are too small. When several wires coincide, choose by ID and endpoints. A port’s inspector also lists its temporary links. The footer opens pending and failure details, including rollback results. See [owner testing](docs/reports/M1-refinement.md#owner-review) for a private failure test.
+Zoom in if the ports are too small. When several wires coincide, choose by ID and endpoints. A port’s inspector lists both external and temporary links. The footer opens pending and failure details, including rollback results. See [owner testing](docs/reports/M1-refinement.md#owner-review) for a private failure test.
+
+**Delete** works with canvas focus and temporary patching enabled. One selected owned link disconnects immediately. Multiple eligible links have one review before serial removal. A node or an external link in the set blocks the whole action. Use the right-click menu to explicitly select nodes only, connections only, removable connections only or clear the selection. Check the resulting selection before deleting. Layout undo cannot restore a removed connection.
 
 Click the mode button again to return to read-only. Existing temporary links stay until disconnected or Shoal exits. Reconnecting starts read-only without replay. External links remain inspectable. PipeWire determines actual signal behaviour.
 
