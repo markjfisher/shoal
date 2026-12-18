@@ -39,6 +39,9 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub fn idle(&self) -> bool {
+        self.press.is_none() && self.menu.is_none()
+    }
     pub fn reset_session(&mut self, restore: bool) {
         self.cancel_press();
         self.clear();

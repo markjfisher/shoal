@@ -26,7 +26,7 @@ pub struct Layout {
     pub draft: Session,
     bound: HashMap<Token, Selector>,
     known: Option<HashSet<Token>>,
-    pub unsaved: bool,
+    automatic: HashMap<Selector, Point>,
     pub blocked: Vec<String>,
 }
 impl Layout {
@@ -35,7 +35,7 @@ impl Layout {
             draft: session,
             bound: HashMap::new(),
             known: None,
-            unsaved: false,
+            automatic: HashMap::new(),
             blocked: vec![],
         }
     }
@@ -57,7 +57,6 @@ impl Layout {
                 view,
             });
         }
-        self.unsaved = true;
         Ok(())
     }
     pub fn rename(&mut self, i: usize, name: &str) -> Result<()> {
@@ -67,7 +66,6 @@ impl Layout {
             return Err("Bookmark name already exists".into());
         }
         self.draft.bookmarks[i].name = name.into();
-        self.unsaved = true;
         Ok(())
     }
     /// Restore each new incarnation once, before placing unmatched newcomers.
@@ -105,6 +103,50 @@ impl Layout {
         }
         self.bound = bound;
         ws.sync(g, size);
+        // An arrival without a saved position is not a user edit. Remember
+        // its original placement so undo can return to that same clean state.
+        self.automatic.retain(|s, _| saved.contains_key(s));
+        for (k, s) in &self.bound {
+            if !saved.contains_key(s) {
+                self.automatic.insert(s.clone(), ws.positions[k]);
+            }
+        }
+    }
+    pub fn changed(&self, base: &Session) -> bool {
+        if self.draft.bookmarks != base.bookmarks {
+            return true;
+        }
+        // The common clean case should not allocate on every painted frame.
+        if self.draft.nodes == base.nodes {
+            return false;
+        }
+        let mut current = self.draft.layouts();
+        for (selector, pos) in base.layouts() {
+            if current.remove(&selector) != Some(pos) {
+                return true;
+            }
+        }
+        current
+            .iter()
+            .any(|(s, p)| self.automatic.get(s) != Some(p))
+    }
+    // Preserve live-only positions (including weak identities) and camera.
+    // Reapply saved positions on the next sync, without replacing Workspace.
+    pub fn discard(&mut self, base: &Session, ws: &mut Workspace) {
+        ws.cancel();
+        ws.clear_history();
+        for (k, s) in &self.bound {
+            if let Some(p) = self.automatic.get(s) {
+                ws.positions.insert(*k, *p);
+            }
+        }
+        *self = Self::new(base.clone());
+    }
+
+    pub fn capture_initial(&mut self, ws: &Workspace) -> Result<()> {
+        self.capture(ws)?;
+        self.automatic.clear();
+        Ok(())
     }
     /// Called only after a completed edit or explicit layout save.
     pub fn capture(&mut self, ws: &Workspace) -> Result<()> {
@@ -166,7 +208,6 @@ impl Layout {
         } else {
             self.draft.nodes.remove(i);
         }
-        self.unsaved = true;
         Ok(())
     }
 }

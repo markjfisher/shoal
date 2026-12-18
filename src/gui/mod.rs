@@ -94,11 +94,11 @@ impl eframe::App for App {
             .finish_frame(ui.ctx(), &self.view, &self.feed.1);
         #[cfg(feature = "gui-qa")]
         if let Some(d) = &self.driver {
-            d.painted(ui, &self.view, &self.nav);
+            d.painted(ui, &self.view, &self.nav, &self.library);
         }
         if matches!(self.view.phase, Phase::Disconnected(_))
             && !self.nav.patch.busy()
-            && !self.library.visible
+            && !self.library.visible()
             && (retry || ui.input(|i| i.key_pressed(Key::R)))
         {
             // Replace only the PipeWire generation and transient interaction

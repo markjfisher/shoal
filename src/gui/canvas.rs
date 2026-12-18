@@ -140,27 +140,14 @@ pub fn draw(
         14.,
         DIM,
     );
-    label(
-        &p,
-        pos2(rect.right() - 24., y),
-        Align2::RIGHT_CENTER,
-        format!(
-            "Connection {}     ·     Revision {}",
-            view.generation, view.revision
-        ),
-        14.,
-        DIM,
-    );
-    lib.footer(ui, bottom, nav);
+    lib.footer(ui, bottom, nav, live);
     if let Some(graph) = &view.graph {
         nav.sync(graph, view.revision, nav.area(body), live);
         if live {
             nav.resize(graph, rect.size());
             lib.sync(view, nav, graph);
-            if !lib.visible {
-                nav.toolbar(ui, top, graph);
-                nav.panel(ui, body, graph);
-            }
+            nav.toolbar(ui, top, graph);
+            nav.panel(ui, body, graph);
         }
         let body = if live { nav.area(body) } else { body };
         nav.sync(graph, view.revision, body, live);
@@ -170,13 +157,21 @@ pub fn draw(
             } else {
                 body.with_max_y(body.bottom() - 55.)
             };
-            if !lib.visible {
+            if lib.blocks_input(ui) {
+                // Never finish a cable over a floating document panel.
+                nav.cancel_press();
+                nav.hover = None;
+                nav.patch.hovered = None;
+            } else {
                 nav.input(ui, clip, graph);
             }
             lib.track(ui.ctx(), nav);
         }
         nav.patch.feedback(ui, bottom);
-        if live && !nav.patch.has_feedback() && !nav.ws.selected.is_empty() && bottom.width() > 840.
+        if live
+            && !nav.patch.has_feedback()
+            && !nav.ws.selected.is_empty()
+            && bottom.width() > 1220.
         {
             label(
                 &p,
@@ -186,7 +181,7 @@ pub fn draw(
                 14.,
                 MINT,
             );
-        } else if !nav.patch.has_feedback() && bottom.width() > 940. {
+        } else if !nav.patch.has_feedback() && bottom.width() > 1220. {
             for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
                 .iter()
                 .enumerate()
@@ -213,7 +208,7 @@ pub fn draw(
         if live {
             nav.context(ui, graph);
             if std::mem::take(&mut nav.open_views) {
-                lib.visible = true;
+                lib.sessions();
             }
         }
         #[cfg(feature = "gui-qa")]

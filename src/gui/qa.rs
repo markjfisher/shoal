@@ -94,7 +94,9 @@ impl Driver {
             "ctrl" => Modifiers::CTRL,
             "subtract" => Modifiers::CTRL | Modifiers::SHIFT,
             "add" | "unadd" => Modifiers::SHIFT,
-            "find" | "undo" | "redo" => Modifiers::COMMAND,
+            "save" | "new" | "open" | "import" | "export" | "all" | "find" | "undo" | "redo" => {
+                Modifiers::COMMAND
+            }
             _ => Modifiers::NONE,
         };
         let events = &mut input.events;
@@ -136,6 +138,12 @@ impl Driver {
             _ => {
                 let key = match action {
                     "delete" | "hold_delete" => Key::Delete,
+                    "save" => Key::S,
+                    "new" => Key::N,
+                    "open" => Key::O,
+                    "import" => Key::I,
+                    "export" => Key::E,
+                    "all" => Key::A,
                     "undo" => Key::Z,
                     "redo" => Key::Y,
                     "find" | "fit" => Key::F,
@@ -216,11 +224,17 @@ impl Driver {
         view.graph = Some(Arc::new(Graph::project(&inv, inv.snapshot().unwrap())));
     }
 
-    pub fn painted(&self, ui: &Ui, view: &View, nav: &super::navigation::Navigation) {
+    pub fn painted(
+        &self,
+        ui: &Ui,
+        view: &View,
+        nav: &super::navigation::Navigation,
+        library: &super::sessions::Library,
+    ) {
         let Some(graph) = &view.graph else { return };
         let ws = &nav.ws;
         let data = serde_json::json!({
-            "seq":self.sequence,"generation":view.generation,"revision":view.revision,
+            "session":library.state(),"disabled":nav.patch.disabled,"seq":self.sequence,"generation":view.generation,"revision":view.revision,
             "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
             "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
             "selected":ws.selected.nodes().map(|k|k.id).collect::<Vec<_>>(),

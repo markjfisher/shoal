@@ -37,6 +37,8 @@ pub struct Patchbay {
     close: bool,
     closing: bool,
     #[cfg(feature = "gui-qa")]
+    pub disabled: Vec<String>,
+    #[cfg(feature = "gui-qa")]
     pub buttons: std::collections::BTreeMap<String, [f32; 2]>,
 }
 impl Patchbay {
@@ -45,7 +47,10 @@ impl Patchbay {
     }
     pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
-        self.buttons.clear();
+        {
+            self.buttons.clear();
+            self.disabled.clear();
+        }
         self.invalid = None;
         self.preview = None;
         self.status = client.status();
@@ -113,6 +118,10 @@ impl Patchbay {
         #[cfg(feature = "gui-qa")]
         self.buttons
             .insert(_name.into(), response.rect.center().into());
+        #[cfg(feature = "gui-qa")]
+        if !response.enabled() {
+            self.disabled.push(_name.into());
+        }
         response.clicked()
     }
     pub fn toggle(&mut self, ui: &mut Ui, rect: Rect, live: bool) {
@@ -189,10 +198,12 @@ impl Patchbay {
         } else {
             return;
         };
-        let rect = Rect::from_center_size(
-            bottom.center(),
-            vec2((bottom.width() - 440.).clamp(180., 520.), 30.),
+        let width = (bottom.width() - 470.).clamp(180., 520.);
+        let center = pos2(
+            bottom.center().x.max(bottom.left() + 450. + width / 2.),
+            bottom.center().y,
         );
+        let rect = Rect::from_center_size(center, vec2(width, 30.));
         let ink = if self.invalid.is_none()
             && self.notice.is_none()
             && self.status.pending

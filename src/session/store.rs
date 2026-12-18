@@ -38,6 +38,28 @@ pub fn session_path(name: &str) -> Result<PathBuf> {
     }
     Ok(root(false)?.join("sessions").join(format!("{name}.json")))
 }
+pub fn names() -> Result<Vec<String>> {
+    let dir = root(false)?.join("sessions");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if let Some(file) = path.file_name().and_then(|n| n.to_str())
+            && let Some(name) = file
+                .strip_suffix(".previous.json")
+                .or_else(|| file.strip_suffix(".json"))
+            && session_path(name).is_ok()
+        {
+            names.insert(name.to_owned());
+        }
+    }
+    Ok(names.into_iter().collect())
+}
+
 pub fn previous(path: &Path) -> PathBuf {
     path.with_extension("previous.json")
 }
@@ -181,11 +203,18 @@ pub fn save_camera(session: &Session, view: CameraView) -> Result<()> {
     .map_err(Into::into)
 }
 pub fn import(file: &Path, name: &str) -> Result<()> {
+    import_open(file, name, &load(file)?)?;
+    Ok(())
+}
+
+pub fn import_open(file: &Path, name: &str, expected: &Session) -> Result<Editor> {
     let mut session = load(file)?;
+    if &session != expected {
+        return Err("Source changed · review the file again".into());
+    }
     session.uuid = uuid()?;
     session.revision = 0;
-    Editor::create(session_path(name)?, session)?;
-    Ok(())
+    Editor::create(session_path(name)?, session)
 }
 pub struct Editor {
     _lock: File,
@@ -246,6 +275,10 @@ impl Editor {
         {
             return Err("Stale session or routing edit refused · reopen a current preview".into());
         }
+        // Check the on-disk base even for an unchanged save.
+        if draft == &self.base {
+            return Ok(());
+        }
         let mut next = draft.clone();
         next.revision = next.revision.checked_add(1).ok_or("Revision exhausted")?;
         if let Err(e) = publish(&self.path, &next.encode()?, true, false, check) {
@@ -296,6 +329,11 @@ mod tests {
             draft.revision += 1;
             assert_eq!(load(p).unwrap(), draft);
             editor = Editor::open(p.clone(), draft.clone()).unwrap();
+            editor
+                .commit(&draft, |_| panic!("unchanged save reached publication"))
+                .unwrap();
+            assert_eq!(load(&previous(p)).unwrap(), initial);
+            assert_eq!(load(p).unwrap(), draft);
             initial = draft;
         }
         assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);

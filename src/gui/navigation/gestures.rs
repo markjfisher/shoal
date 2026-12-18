@@ -114,7 +114,7 @@ impl Navigation {
                 .collect(),
         )
     }
-    pub(super) fn cancel_press(&mut self) {
+    pub(in crate::gui) fn cancel_press(&mut self) {
         self.patch.drag = None;
         self.marquee = None;
         self.ws.cancel();

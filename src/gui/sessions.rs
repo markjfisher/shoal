@@ -11,6 +11,21 @@ use crate::{
 use eframe::egui::*;
 use std::{path::PathBuf, time::Duration};
 
+mod files;
+mod operations;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Session,
+    Views,
+    Diagnostics,
+    New,
+    Open,
+    Import,
+    Export,
+    Recovery,
+}
+
 struct Document {
     name: String,
     editor: Editor,
@@ -23,8 +38,7 @@ struct Document {
 }
 impl Document {
     fn new(name: String, editor: Editor, restore: bool) -> Self {
-        let mut layout = Layout::new(editor.base.clone());
-        layout.unsaved = !restore;
+        let layout = Layout::new(editor.base.clone());
         Self {
             name,
             editor,
@@ -36,12 +50,16 @@ impl Document {
             deadline: None,
         }
     }
+    fn dirty(&self) -> bool {
+        self.layout.changed(&self.editor.base)
+    }
     fn save(&mut self, nav: &Navigation) -> Result<()> {
-        self.layout.unsaved = true;
+        if !self.dirty() {
+            return Ok(());
+        }
         self.layout.capture(&nav.ws)?;
         self.editor.save(&self.layout.draft)?;
         self.layout.draft = self.editor.base.clone();
-        self.layout.unsaved = false;
         Ok(())
     }
     fn flush(&mut self) -> Result<()> {
@@ -54,16 +72,15 @@ impl Document {
 }
 
 struct Preview {
-    name: String,
     path: PathBuf,
     data: Session,
-    backup: bool,
     version: (u64, u64),
 }
 #[derive(Default)]
 pub struct Library {
     active: Option<Document>,
-    pub visible: bool,
+    page: Option<Page>,
+    browser: Option<files::Browser>,
     closing: bool,
     camera_failed: bool,
     name: String,
@@ -96,36 +113,18 @@ impl Library {
                 self.camera_failed = true;
                 self.closing = true;
                 self.message = e;
-                self.visible = true;
+                self.page = Some(Page::Session);
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 return true;
             }
-            if doc.layout.unsaved {
-                self.visible = true;
+            if doc.dirty() {
+                self.page = Some(Page::Session);
                 self.closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 return true;
             }
         }
         false
-    }
-    pub fn footer(&mut self, ui: &mut Ui, bottom: Rect, nav: &mut Navigation) {
-        let title = self.active.as_ref().map_or("Sessions".into(), |d| {
-            format!("{}{}", if d.layout.unsaved { "* " } else { "" }, d.name)
-        });
-        let rect = Rect::from_center_size(
-            pos2(bottom.left() + 230., bottom.center().y),
-            vec2(124., 27.),
-        );
-        let button = ui
-            .put(
-                rect,
-                Button::new(RichText::new(title).color(MINT)).truncate(),
-            )
-            .on_hover_text("Layout, bookmarks and read-only restore preview");
-        if nav.patch.clicked(button, "sessions") && !nav.patch.busy() {
-            self.visible = true;
-        }
     }
     pub fn sync(&mut self, view: &View, nav: &mut Navigation, g: &Graph) {
         let Some(doc) = &mut self.active else { return };
@@ -149,6 +148,12 @@ impl Library {
                         nav.manual_camera = false;
                     }
                 }
+                if !doc.restore
+                    && let Err(e) = doc.layout.capture_initial(&nav.ws)
+                {
+                    self.message = e;
+                    self.page = Some(Page::Session);
+                }
                 doc.restore = true;
                 doc.edit = nav.ws.edit;
             }
@@ -171,10 +176,9 @@ impl Library {
         }
         if doc.edit != nav.ws.edit {
             doc.edit = nav.ws.edit;
-            doc.layout.unsaved = true;
             if let Err(e) = doc.layout.capture(&nav.ws) {
                 self.message = e;
-                self.visible = true;
+                self.page = Some(Page::Session);
             }
         }
         let view = CameraView::capture(nav.ws.camera, nav.size);
@@ -187,351 +191,34 @@ impl Library {
             if now >= deadline {
                 if let Err(e) = doc.flush() {
                     self.message = e;
-                    self.visible = true;
+                    self.page = Some(Page::Session);
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_secs_f64(deadline - now));
             }
         }
     }
-    fn activate(
-        &mut self,
-        nav: &mut Navigation,
-        name: String,
-        editor: Editor,
-        restore: bool,
-    ) -> Result<()> {
-        if let Some(d) = &mut self.active {
-            d.flush()?
-        }
+    fn activate(&mut self, nav: &mut Navigation, name: String, editor: Editor, restore: bool) {
         self.active = Some(Document::new(name, editor, restore));
-        self.preview = None;
+        self.dismiss();
         self.remap = None;
         self.old_size = None;
         nav.reset_session(restore);
-        self.message = "Layout session open · no routing changes".into();
-        Ok(())
+        self.bookmark.clear();
     }
-    pub fn show(&mut self, ctx: &Context, nav: &mut Navigation, v: &View) {
-        if !self.visible {
-            return;
-        }
-        Modal::new(Id::unique("sessions"))
-            .frame(Frame::new().inner_margin(20.).fill(PANEL))
-            .show(ctx, |ui| {
-                ui.set_max_height((ctx.content_rect().height() - 85.).max(250.));
-                ui.set_width((ctx.content_rect().width() - 96.).clamp(320., 780.));
-                ui.visuals_mut().override_text_color = Some(TEXT);
-                ui.spacing_mut().button_padding = vec2(10., 6.);
-                ui.spacing_mut().item_spacing = vec2(8., 8.);
-                ui.horizontal(|ui| {
-                    ui.heading(if self.closing {
-                        "Unsaved layout"
-                    } else {
-                        "Sessions   /   Layout & views"
-                    });
-                    ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
-                        if nav.patch.clicked(
-                            ui.button(if self.closing { "Cancel" } else { "Close" }),
-                            "session_close",
-                        ) || ui.input(|i| i.key_pressed(Key::Escape))
-                        {
-                            self.visible = false;
-                            self.closing = false;
-                            self.camera_failed = false;
-                            self.preview = None;
-                            self.remap = None;
-                            self.message.clear();
-                        }
-                    });
-                });
-                if !self.visible {
-                    return;
-                }
-                if !self.message.is_empty() {
-                    ui.colored_label(Color32::LIGHT_YELLOW, &self.message);
-                }
-                ui.separator();
-                ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 190.).max(160.))
-                    .show(ui, |ui| {
-                        if let Err(e) = self.contents(ui, nav, v) {
-                            self.message = e;
-                        }
-                    });
-            });
-    }
-    fn transfer(&mut self, ui: &mut Ui, name: &str) -> Result<()> {
-        enum Action {
-            Import,
-            Export,
-        }
-        let response = ui.collapsing("Import or export a copy", |ui| {
-            ui.label(concat!(
-                "Import under the session name above. Export copies the last saved ",
-                "revision of the open session. Existing files are protected."
-            ));
-            ui.add(
-                TextEdit::singleline(&mut self.file)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("/path/to/session.json"),
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Import as new session").clicked() {
-                    Some(Action::Import)
-                } else if ui
-                    .add_enabled(self.active.is_some(), Button::new("Export saved copy"))
-                    .clicked()
-                {
-                    Some(Action::Export)
-                } else {
-                    None
-                }
-            })
-            .inner
-        });
-        let Some(action) = response.body_returned.flatten() else {
-            return Ok(());
-        };
-        let path = std::path::Path::new(self.file.trim());
-        if !path.is_absolute() {
-            return Err("Supply an absolute file path".into());
-        }
-        match action {
-            Action::Import => {
-                store::import(path, name)?;
-                self.message = format!("Imported {name} · use Open preview to inspect");
-            }
-            Action::Export => {
-                let d = self.active.as_ref().ok_or("Open a session first")?;
-                store::export(&d.editor.base, path)?;
-                self.message = format!("Exported {} revision {}", d.name, d.editor.base.revision);
-            }
-        }
-        Ok(())
-    }
-    fn contents(&mut self, ui: &mut Ui, nav: &mut Navigation, v: &View) -> Result<()> {
-        if self.closing {
-            let doc = self.active.as_mut().unwrap();
-            if self.camera_failed {
-                ui.colored_label(
-                    Color32::LIGHT_RED,
-                    "Camera save failed. Closing now will lose this camera change.",
-                );
-            }
-            ui.label("Save node positions and bookmarks before closing? Temporary links are handled separately.");
-            if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
-                doc.save(nav)?;
-            } else if nav
-                .patch
-                .clicked(ui.button("Discard and close"), "discard_exit")
-            {
-                doc.layout.unsaved = false;
-            } else {
-                return Ok(());
-            }
-            self.visible = false;
-            self.closing = false;
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-            return Ok(());
-        }
-        let Some(g) = v
-            .graph
-            .as_deref()
-            .filter(|_| matches!(v.phase, Phase::Live))
-        else {
-            ui.label("Waiting for a complete PipeWire snapshot.");
-            return Ok(());
-        };
-        let dirty = self.active.as_ref().is_some_and(|d| d.layout.unsaved);
-        let mut new = false;
-        let mut preview = false;
-        let mut previous = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Session");
-            let edit = ui.add(
-                TextEdit::singleline(&mut self.name)
-                    .hint_text("Name")
-                    .desired_width(170.),
-            );
-            nav.patch.clicked(edit.clone(), "session_name");
-            if edit.changed() {
-                self.preview = None;
-            }
-            ui.add_enabled_ui(!dirty, |ui| {
-                new = nav.patch.clicked(ui.button("New"), "new");
-                preview = nav.patch.clicked(ui.button("Open preview"), "open_preview");
-                previous = ui.button("Inspect previous").clicked();
-            });
-        });
-        let name = self.name.trim().to_owned();
-        if dirty {
-            ui.colored_label(DIM, "Save or discard changes before switching sessions.");
-        }
-        if new {
-            let editor = Editor::create(store::session_path(&name)?, Session::new()?)?;
-            self.activate(nav, name, editor, false)?;
-            return Ok(());
-        }
-        if preview || previous {
-            self.preview = None;
-            let mut path = store::session_path(&name)?;
-            if previous {
-                path = store::previous(&path);
-            }
-            let data = store::load(&path)?;
-            self.preview = Some(Preview {
-                name: name.clone(),
-                path,
-                data,
-                backup: previous,
-                version: (v.generation, v.revision),
-            });
-            self.message.clear();
-        }
-        if let Some(p) = &self.preview {
-            if p.version != (v.generation, v.revision)
-                || store::load(&p.path).as_ref() != Ok(&p.data)
-            {
-                self.preview = None;
-                return Err("Preview expired · refresh before opening".into());
-            }
-            ui.colored_label(
-                MINT,
-                format!("{} · revision {} · preview only", p.name, p.data.revision),
-            );
-            if p.backup {
-                ui.label(format!(
-                    "Inspect only · recover with --import {} NEW_NAME",
-                    p.path.display()
-                ));
-            } else if nav.patch.clicked(ui.button("Open layout"), "open_layout") {
-                if self.active.as_ref().is_some_and(|doc| doc.name == p.name) {
-                    self.preview = None;
-                    self.message =
-                        "Already open · use Discard changes to reload an edited layout".into();
-                    return Ok(());
-                }
-                let editor = Editor::open(p.path.clone(), p.data.clone())?;
-                self.activate(nav, p.name.clone(), editor, true)?;
-                return Ok(());
-            }
-            for line in resolve::preview(&p.data, g, &nav.patch.status.owned) {
-                ui.label(line);
-            }
-            if ui.button("Dismiss preview").clicked() {
-                self.preview = None;
-            }
-            return Ok(());
-        }
-        self.transfer(ui, &name)?;
+
+    fn details(&mut self, ui: &mut Ui, nav: &mut Navigation, v: &View, g: &Graph) -> Result<()> {
+        ui.label(format!(
+            "PipeWire connection {} · revision {}",
+            v.generation, v.revision
+        ));
         let Some(doc) = self.active.as_mut() else {
-            ui.label("Create a named session to keep this arrangement, or preview a saved session. Opening a layout never patches audio.");
             return Ok(());
         };
-        if doc.synced.is_none() {
-            ui.ctx().request_repaint();
-            return Ok(());
-        }
-        ui.separator();
-        ui.colored_label(
-            MINT,
-            format!(
-                "{}   /   revision {}   ·   {}",
-                doc.name,
-                doc.editor.base.revision,
-                if dirty {
-                    "Unsaved changes"
-                } else {
-                    "Committed"
-                }
-            ),
-        );
-        ui.label("Review the identities below before saving. Only unique matches are saved. Temporary connections are never captured.");
-        let mut save = false;
-        let mut discard = false;
-        ui.horizontal(|ui| {
-            save = nav.patch.clicked(ui.button("Save layout"), "save_layout");
-            discard = dirty && ui.button("Discard changes").clicked();
-        });
-        if save {
-            doc.save(nav)?;
-            self.message = format!(
-                "Layout and bookmarks saved · revision {}",
-                doc.editor.base.revision
-            );
-        }
-        if discard {
-            doc.layout = Layout::new(doc.editor.base.clone());
-            doc.synced = None;
-            nav.reset_session(true);
-            self.remap = None;
-            return Ok(());
-        }
-        ui.separator();
-        ui.colored_label(MINT, "Named views");
-        let current = CameraView::capture(nav.ws.camera, nav.size);
-        let mut add = false;
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                TextEdit::singleline(&mut self.bookmark)
-                    .desired_width(220.)
-                    .hint_text("New name or rename to…"),
-            );
-            nav.patch.clicked(field, "bookmark_name");
-            add = nav.patch.clicked(ui.button("Add view"), "bookmark");
-        });
-        if add {
-            doc.layout.bookmark(&self.bookmark, current, false)?;
-            self.bookmark.clear();
-        }
-        enum Edit {
-            Recall,
-            Rename,
-            Replace,
-            Delete,
-        }
-        for i in 0..doc.layout.draft.bookmarks.len() {
-            let b = doc.layout.draft.bookmarks[i].clone();
-            let action = ui
-                .horizontal_wrapped(|ui| {
-                    ui.label(&b.name);
-                    if nav
-                        .patch
-                        .clicked(ui.button("Recall"), &format!("recall{i}"))
-                    {
-                        Some(Edit::Recall)
-                    } else if ui.button("Rename").clicked() {
-                        Some(Edit::Rename)
-                    } else if ui.button("Replace with current").clicked() {
-                        Some(Edit::Replace)
-                    } else if ui.button("Delete").clicked() {
-                        Some(Edit::Delete)
-                    } else {
-                        None
-                    }
-                })
-                .inner;
-            match action {
-                Some(Edit::Recall) => {
-                    nav.ws.camera = b.view.restore(nav.size);
-                    nav.manual_camera = true;
-                    self.visible = false;
-                    return Ok(());
-                }
-                Some(Edit::Rename) => {
-                    doc.layout.rename(i, &self.bookmark)?;
-                    self.bookmark.clear();
-                }
-                Some(Edit::Replace) => doc.layout.bookmark(&b.name, current, true)?,
-                Some(Edit::Delete) => {
-                    doc.layout.draft.bookmarks.remove(i);
-                    doc.layout.unsaved = true;
-                    break;
-                }
-                _ => {}
-            }
-        }
+        ui.label(format!(
+            "{} · revision {} · {}",
+            doc.name, doc.editor.base.revision, doc.editor.base.uuid
+        ));
         if store::load(&store::session_path(&doc.name)?).as_ref() != Ok(&doc.editor.base) {
             self.remap = None;
             return Err(
@@ -613,4 +300,430 @@ impl Library {
         }
         Ok(())
     }
+
+    pub fn visible(&self) -> bool {
+        self.page.is_some()
+    }
+    fn exclusive(&self) -> bool {
+        self.closing
+            || matches!(
+                self.page,
+                Some(Page::New | Page::Open | Page::Import | Page::Export | Page::Recovery)
+            )
+    }
+    fn dismiss(&mut self) {
+        self.page = None;
+        self.closing = false;
+        self.camera_failed = false;
+        self.preview = None;
+        self.browser = None;
+        self.remap = None;
+        self.message.clear();
+    }
+    fn begin(&mut self, page: Page) {
+        self.dismiss();
+        self.page = Some(page);
+        self.file.clear();
+        self.name.clear();
+        if page == Page::Export
+            && let Some(doc) = &self.active
+        {
+            self.file = files::home()
+                .join(format!("{}.json", doc.name))
+                .display()
+                .to_string();
+        }
+    }
+    pub fn sessions(&mut self) {
+        self.begin(Page::Session);
+    }
+    #[cfg(feature = "gui-qa")]
+    pub fn state(&self) -> serde_json::Value {
+        serde_json::json!({"name":self.active.as_ref().map(|d|&d.name),"dirty":self.dirty(),"visible":self.visible(),"exclusive":self.exclusive(),"message":self.message,"candidate":self.name,"file":self.file})
+    }
+    fn dirty(&self) -> bool {
+        self.active.as_ref().is_some_and(Document::dirty)
+    }
+    fn save(&mut self, nav: &Navigation) {
+        if let Some(d) = &mut self.active
+            && d.dirty()
+        {
+            self.message.clear();
+            if let Err(e) = d.save(nav) {
+                self.sessions();
+                self.message = e;
+            }
+        }
+    }
+    pub fn blocks_input(&self, ui: &Ui) -> bool {
+        self.exclusive()
+            || self.visible()
+                && (ui.ctx().egui_wants_keyboard_input()
+                    || ui
+                        .input(|i| i.pointer.hover_pos())
+                        .and_then(|p| ui.ctx().layer_id_at(p))
+                        .is_some_and(|id| id != ui.layer_id()))
+    }
+    pub fn footer(&mut self, ui: &mut Ui, bottom: Rect, nav: &mut Navigation, live: bool) {
+        let ctx = ui.ctx();
+        let ready = live && !nav.patch.busy() && nav.idle();
+        if self.visible()
+            && !nav.patch.busy()
+            && nav.idle()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && self.browser.take().is_none()
+        {
+            self.dismiss();
+        }
+        let available = ready && !self.exclusive();
+        if available {
+            let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
+            if key(Key::S) {
+                self.save(nav);
+            } else if self.dirty() && (key(Key::N) || key(Key::O) || key(Key::I)) {
+                self.sessions();
+            } else if key(Key::N) {
+                self.begin(Page::New);
+            } else if key(Key::O) {
+                self.begin(Page::Open);
+            } else if key(Key::I) {
+                self.begin(Page::Import);
+            } else if key(Key::E) && self.active.is_some() {
+                self.begin(Page::Export);
+            }
+        }
+        let title = self.active.as_ref().map_or_else(
+            || "Sessions".into(),
+            |d| {
+                format!(
+                    "{}   ·   {}",
+                    d.name,
+                    if d.dirty() {
+                        "Unsaved changes"
+                    } else {
+                        "Saved"
+                    }
+                )
+            },
+        );
+        let rect = Rect::from_center_size(
+            pos2(bottom.left() + 260., bottom.center().y),
+            vec2(188., 27.),
+        );
+        let button = ui
+            .put(
+                rect,
+                Button::new(RichText::new(title).color(MINT)).truncate(),
+            )
+            .on_hover_text("Sessions    Ctrl+N  New    Ctrl+O  Open    Ctrl+S  Save layout");
+        if nav.patch.clicked(button, "sessions") && available {
+            if self.page == Some(Page::Session) {
+                self.dismiss()
+            } else {
+                self.sessions()
+            }
+        }
+        if self.active.is_some() {
+            let rect = Rect::from_center_size(
+                pos2(bottom.left() + 400., bottom.center().y),
+                vec2(76., 27.),
+            );
+            if nav
+                .patch
+                .clicked(ui.put(rect, Button::new("Views")), "views")
+                && available
+            {
+                if self.page == Some(Page::Views) {
+                    self.dismiss()
+                } else {
+                    self.begin(Page::Views);
+                }
+            }
+        }
+    }
+    pub fn show(&mut self, ctx: &Context, nav: &mut Navigation, v: &View) {
+        let Some(page) = self.page else { return };
+        if nav.patch.busy() && !self.closing {
+            return;
+        }
+        let title = if self.closing {
+            "Unsaved layout"
+        } else {
+            match page {
+                Page::Session => "Sessions",
+                Page::Views => "Named views",
+                Page::Diagnostics => "Session diagnostics",
+                Page::Open => "Open session",
+                Page::New => "New session",
+                Page::Import => "Import layout",
+                Page::Export => "Export saved layout",
+                Page::Recovery => "Recover previous layout",
+            }
+        };
+        let exclusive = self.exclusive();
+        let width = (ctx.content_rect().width() - 96.).clamp(
+            320.,
+            if exclusive || page == Page::Diagnostics {
+                720.
+            } else {
+                510.
+            },
+        );
+        let height = (ctx.content_rect().height() - 190.).clamp(150., 480.);
+        // Give the workflow a stable frame even when a validation message or
+        // file list appears. Keep the body painted through the cancel frame.
+        let fixed = exclusive && !self.closing && page != Page::New;
+        let mut cancel = false;
+        let mut body = |ui: &mut Ui| {
+            ui.set_width(width);
+            if fixed {
+                ui.set_height(height + 52.);
+            }
+            ui.visuals_mut().override_text_color = Some(TEXT);
+            ui.spacing_mut().button_padding = vec2(10., 6.);
+            ui.spacing_mut().item_spacing = vec2(8., 8.);
+            ui.horizontal(|ui| {
+                ui.heading(title);
+                ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
+                    if nav.patch.clicked(
+                        ui.button(if exclusive { "Cancel" } else { "Close" }),
+                        "session_close",
+                    ) {
+                        cancel = true;
+                    }
+                });
+            });
+            ui.separator();
+            {
+                ScrollArea::vertical()
+                    .id_salt(title)
+                    .max_height(height)
+                    .auto_shrink([false, !fixed])
+                    .show(ui, |ui| {
+                        if let Err(e) = self.contents(ui, nav, v) {
+                            self.message = e;
+                        }
+                        if !self.message.is_empty() {
+                            ui.colored_label(Color32::LIGHT_YELLOW, &self.message);
+                        }
+                    });
+            }
+        };
+        let frame = Frame::new()
+            .inner_margin(18.)
+            .fill(PANEL)
+            .corner_radius(8.)
+            .stroke(Stroke::new(1., DIM.gamma_multiply(0.45)));
+        if exclusive {
+            Modal::new(Id::unique(title)).frame(frame).show(ctx, body);
+        } else {
+            Window::new(title)
+                .frame(frame)
+                .title_bar(false)
+                .resizable(false)
+                .default_pos(pos2(20., 90.))
+                .show(ctx, |ui| body(ui));
+        }
+        if cancel {
+            self.dismiss();
+            ctx.request_repaint();
+        }
+    }
+    fn contents(&mut self, ui: &mut Ui, nav: &mut Navigation, v: &View) -> Result<()> {
+        if self.closing {
+            let doc = self.active.as_mut().unwrap();
+            if self.camera_failed {
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    "Camera save failed. Closing now will lose this camera change.",
+                );
+            }
+            ui.label("Save node positions and bookmarks before closing? Temporary links are handled separately.");
+            if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
+                doc.save(nav)?;
+            } else if nav
+                .patch
+                .clicked(ui.button("Discard and close"), "discard_exit")
+            {
+                doc.layout.discard(&doc.editor.base, &mut nav.ws);
+                if let Some(g) = v.graph.as_deref() {
+                    doc.layout.reconcile(g, &mut nav.ws, nav.size);
+                }
+            } else {
+                return Ok(());
+            }
+            self.dismiss();
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            return Ok(());
+        }
+        let Some(g) = v
+            .graph
+            .as_deref()
+            .filter(|_| matches!(v.phase, Phase::Live))
+        else {
+            ui.label("Waiting for a complete PipeWire snapshot.");
+            return Ok(());
+        };
+        match self.page {
+            Some(Page::Session) => self.menu(ui, nav, g),
+            Some(Page::Diagnostics) => self.details(ui, nav, v, g),
+            Some(Page::Views) => self.views(ui, nav),
+            Some(page) => self.operation(ui, nav, v, g, page),
+            None => Ok(()),
+        }
+    }
+    fn menu(&mut self, ui: &mut Ui, nav: &mut Navigation, g: &Graph) -> Result<()> {
+        let dirty = self.dirty();
+        if let Some(doc) = &self.active {
+            ui.colored_label(
+                MINT,
+                format!(
+                    "{}   ·   {}",
+                    doc.name,
+                    if dirty { "Unsaved changes" } else { "Saved" }
+                ),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
+                    self.save(nav);
+                }
+                if action(ui, nav, "Discard layout changes", "discard", dirty) {
+                    let d = self.active.as_mut().unwrap();
+                    d.layout.discard(&d.editor.base, &mut nav.ws);
+                    d.layout.reconcile(g, &mut nav.ws, nav.size);
+                    ui.ctx().request_repaint();
+                    self.remap = None;
+                    self.message.clear();
+                }
+                if action(ui, nav, "Named views", "named", true) {
+                    self.begin(Page::Views);
+                }
+            });
+            ui.label("Save includes positions and named views. The camera saves automatically.");
+            if !self.active.as_ref().unwrap().layout.blocked.is_empty() {
+                ui.colored_label(
+                    Color32::LIGHT_YELLOW,
+                    "Some positions cannot be saved. Review identities in Diagnostics.",
+                );
+            }
+        } else {
+            ui.label("Create a session to keep this arrangement or open a saved layout.");
+        }
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            for (page, label, id) in [
+                (Page::New, "New   Ctrl+N", "new"),
+                (Page::Open, "Open   Ctrl+O", "open"),
+                (Page::Import, "Import   Ctrl+I", "import"),
+                (Page::Export, "Export   Ctrl+E", "export"),
+                (Page::Recovery, "Recovery", "recovery"),
+                (Page::Diagnostics, "Diagnostics", "diagnostics"),
+            ] {
+                let enabled = match page {
+                    Page::Export => self.active.is_some(),
+                    Page::Diagnostics => true,
+                    _ => !dirty,
+                };
+                if action(ui, nav, label, id, enabled) {
+                    self.begin(page);
+                }
+            }
+        });
+        if dirty {
+            ui.colored_label(
+                DIM,
+                "Save or discard your changes before switching sessions.",
+            );
+        }
+        Ok(())
+    }
+    fn views(&mut self, ui: &mut Ui, nav: &mut Navigation) -> Result<()> {
+        let Some(doc) = self.active.as_mut() else {
+            return Ok(());
+        };
+        let current = CameraView::capture(nav.ws.camera, nav.size);
+        let name = self.bookmark.trim();
+        let valid =
+            text(name).is_ok() && !doc.layout.draft.bookmarks.iter().any(|b| b.name == name);
+        if !name.is_empty() && !valid {
+            ui.label("Choose a unique view name.");
+        }
+        ui.horizontal(|ui| {
+            nav.patch.clicked(
+                ui.add(
+                    TextEdit::singleline(&mut self.bookmark)
+                        .desired_width(240.)
+                        .hint_text("New name or rename to…"),
+                ),
+                "bookmark_name",
+            );
+            if action(ui, nav, "Add view", "bookmark", valid) {
+                doc.layout.bookmark(&self.bookmark, current, false)?;
+                self.bookmark.clear();
+            }
+            if action(ui, nav, "Save layout", "save_layout", doc.dirty()) {
+                doc.save(nav)?;
+            }
+            Ok::<_, String>(())
+        })
+        .inner?;
+        enum Edit {
+            Recall,
+            Rename,
+            Replace,
+            Delete,
+        }
+        for i in 0..doc.layout.draft.bookmarks.len() {
+            let b = doc.layout.draft.bookmarks[i].clone();
+            let action = ui
+                .horizontal_wrapped(|ui| {
+                    ui.label(&b.name);
+                    if nav
+                        .patch
+                        .clicked(ui.button("Recall"), &format!("recall{i}"))
+                    {
+                        Some(Edit::Recall)
+                    } else if action(ui, nav, "Rename", &format!("rename{i}"), valid) {
+                        Some(Edit::Rename)
+                    } else if action(
+                        ui,
+                        nav,
+                        "Replace with current",
+                        &format!("replace{i}"),
+                        b.view != current,
+                    ) {
+                        Some(Edit::Replace)
+                    } else if action(ui, nav, "Delete", &format!("delete_view{i}"), true) {
+                        Some(Edit::Delete)
+                    } else {
+                        None
+                    }
+                })
+                .inner;
+            match action {
+                Some(Edit::Recall) => {
+                    nav.ws.camera = b.view.restore(nav.size);
+                    nav.manual_camera = true;
+                    self.dismiss();
+                    return Ok(());
+                }
+                Some(Edit::Rename) => {
+                    doc.layout.rename(i, &self.bookmark)?;
+                    self.bookmark.clear();
+                }
+                Some(Edit::Replace) => doc.layout.bookmark(&b.name, current, true)?,
+                Some(Edit::Delete) => {
+                    doc.layout.draft.bookmarks.remove(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn action(ui: &mut Ui, nav: &mut Navigation, label: &str, id: &str, enabled: bool) -> bool {
+    nav.patch
+        .clicked(ui.add_enabled(enabled, Button::new(label)), id)
 }
