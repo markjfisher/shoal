@@ -1,4 +1,4 @@
-//! Read-only scene. Only validated observer records produce cards, pins and wires.
+//! PipeWire-authoritative scene. Only validated observer records produce cards, pins and wires.
 use super::navigation::Navigation;
 use crate::{
     feed::{Phase, View},
@@ -162,7 +162,8 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
             };
             nav.input(ui, clip, graph);
         }
-        if bottom.width() > 940. {
+        nav.patch.feedback(ui, bottom);
+        if !nav.patch.has_feedback() && bottom.width() > 940. {
             for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
                 .iter()
                 .enumerate()
@@ -239,6 +240,11 @@ impl<'a> Scene<'a> {
         if let Some(target) = nav.hover {
             self.active.push(target);
         }
+        if let Some(plan) = &nav.patch.preview {
+            for leg in &plan.legs {
+                self.lit.extend([leg.pair.0, leg.pair.1]);
+            }
+        }
         let mut canvas = ui.new_child(UiBuilder::new().max_rect(body));
         canvas.set_clip_rect(body);
         let ui = &mut canvas;
@@ -303,26 +309,55 @@ impl<'a> Scene<'a> {
             cards.push((card, r));
         }
         let connected = self.wires(&p, graph, &colors, s);
-        if let Some((e, _, origin)) = nav.patch.drag
-            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
-            && origin.distance(pos) > 5.
-        {
-            let start = self.pins.get(&e).copied().unwrap_or(origin);
+        let dashed = |start, end, ink| {
             let curve = epaint::CubicBezierShape::from_points_stroke(
-                super::patchbay::curve(start, pos, s),
+                super::patchbay::curve(start, end, s),
                 false,
                 Color32::TRANSPARENT,
                 Stroke::NONE,
             );
             p.extend(Shape::dashed_line(
                 &curve.flatten(Some(0.5)),
-                Stroke::new(3., GOLD),
+                Stroke::new(3., ink),
                 9.,
                 6.,
             ));
+        };
+        for pair in &nav.patch.pending {
+            if !graph.wires.iter().any(|w| pair.matches(w))
+                && let (Some(a), Some(b)) = (self.pins.get(&pair.0), self.pins.get(&pair.1))
+            {
+                dashed(*a, *b, GOLD);
+            }
+        }
+        if let Some(plan) = &nav.patch.preview {
+            for l in &plan.legs {
+                if l.existing.is_none() {
+                    dashed(self.pins[&l.pair.0], self.pins[&l.pair.1], GOLD);
+                }
+            }
+        } else if let Some((e, _, origin)) = nav.patch.drag
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && origin.distance(pos) > 5.
+        {
+            let start = self.pins.get(&e).copied().unwrap_or(origin);
+            if let Some((end, _)) = &nav.patch.invalid {
+                dashed(start, self.pins[end], RED);
+            } else {
+                dashed(start, pos, GOLD);
+            }
         }
         for (card, r) in cards {
             self.card(ui, card, r, s, &connected);
+        }
+        if let Some((end, _)) = &nav.patch.invalid {
+            let point = self.pins[end];
+            let radius = (9. * s).max(9.);
+            p.circle(point, radius, BG, Stroke::new(2., RED));
+            for sign in [-1., 1.] {
+                let d = vec2(1., sign) * radius * 0.56;
+                p.line_segment([point - d, point + d], Stroke::new(2., RED));
+            }
         }
     }
 

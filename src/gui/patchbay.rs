@@ -1,4 +1,4 @@
-//! The draft cable and transaction dialogue never insert wires into Graph.
+//! The gesture, pending cables and retained diagnostics are separate from Graph.
 use super::{
     canvas::{MINT, PANEL, TEXT},
     navigation::Navigation,
@@ -7,7 +7,7 @@ use crate::{
     feed::{Phase, View},
     graph::{CARD_WIDTH, FIRST_PIN, Graph, ROW_STEP},
     model::{Facts, Token},
-    patch::{self, Client, End, Pair, Request, Status},
+    patch::{self, Client, End, Pair, Plan, Request, Status},
 };
 use eframe::egui::*;
 
@@ -16,47 +16,73 @@ const LIFE: &str = "Temporary · removed when Shoal disconnects";
 pub struct Patchbay {
     pub enabled: bool,
     pub status: Status,
+    #[cfg(feature = "gui-qa")]
+    pub completed: Status,
     pub drag: Option<(End, u64, Pos2)>,
     pub wire: Option<Token>,
     pub hovered: Option<Token>,
     pub revision: u64,
     pub socket: String,
-    pub draft: Option<(Pair, Option<Token>, u64)>,
-    pub error: Option<String>,
+    pub stereo: bool,
+    pub preview: Option<Plan>,
+    pub invalid: Option<(End, String)>,
+    pub pending: Vec<Pair>,
+    pub notice: Option<(String, f64)>,
     pub hits: Vec<Token>,
-    stereo: bool,
-    fan_in: bool,
-    sequence: u64,
+    pub sequence: u64,
+    outgoing: Option<Plan>,
+    diagnostics: std::collections::VecDeque<Status>,
+    details: bool,
     enable_prompt: bool,
     close: bool,
     closing: bool,
-    minimized: bool,
     #[cfg(feature = "gui-qa")]
     pub buttons: std::collections::BTreeMap<String, [f32; 2]>,
 }
 impl Patchbay {
     pub fn busy(&self) -> bool {
-        self.enable_prompt
-            || self.close
-            || self.draft.is_some()
-            || !self.hits.is_empty()
-            || self.error.is_some()
-            || (self.status.id != 0 && !self.minimized)
+        self.enable_prompt || self.close || self.details || !self.hits.is_empty()
     }
     pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context) {
         #[cfg(feature = "gui-qa")]
         self.buttons.clear();
+        self.invalid = None;
+        self.preview = None;
         self.status = client.status();
-        if !self.status.unknown || !matches!(v.phase, Phase::Live) {
-            self.minimized = false
-        }
         if self.status.unknown {
+            self.notice = None;
             self.enabled = false;
+        }
+        if !self.status.pending {
+            self.pending.clear();
+            if self.status.id != 0 {
+                self.notice = None;
+                // Successful changes are visible on the canvas. Retain problems locally.
+                if self.status.failed || self.status.unknown {
+                    if self.diagnostics.len() == 8 {
+                        self.diagnostics.pop_back();
+                    }
+                    self.diagnostics.push_front(self.status.clone());
+                } else if self.diagnostics.is_empty() {
+                    self.details = false;
+                }
+                #[cfg(feature = "gui-qa")]
+                {
+                    self.completed = self.status.clone();
+                }
+                client.acknowledge(false);
+            }
+        }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, until)| ctx.input(|i| i.time) >= *until)
+        {
+            self.notice = None;
         }
         self.revision = v.revision;
         if !matches!(v.phase, Phase::Live) {
             self.drag = None;
-            self.draft = None;
             self.hits.clear();
             self.enable_prompt = false;
             self.wire = None;
@@ -89,9 +115,7 @@ impl Patchbay {
         response.clicked()
     }
     pub fn toggle(&mut self, ui: &mut Ui, rect: Rect, live: bool) {
-        let text = if self.minimized {
-            "Unknown · review".into()
-        } else if self.enabled {
+        let text = if self.enabled {
             format!("Temporary · {}", self.status.owned.len())
         } else if self.status.owned.is_empty() {
             "Read only".into()
@@ -104,10 +128,8 @@ impl Patchbay {
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
             .on_hover_text("Toggle temporary patching for this connection");
-        if self.clicked(r, "mode") && live && !self.busy() {
-            if self.minimized {
-                self.minimized = false;
-            } else if self.enabled {
+        if self.clicked(r, "mode") && live && !self.busy() && !self.status.pending {
+            if self.enabled {
                 self.enabled = false;
                 self.drag = None
             } else {
@@ -115,12 +137,102 @@ impl Patchbay {
             }
         }
     }
-    pub fn preview(&mut self, p: Pair, key: Option<Token>, rev: u64) {
-        self.draft = Some((p, key, rev));
-        self.stereo = false;
-        self.fan_in = false;
+    pub fn stereo_control(&mut self, ui: &mut Ui) {
+        let r = ui.checkbox(&mut self.stereo, "Stereo").on_hover_text(
+            "Pair matching FL and FR when both are unique. Other drops stay single.",
+        );
+        self.clicked(r, "stereo");
     }
-    pub fn dialog(&mut self, ctx: &Context, v: &View, client: &Client) {
+    pub fn candidate(&self, g: &Graph, pair: Pair, rev: u64) -> Result<Option<Plan>, String> {
+        if rev != self.revision {
+            return Err("Graph changed during drag. Try again.".into());
+        }
+        if !self.enabled {
+            return Err("Enable patching first".into());
+        }
+        if self.status.pending || self.outgoing.is_some() {
+            return Err("Another patch is pending".into());
+        }
+        patch::gesture(g, pair, self.stereo)
+    }
+    pub fn warn(&mut self, ctx: &Context, msg: String) {
+        self.notice = Some((msg, ctx.input(|i| i.time) + 3.));
+        ctx.request_repaint_after(std::time::Duration::from_secs(3));
+    }
+    pub fn queue(&mut self, plan: Plan) {
+        self.pending = plan
+            .legs
+            .iter()
+            .filter(|l| l.existing.is_none())
+            .map(|l| l.pair)
+            .collect();
+        self.outgoing = Some(plan);
+    }
+    pub fn feedback(&mut self, ui: &mut Ui, bottom: Rect) {
+        let label = if let Some((_, reason)) = &self.invalid {
+            reason.clone()
+        } else if let Some((msg, _)) = &self.notice {
+            msg.clone()
+        } else if self.status.unknown {
+            "Outcome unknown · details".into()
+        } else if self.status.pending {
+            "Pending · details".into()
+        } else if let Some(s) = self.diagnostics.front() {
+            let outcome = if s.unknown {
+                "unknown outcome"
+            } else {
+                "patch failed"
+            };
+            format!("Operation {} · {outcome} · details", s.id)
+        } else {
+            return;
+        };
+        let rect = Rect::from_center_size(
+            bottom.center(),
+            vec2((bottom.width() - 440.).clamp(180., 520.), 30.),
+        );
+        let ink = if self.invalid.is_none()
+            && self.notice.is_none()
+            && self.status.pending
+            && !self.status.unknown
+            && !self.status.failed
+        {
+            MINT
+        } else {
+            Color32::LIGHT_RED
+        };
+        if self.notice.is_some() || self.invalid.is_some() {
+            ui.put(rect, Label::new(RichText::new(label).color(ink)).truncate());
+        } else if self.clicked(
+            ui.put(rect, Button::new(RichText::new(label).color(ink))),
+            "details",
+        ) {
+            self.details = true;
+        }
+    }
+    pub fn has_feedback(&self) -> bool {
+        self.invalid.is_some()
+            || self.notice.is_some()
+            || self.status.pending
+            || !self.diagnostics.is_empty()
+    }
+    pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: &Client) {
+        if let Some(plan) = self.outgoing.take() {
+            self.sequence += 1;
+            let request = Request {
+                id: self.sequence,
+                generation: v.generation,
+                revision: self.revision,
+                plan,
+            };
+            if let Err(error) = client.submit(request) {
+                self.pending.clear();
+                self.warn(ctx, error);
+            } else {
+                self.status = client.status();
+            }
+            ctx.request_repaint();
+        }
         if !self.busy() {
             return;
         }
@@ -130,10 +242,10 @@ impl Patchbay {
                 ui.set_max_height((ctx.content_rect().height() - 80.).max(180.));
                 ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 80.).max(180.))
-                    .show(ui, |ui| self.content(ui, v, client));
+                    .show(ui, |ui| self.content(ui, v));
             });
     }
-    fn content(&mut self, ui: &mut Ui, v: &View, client: &Client) {
+    fn content(&mut self, ui: &mut Ui, v: &View) {
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
         ui.set_width(530.);
         ui.visuals_mut().override_text_color = Some(TEXT);
@@ -155,7 +267,7 @@ impl Patchbay {
         } else if self.enable_prompt {
             ui.heading("Enable temporary patching?");
             ui.label(format!("PipeWire socket   {}", self.socket));
-            ui.label("Drag an audio output to an input. Review each change before sending it to this PipeWire server.");
+            ui.label("Drag an audio output to an input. Release to connect immediately. Select a wire to see disconnection options.");
             ui.colored_label(MINT, LIFE);
             ui.label("Returning to read-only keeps existing temporary links until disconnect.");
             if self.clicked(ui.button("Enable for this connection"), "enable") {
@@ -165,43 +277,24 @@ impl Patchbay {
             if escape || ui.button("Cancel").clicked() {
                 self.enable_prompt = false
             }
-        } else if self.status.id != 0 {
-            let lost = matches!(v.phase, Phase::Disconnected(_));
-            ui.heading(format!(
-                "Operation {} · {}",
-                self.status.id,
-                if lost {
-                    "Connection lost"
-                } else if self.status.pending {
-                    "Pending · busy"
-                } else {
-                    "Result"
+        } else if self.details {
+            ui.heading("Routing diagnostics");
+            for s in std::iter::once(&self.status)
+                .filter(|s| s.pending)
+                .chain(&self.diagnostics)
+            {
+                ui.separator();
+                ui.colored_label(MINT, format!("Operation {}", s.id));
+                for line in &s.lines {
+                    ui.label(line);
                 }
-            ));
-            if lost && !self.status.unknown {
-                ui.label("Last confirmed result before disconnect. Ownership has expired.");
             }
-            if lost && self.status.unknown {
-                ui.label("Retry reconnects read-only without replay.");
+            if self.clicked(ui.button("Close"), "done") || escape {
+                self.details = false
             }
-            for line in &self.status.lines {
-                ui.label(line);
-            }
-            if self.status.unknown && !lost && ui.button("Inspect read-only").clicked() {
-                self.minimized = true;
-            }
-            if !self.status.pending || lost {
-                if self.clicked(ui.button("Done"), "done") || escape {
-                    client.acknowledge(lost)
-                }
-            } else {
-                ui.label("Waiting for PipeWire. Another request cannot be submitted.");
-            }
-        } else if let Some(msg) = &self.error {
-            ui.heading("Cannot patch");
-            ui.label(msg);
-            if escape || self.clicked(ui.button("Dismiss"), "cancel") {
-                self.error = None
+            if !self.diagnostics.is_empty() && ui.button("Clear history").clicked() {
+                self.diagnostics.clear();
+                self.details = false;
             }
         } else if let Some(g) = v.graph.as_deref() {
             if !self.hits.is_empty() {
@@ -221,84 +314,8 @@ impl Patchbay {
                         self.hits.clear();
                     }
                 }
-            } else if let Some((p, key, rev)) = self.draft {
-                let remove = key.is_some();
-                ui.heading(if remove {
-                    "Disconnect temporary link"
-                } else {
-                    "Connect audio"
-                });
-                ui.colored_label(MINT, LIFE);
-                let checkbox = ui.checkbox(&mut self.stereo, "Stereo pair · FL + FR");
-                if self.clicked(checkbox, "stereo") {
-                    self.fan_in = false;
-                }
-                if self.stereo {
-                    ui.label("Two sequential changes. Partial failure is possible.");
-                }
-                if rev != v.revision {
-                    ui.label("Topology changed. Cancel and review again.");
-                } else {
-                    match patch::plan(g, p, self.stereo, key, &self.status.owned) {
-                        Err(msg) => {
-                            ui.colored_label(Color32::LIGHT_RED, msg);
-                        }
-                        Ok(plan) => {
-                            for leg in &plan.legs {
-                                ui.separator();
-                                ui.label(&leg.label);
-                                if let Some(id) = leg.existing {
-                                    ui.label(format!(
-                                        "{} #{}",
-                                        if remove {
-                                            "Remove"
-                                        } else {
-                                            "Already present · keep"
-                                        },
-                                        id.id
-                                    ));
-                                }
-                                for k in &leg.contributors {
-                                    let w = g.wires.iter().find(|w| w.link.key == *k).unwrap();
-                                    ui.label(format!(
-                                        "Also connected · #{} from {}",
-                                        k.id,
-                                        patch::describe(g, w.from, true)
-                                    ));
-                                }
-                            }
-                            if plan.fan_in() {
-                                let checkbox = ui.checkbox(
-                                    &mut self.fan_in,
-                                    "Keep existing contributors and add this input",
-                                );
-                                self.clicked(checkbox, "fanin");
-                            }
-                            let ready = self.enabled
-                                && (!plan.fan_in() || self.fan_in)
-                                && (remove || plan.legs.iter().any(|l| l.existing.is_none()));
-                            let r = ui.add_enabled(
-                                ready,
-                                Button::new(if remove { "Disconnect" } else { "Connect" }),
-                            );
-                            if self.clicked(r, "apply") {
-                                self.sequence += 1;
-                                let request = Request {
-                                    id: self.sequence,
-                                    generation: v.generation,
-                                    revision: rev,
-                                    plan,
-                                    fan_in: self.fan_in,
-                                };
-                                self.error = client.submit(request).err();
-                                self.draft = None;
-                            }
-                        }
-                    }
-                }
             }
             if self.clicked(ui.button("Cancel"), "cancel") || escape {
-                self.draft = None;
                 self.hits.clear()
             }
         }
@@ -323,9 +340,29 @@ impl Patchbay {
         ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         if self.status.owned.contains(&key) {
             ui.colored_label(MINT, LIFE);
-            let r = ui.add_enabled(self.enabled, Button::new("Review disconnection"));
-            if self.clicked(r, "remove") {
-                self.preview(Pair(w.from, w.to), Some(key), self.revision)
+            let pair = Pair(w.from, w.to);
+            for stereo in [false, true] {
+                if stereo && !self.stereo {
+                    continue;
+                }
+                let plan = patch::plan(g, pair, stereo, Some(key), &self.status.owned);
+                if stereo && plan.is_err() {
+                    continue;
+                }
+                let r = ui.add_enabled(
+                    self.enabled && !self.status.pending,
+                    Button::new(if stereo {
+                        "Disconnect FL + FR"
+                    } else {
+                        "Disconnect this link"
+                    }),
+                );
+                if self.clicked(r, if stereo { "remove_pair" } else { "remove" }) {
+                    match plan {
+                        Ok(plan) => self.queue(plan),
+                        Err(reason) => self.warn(ui.ctx(), reason),
+                    }
+                }
             }
         } else {
             ui.label("External · cannot be disconnected here");

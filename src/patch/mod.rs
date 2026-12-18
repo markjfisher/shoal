@@ -35,7 +35,6 @@ pub struct Request {
     pub generation: u64,
     pub revision: u64,
     pub plan: Plan,
-    pub fan_in: bool,
 }
 pub fn endpoint(g: &Graph, e: End, out: bool) -> Result<(&Card, &Item), String> {
     let c = g
@@ -47,7 +46,7 @@ pub fn endpoint(g: &Graph, e: End, out: bool) -> Result<(&Card, &Item), String> 
     let p = ports
         .iter()
         .find(|p| p.key == e.1)
-        .ok_or("Use an existing output to input. Port changed or direction is wrong")?;
+        .ok_or("Wrong direction or changed port. Drag an output to an input.")?;
     Ok((c, p))
 }
 pub fn describe(g: &Graph, e: End, out: bool) -> String {
@@ -205,13 +204,6 @@ pub fn plan(
     })
 }
 impl Plan {
-    pub fn fan_in(&self) -> bool {
-        !self.remove
-            && self
-                .legs
-                .iter()
-                .any(|l| l.existing.is_none() && !l.contributors.is_empty())
-    }
     pub fn validate(&self, g: &Graph, owned: &HashSet<Token>) -> Result<(), String> {
         let first = &self.legs[0];
         let now = plan(
@@ -226,4 +218,36 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+// Resolve only the mapping here. Once both matching audio channels exist,
+// a failed safety check must never silently downgrade the gesture to mono.
+pub fn gesture(g: &Graph, p: Pair, auto: bool) -> Result<Option<Plan>, String> {
+    if g.wires.iter().any(|w| p.matches(w)) {
+        return Ok(None);
+    }
+    let single = plan(g, p, false, None, &HashSet::new())?;
+    if auto {
+        for (anchor, other) in [("FL", "FR"), ("FR", "FL")] {
+            if stereo_end(g, p.0, true, anchor) == Ok(p.0)
+                && stereo_end(g, p.1, false, anchor) == Ok(p.1)
+                && let Ok(from) = stereo_end(g, p.0, true, other)
+                && let Ok(to) = stereo_end(g, p.1, false, other)
+                && [(from, true), (to, false)].iter().all(|&(e, out)| {
+                    endpoint(g, e, out).is_ok_and(|(_, item)| {
+                        matches!(
+                            item.record.facts,
+                            Facts::Port {
+                                media: Some(Media::Audio),
+                                ..
+                            }
+                        )
+                    })
+                })
+            {
+                return plan(g, p, true, None, &HashSet::new()).map(Some);
+            }
+        }
+    }
+    Ok(Some(single))
 }

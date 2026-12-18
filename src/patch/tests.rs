@@ -156,7 +156,6 @@ impl Test {
             generation: 1,
             revision: 1,
             plan,
-            fan_in: false,
         }
     }
     fn tick(&mut self) -> Status {
@@ -243,7 +242,7 @@ fn partial_removal_reports_remaining_leg_and_never_recreates() {
     assert_eq!(t.calls, 0);
 }
 #[test]
-fn stale_and_unconfirmed_fan_in_are_refused_before_dispatch() {
+fn stale_is_refused_but_fan_in_dispatches_without_confirmation() {
     let mut t = Test::new();
     let mut stale = t.request(false, None);
     stale.revision = 0;
@@ -263,6 +262,45 @@ fn stale_and_unconfirmed_fan_in_are_refused_before_dispatch() {
         },
     );
     t.client.submit(t.request(false, None)).unwrap();
-    assert!(t.tick().lines[0].contains("Confirm"));
-    assert_eq!(t.calls, 0);
+    assert!(t.tick().pending);
+    assert_eq!(t.calls, 1);
+}
+
+#[test]
+fn automatic_pairing_requires_matching_unambiguous_audio_metadata() {
+    let mut inv = fixture();
+    let legs = |inv: &Inventory, p, auto| {
+        gesture(&graph(inv), p, auto)
+            .unwrap()
+            .map_or(0, |plan| plan.legs.len())
+    };
+    let p = pair(&inv);
+    assert_eq!(legs(&inv, p, false), 1);
+    assert_eq!(legs(&inv, p, true), 2);
+    assert_eq!(
+        legs(&inv, Pair(p.0, (inv.token(2), inv.token(23))), true),
+        1
+    );
+    link(&mut inv, 0);
+    assert_eq!(legs(&inv, p, true), 0);
+    inv.remove(30);
+    add(&mut inv, 50, port(1, "FL", Direction::Output));
+    assert_eq!(legs(&inv, p, true), 1);
+    inv.remove(50);
+    inv.remove(11);
+    assert_eq!(legs(&inv, p, true), 1);
+    add(&mut inv, 11, port(1, "FR", Direction::Output));
+    inv.update(inv.token(11), |r| {
+        let mut r = r.unwrap().clone();
+        r.permissions = 0o400;
+        r
+    });
+    assert!(
+        gesture(&graph(&inv), p, true)
+            .unwrap_err()
+            .contains("permissions")
+    );
+    add(&mut inv, 10, port(1, "AUX0", Direction::Output));
+    add(&mut inv, 11, port(1, "AUX1", Direction::Output));
+    assert_eq!(legs(&inv, pair(&inv), true), 1);
 }

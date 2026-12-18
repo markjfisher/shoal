@@ -13,6 +13,7 @@ pub struct Status {
     pub id: u64,
     pub pending: bool,
     pub unknown: bool,
+    pub failed: bool,
     pub lines: Vec<String>,
 }
 pub struct Client {
@@ -64,6 +65,7 @@ impl Client {
         self.send
             .try_send(request)
             .map_err(|_| "Patch worker unavailable")?;
+        s.failed = false;
         s.pending = true;
         s.id = id;
         s.lines = lines;
@@ -102,6 +104,7 @@ struct Job<H> {
     late: bool,
     invalidated: bool,
     failure: Option<String>,
+    failed: bool,
 }
 pub struct Worker<H = native::Handle> {
     owned: HashMap<Token, (Pair, H)>,
@@ -152,16 +155,16 @@ impl<H: Creation> Worker<H> {
                 late: false,
                 invalidated: false,
                 failure: None,
+                failed: false,
             };
             let r = &job.request;
             let valid = if !live || r.generation != view.generation || r.revision != view.revision {
                 Err("Stale preview. Review the latest live graph".into())
-            } else if r.plan.fan_in() && !r.fan_in {
-                Err("Confirm the additional input contributor".into())
             } else {
                 r.plan.validate(g, &self.owned.keys().copied().collect())
             };
             if let Err(msg) = valid {
+                job.failed = true;
                 job.lines.fill(format!("Refused · {msg}"));
                 job.index = job.lines.len();
             }
@@ -184,6 +187,7 @@ impl<H: Creation> Worker<H> {
         let old = s.clone();
         s.owned = self.owned.keys().copied().collect();
         if let Some(job) = &self.job {
+            s.failed = job.failed;
             s.pending = !done;
             s.unknown = job.late && !done;
             s.lines = job.lines.clone();
@@ -371,6 +375,7 @@ impl<H: Creation> Job<H> {
                 self.index += 1
             }
             Err(reason) => {
+                self.failed = true;
                 for (j, l) in plan.legs.iter().enumerate().skip(i) {
                     let residual = l
                         .existing

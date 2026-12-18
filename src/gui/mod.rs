@@ -69,7 +69,9 @@ impl eframe::App for App {
         }
         self.nav.patch.begin(&self.view, &self.feed.1, ui.ctx());
         let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav);
-        self.nav.patch.dialog(ui.ctx(), &self.view, &self.feed.1);
+        self.nav
+            .patch
+            .finish_frame(ui.ctx(), &self.view, &self.feed.1);
         #[cfg(feature = "gui-qa")]
         if let Some(d) = &self.driver {
             d.painted(ui, &self.view, &self.nav);

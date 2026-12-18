@@ -1,4 +1,4 @@
-//! Translate GUI input into local camera, selection and layout changes only.
+//! Translate gestures into local view changes or validated patch proposals.
 use super::canvas::{DIM, MINT, PANEL, TEXT};
 use crate::{
     graph::{Card, Graph, Item},
@@ -132,6 +132,9 @@ impl Navigation {
         {
             self.manual_camera = true;
             self.ws.zoom_center(1., self.size)
+        }
+        if self.patch.enabled {
+            self.patch.stereo_control(&mut controls);
         }
         if top.width() > 1480. {
             let n = graph.cards.len();
@@ -389,6 +392,7 @@ impl Navigation {
                         if self.patch.enabled
                             && let Some(k) = t.port
                         {
+                            self.patch.notice = None;
                             self.patch.drag = Some(((t.node, k), self.patch.revision, pos));
                         }
                         let multi = modifiers.shift || modifiers.command;
@@ -421,21 +425,19 @@ impl Navigation {
                     if let Some((start, rev, origin)) = self.patch.drag.take()
                         && origin.distance(pos) > 5.
                     {
-                        if rev != self.patch.revision {
-                            self.patch.error =
-                                Some("Stale drag. Review the latest topology.".into())
-                        } else if clip.contains(pos)
+                        if clip.contains(pos)
                             && let Some(t) = self.ws.hit(graph, at)
                             && let Some(port) = t.port
                         {
-                            self.patch.preview(
+                            match self.patch.candidate(
+                                graph,
                                 crate::patch::Pair(start, (t.node, port)),
-                                None,
                                 rev,
-                            );
-                        } else {
-                            let message = "Drag from an audio output to an input. Zoom in to target individual ports.";
-                            self.patch.error = Some(message.into());
+                            ) {
+                                Ok(Some(plan)) => self.patch.queue(plan),
+                                Ok(None) => {}
+                                Err(reason) => self.patch.warn(ui.ctx(), reason),
+                            }
                         }
                         continue;
                     }
@@ -492,9 +494,33 @@ impl Navigation {
             .input(|i| i.pointer.hover_pos())
             .filter(|p| clip.contains(*p))
             .and_then(|p| self.ws.hit(graph, (p - self.origin).into()));
+        if let Some((start, rev, origin)) = self.patch.drag
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+            && origin.distance(pos) > 5.
+            && let Some(t) = self.hover
+            && let Some(port) = t.port
+        {
+            let end = (t.node, port);
+            match self
+                .patch
+                .candidate(graph, crate::patch::Pair(start, end), rev)
+            {
+                Ok(plan) => self.patch.preview = plan,
+                Err(reason) => {
+                    self.patch.invalid = Some((end, reason));
+                    self.hover = None;
+                    ui.ctx().set_cursor_icon(CursorIcon::NotAllowed);
+                }
+            }
+        }
         self.patch.hovered = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| clip.contains(*p) && self.hover.is_none() && !self.ws.dragging())
+            .filter(|p| {
+                clip.contains(*p)
+                    && self.hover.is_none()
+                    && !self.ws.dragging()
+                    && self.patch.drag.is_none()
+            })
             .and_then(|p| self.wires_at(graph, p).first().copied());
         if self.patch.hovered.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
