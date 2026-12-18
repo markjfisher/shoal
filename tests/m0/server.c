@@ -22,8 +22,14 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
         "Test endpoint", "media.class", class, "audio.position",
         capture ? "[ AUX0 AUX1 AUX2 ]" : "[ FL FR ]", "adapter.auto-port-config",
         "{ mode = dsp monitor = true position = preserve }", NULL);
-    if (capture)
+    if (capture) {
         pw_properties_setf(props, "device.id", "%u", device_id);
+        pw_properties_set(props, "device.profile.name", "pro-audio");
+    }
+    if (strcmp(class, "Stream/Output/Audio") == 0) {
+        pw_properties_set(props, "application.id", "org.shoal.fixture");
+        pw_properties_set(props, "media.name", name);
+    }
     struct pw_impl_node *node = pw_impl_factory_create_object(
         pw_context_find_factory(context, "adapter"), NULL, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE,
         props, SPA_ID_INVALID);
@@ -69,7 +75,7 @@ static void command(void *data, int fd, uint32_t mask)
     case 's': {
         struct pw_impl_device *device = pw_context_create_device(
             context,
-            pw_properties_new("device.name", "m0-device", "device.description", "Synthetic",
+            pw_properties_new("device.serial", "SHOAL-FIXTURE-01", "device.name", "m0-device", "device.description", "Synthetic",
                               "media.class", "Audio/Device", NULL),
             0);
         if (!device || pw_impl_device_register(device, NULL) < 0)
@@ -81,13 +87,13 @@ static void command(void *data, int fd, uint32_t mask)
                                "recorder_sink", "master_gain_input"};
         const char *sources[] = {"mic_sink", "discord_mic_sink", "transcribe_sink"};
         for (size_t i = 0; i < SPA_N_ELEMENTS(sinks); i++)
-            adapter(sinks[i], "Audio/Sink", false);
+            adapter(sinks[getenv("SHOAL_REVERSE") ? SPA_N_ELEMENTS(sinks)-1-i : i], "Audio/Sink", false);
         for (size_t i = 0; i < SPA_N_ELEMENTS(sources); i++)
             adapter(sources[i], "Audio/Source/Virtual", false);
         adapter("master_gain_output", "Audio/Source", false);
         for (int i = 0; i < 6; i++) {
             char name[16];
-            snprintf(name, sizeof name, "app%d", i);
+            snprintf(name, sizeof name, "app%d", getenv("SHOAL_REVERSE") ? 5-i : i);
             adapter(name, "Stream/Output/Audio", false);
         }
         break;
