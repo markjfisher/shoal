@@ -1,0 +1,172 @@
+//! Uncommitted layout state, including positions for absent devices.
+use super::{resolve::Index, *};
+use crate::{
+    graph::Graph,
+    model::Token,
+    workspace::{Camera, Workspace},
+};
+
+impl CameraView {
+    pub fn capture(camera: Camera, size: Point) -> Self {
+        Self {
+            center: camera.world(size.map(|d| d / 2.)),
+            zoom: camera.scale,
+        }
+    }
+    pub fn restore(self, size: Point) -> Camera {
+        let scale = self.zoom.clamp(0.04, 4.);
+        Camera {
+            scale,
+            offset: [0, 1].map(|i| size[i] / 2. - self.center[i] * scale),
+        }
+    }
+}
+
+pub struct Layout {
+    pub draft: Session,
+    bound: HashMap<Token, Selector>,
+    known: Option<HashSet<Token>>,
+    pub unsaved: bool,
+    pub blocked: Vec<String>,
+}
+impl Layout {
+    pub fn new(session: Session) -> Self {
+        Self {
+            draft: session,
+            bound: HashMap::new(),
+            known: None,
+            unsaved: false,
+            blocked: vec![],
+        }
+    }
+    pub fn bookmark(&mut self, name: &str, view: CameraView, replace: bool) -> Result<()> {
+        let name = name.trim();
+        text(name)?;
+        view.validate()?;
+        if let Some(b) = self.draft.bookmarks.iter_mut().find(|b| b.name == name) {
+            if !replace {
+                return Err("Name already exists · use Replace explicitly".into());
+            }
+            b.view = view;
+        } else {
+            if self.draft.bookmarks.len() >= ITEMS {
+                return Err("Too many bookmarks".into());
+            }
+            self.draft.bookmarks.push(Bookmark {
+                name: name.into(),
+                view,
+            });
+        }
+        self.unsaved = true;
+        Ok(())
+    }
+    pub fn rename(&mut self, i: usize, name: &str) -> Result<()> {
+        let name = name.trim();
+        text(name)?;
+        if self.draft.bookmarks.iter().any(|b| b.name == name) {
+            return Err("Bookmark name already exists".into());
+        }
+        self.draft.bookmarks[i].name = name.into();
+        self.unsaved = true;
+        Ok(())
+    }
+    /// Restore each new incarnation once, before placing unmatched newcomers.
+    pub fn reconcile(&mut self, g: &Graph, ws: &mut Workspace, size: Point) {
+        // Navigation may already have placed arrivals. Place them again only
+        // after the saved positions have reserved their world-space bounds.
+        if let Some(known) = &self.known {
+            ws.positions.retain(|k, _| known.contains(k));
+        }
+        self.known = Some(g.cards.iter().map(|c| c.node.key).collect());
+        let index = Index::new(g);
+        let saved = self.draft.layouts();
+        let mut bound = HashMap::new();
+        self.blocked = index
+            .weak
+            .iter()
+            .map(|(k, e)| format!("#{} · {e}", k.id))
+            .collect();
+        for c in &g.cards {
+            let k = c.node.key;
+            let Ok(s) = resolve::candidate(g, c) else {
+                continue;
+            };
+            if let Err(e) = index.unique(&s) {
+                self.blocked.push(format!("#{} · {e}", k.id));
+                continue;
+            }
+            if self.bound.get(&k) != Some(&s)
+                && let Some(&at) = saved.get(&s)
+            {
+                ws.positions.insert(k, at);
+                ws.headings.clear();
+            }
+            bound.insert(k, s);
+        }
+        self.bound = bound;
+        ws.sync(g, size);
+    }
+    /// Called only after a completed edit or explicit layout save.
+    pub fn capture(&mut self, ws: &Workspace) -> Result<()> {
+        let mut table: HashMap<_, _> = self
+            .draft
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.selector.clone(), i))
+            .collect();
+        let mut keys: Vec<_> = self.bound.iter().collect();
+        keys.sort_by_key(|(k, _)| k.id);
+        for (k, s) in keys {
+            let Some(&p) = ws.positions.get(k) else {
+                continue;
+            };
+            if let Some(&i) = table.get(s) {
+                self.draft.nodes[i].position = Some(p);
+            } else {
+                table.insert(s.clone(), self.draft.nodes.len());
+                self.draft.nodes.push(Node {
+                    key: uuid()?,
+                    selector: s.clone(),
+                    position: Some(p),
+                });
+            }
+        }
+        Ok(())
+    }
+    pub fn remap(&mut self, key: &str, target: Option<Selector>) -> Result<()> {
+        let i = self
+            .draft
+            .nodes
+            .iter()
+            .position(|n| n.key == key)
+            .ok_or("Unknown layout key")?;
+        if let Some(s) = target {
+            let p = self.draft.nodes[i].position.ok_or("No position")?;
+            if self.draft.nodes[i].selector == s {
+                return Err("Select a different identity".into());
+            }
+            if let Some(dest) = self.draft.nodes.iter_mut().find(|n| n.selector == s) {
+                dest.position = Some(p);
+            } else {
+                self.draft.nodes.push(Node {
+                    key: uuid()?,
+                    selector: s,
+                    position: Some(p),
+                });
+            }
+        }
+        if self
+            .draft
+            .routes
+            .iter()
+            .any(|r| r.output.node == key || r.input.node == key)
+        {
+            self.draft.nodes[i].position = None;
+        } else {
+            self.draft.nodes.remove(i);
+        }
+        self.unsaved = true;
+        Ok(())
+    }
+}

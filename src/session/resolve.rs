@@ -1,0 +1,304 @@
+//! Only descriptions and exact matches leave this module. No worker or IPC handle.
+use super::*;
+use crate::{
+    graph::{Card, Graph},
+    model::{Facts, Media, Token},
+    patch::{self, End, Pair},
+};
+
+pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
+    let Facts::Node {
+        name,
+        class,
+        device,
+        application,
+        stream,
+        profile,
+        ..
+    } = &c.node.record.facts
+    else {
+        unreachable!()
+    };
+    let class = class.clone().ok_or("Missing media.class")?;
+    let selector = if let Some(d) = device {
+        let device = g
+            .devices
+            .iter()
+            .find_map(|item| match &item.record.facts {
+                Facts::Device { hardware, .. } if item.key.id == *d => hardware.clone(),
+                _ => None,
+            })
+            .ok_or("Missing device.serial")?;
+        Selector::Hardware {
+            device,
+            profile: profile.clone().ok_or("Missing device.profile.name")?,
+            role: name.clone().ok_or("Missing node.name")?,
+            class,
+        }
+    } else if class.starts_with("Stream/") {
+        Selector::Application {
+            id: application.clone().ok_or("Missing application.id")?,
+            stream: stream.clone().ok_or("Missing media.name")?,
+            class,
+        }
+    } else {
+        if profile.is_some()
+            || c.inputs.iter().chain(&c.outputs).any(|p| {
+                matches!(
+                    p.record.facts,
+                    Facts::Port {
+                        physical: Some(true),
+                        ..
+                    }
+                )
+            })
+        {
+            return Err("Physical node without device evidence".into());
+        }
+        Selector::Virtual {
+            name: name.clone().ok_or("Missing node.name")?,
+            class,
+        }
+    };
+    selector.validate()?;
+    Ok(selector)
+}
+
+pub struct Index<'a> {
+    map: HashMap<Selector, Vec<&'a Card>>,
+    pub weak: Vec<(Token, String)>,
+    devices: HashMap<&'a str, Vec<u32>>,
+}
+impl<'a> Index<'a> {
+    pub fn new(g: &'a Graph) -> Self {
+        let mut index = Self {
+            map: HashMap::new(),
+            weak: vec![],
+            devices: HashMap::new(),
+        };
+        for d in &g.devices {
+            if let Facts::Device {
+                hardware: Some(id), ..
+            } = &d.record.facts
+            {
+                index.devices.entry(id).or_default().push(d.key.id);
+            }
+        }
+        for c in &g.cards {
+            match candidate(g, c) {
+                Ok(s) => index.map.entry(s).or_default().push(c),
+                Err(e) => index.weak.push((c.node.key, e)),
+            }
+        }
+        index
+    }
+    pub fn unique(&self, s: &Selector) -> Result<&'a Card> {
+        if let Selector::Hardware { device, .. } = s
+            && let Some(ids) = self.devices.get(device.as_str())
+            && ids.len() > 1
+        {
+            return Err(format!("Ambiguous · device.serial matches devices {ids:?}"));
+        }
+        match self.map.get(s).map(Vec::as_slice).unwrap_or_default() {
+            [one] => Ok(*one),
+            [] => {
+                let mut fields = vec![];
+                for (other, cards) in &self.map {
+                    let mismatch = match (s, other) {
+                        (
+                            Selector::Hardware {
+                                device: a,
+                                profile: p,
+                                ..
+                            },
+                            Selector::Hardware {
+                                device: b,
+                                profile: q,
+                                ..
+                            },
+                        ) if a == b => {
+                            if p != q {
+                                "profile"
+                            } else {
+                                "role or class"
+                            }
+                        }
+                        (
+                            Selector::Application { id: a, .. },
+                            Selector::Application { id: b, .. },
+                        ) if a == b => "stream or class",
+                        (Selector::Virtual { name: a, .. }, Selector::Virtual { name: b, .. })
+                            if a == b =>
+                        {
+                            "media class"
+                        }
+                        _ => continue,
+                    };
+                    for c in cards {
+                        fields.push(format!("{} mismatch at #{}", mismatch, c.node.key.id));
+                    }
+                }
+                fields.sort();
+                if fields.is_empty() {
+                    Err("Waiting · no matching node".into())
+                } else {
+                    Err(format!("Blocked · {}", fields.join(", ")))
+                }
+            }
+            many => Err(format!(
+                "Ambiguous · nodes {:?}",
+                many.iter().map(|c| c.node.key.id).collect::<Vec<_>>()
+            )),
+        }
+    }
+    pub fn eligible(&self) -> impl Iterator<Item = (&Selector, Token)> {
+        self.map
+            .iter()
+            .filter(|(s, _)| self.unique(s).is_ok())
+            .map(|(s, v)| (s, v[0].node.key))
+    }
+    fn endpoint(&self, nodes: &HashMap<&str, &Selector>, e: &Endpoint, out: bool) -> Result<End> {
+        let c = self
+            .unique(nodes[e.node.as_str()])
+            .map_err(|why| format!("{} · {why}", e.node))?;
+        let ports = if out { &c.outputs } else { &c.inputs };
+        let mut matches = vec![];
+        let mut reasons = vec![];
+        for p in ports {
+            if let Facts::Port {
+                name,
+                channel,
+                media,
+                ..
+            } = &p.record.facts
+                && name.as_ref() == Some(&e.port)
+            {
+                if *media != Some(Media::Audio) {
+                    reasons.push(format!("media #{}", p.key.id))
+                } else if channel != &e.channel {
+                    reasons.push(format!("channel #{}", p.key.id))
+                } else {
+                    matches.push(p.key)
+                }
+            }
+        }
+        match matches.as_slice() {
+            [k] => Ok((c.node.key, *k)),
+            [] if reasons.is_empty() => Err(format!(
+                "Waiting · {} {} port {}",
+                e.node,
+                if out { "output" } else { "input" },
+                e.port
+            )),
+            [] => Err(format!(
+                "Blocked · {} {} mismatch {}",
+                e.node,
+                e.port,
+                reasons.join(", ")
+            )),
+            _ => Err(format!(
+                "Ambiguous · port {} {:?}",
+                e.port,
+                matches.iter().map(|k| k.id).collect::<Vec<_>>()
+            )),
+        }
+    }
+}
+
+pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<String> {
+    let index = Index::new(g);
+    let nodes = session
+        .nodes
+        .iter()
+        .map(|n| (n.key.as_str(), &n.selector))
+        .collect();
+    let mut lines = vec![];
+    let mut matched = 0;
+    let mut count = 0;
+    for n in &session.nodes {
+        if n.position.is_none() {
+            continue;
+        }
+        count += 1;
+        match index.unique(&n.selector) {
+            Ok(_) => matched += 1,
+            Err(e) => lines.push(format!("{} · {e} · {:?}", n.key, n.selector)),
+        }
+    }
+    let external = g
+        .wires
+        .iter()
+        .filter(|w| !owned.contains(&w.link.key))
+        .count();
+    lines.insert(
+        0,
+        format!(
+            "Layout {matched}/{count} matched · {external} external links unchanged · 0 releases"
+        ),
+    );
+    for (k, e) in &index.weak {
+        lines.push(format!("Blocked · node #{} · {e}", k.id));
+    }
+    let mut proposed = vec![];
+    let mut creates = vec![];
+    for r in &session.routes {
+        let mut describe = || -> Result<String> {
+            if let Some(why) = &r.paused {
+                return Ok(format!("Paused · {why}"));
+            }
+            let p = Pair(
+                index.endpoint(&nodes, &r.output, true)?,
+                index.endpoint(&nodes, &r.input, false)?,
+            );
+            let existing = g.wires.iter().filter(|w| p.matches(w)).collect::<Vec<_>>();
+            match existing.as_slice() {
+                [] => {
+                    patch::plan(g, p, false, None, owned).map_err(|e| format!("Blocked · {e}"))?;
+                    proposed.push(p);
+                    creates.push((lines.len(), r));
+                    Ok("Would create".into())
+                }
+                [w] => {
+                    let Facts::Link { state, .. } = &w.link.record.facts else {
+                        unreachable!()
+                    };
+                    let state = state.as_deref().unwrap_or("unknown");
+                    Ok(format!(
+                        "{} · {} #{} · {state}",
+                        if matches!(state, "paused" | "active") {
+                            "Satisfied"
+                        } else {
+                            "Conflict"
+                        },
+                        if owned.contains(&w.link.key) {
+                            "temporary"
+                        } else {
+                            "external"
+                        },
+                        w.link.key.id
+                    ))
+                }
+                _ => Ok("Conflict · multiple observed matches".into()),
+            }
+        };
+
+        lines.push(format!(
+            "{} · {} · {} / {} to {} / {}",
+            r.key,
+            describe().unwrap_or_else(|e| e),
+            r.output.node,
+            r.output.port,
+            r.input.node,
+            r.input.port
+        ));
+    }
+    if patch::feedback(g, &proposed) {
+        for (i, r) in creates {
+            lines[i] = format!(
+                "{} · Blocked · combined feedback risk · {} / {} to {} / {}",
+                r.key, r.output.node, r.output.port, r.input.node, r.input.port
+            );
+        }
+    }
+    lines
+}

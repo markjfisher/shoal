@@ -25,9 +25,10 @@ pub struct Navigation {
     pub size: [f32; 2],
     pub query: String,
     pub search: bool,
+    pub open_views: bool,
     inspector: bool,
     viewport: Vec2,
-    manual_camera: bool,
+    pub(super) manual_camera: bool,
     revision: Option<u64>,
     focus_search: bool,
     pending_center: Option<Target>,
@@ -38,6 +39,20 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub fn reset_session(&mut self, restore: bool) {
+        self.cancel_press();
+        self.clear();
+        self.search = false;
+        self.pending_center = None;
+        self.menu = None;
+        self.patch.enabled = false;
+        self.patch.stereo = false;
+        if restore {
+            self.revision = None;
+        } else {
+            self.ws.clear_history();
+        }
+    }
     pub fn resize(&mut self, graph: &Graph, size: Vec2) {
         if self.viewport != size {
             self.cancel_press();
@@ -441,6 +456,7 @@ fn details(ui: &mut Ui, item: &Item) {
             name,
             description,
             class,
+            ..
         } => {
             let node = matches!(item.record.facts, Facts::Node { .. });
             ui.label(format!(

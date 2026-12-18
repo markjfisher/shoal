@@ -1,0 +1,227 @@
+use super::*;
+use crate::{
+    graph::Graph,
+    model::{Direction, Facts, Inventory, Media, Record},
+    workspace::Workspace,
+};
+use layout::Layout;
+use resolve::{Index, preview};
+fn example() -> Session {
+    Session::decode(include_bytes!("../../tests/m2/sessions/v1.json")).unwrap()
+}
+
+#[test]
+fn bounded_schema_and_reference_validation() {
+    let mut s = example();
+    let mut bytes = s.encode().unwrap();
+    bytes.resize(BYTES, b' ');
+    assert!(Session::decode(&bytes).is_ok());
+    bytes.push(b' ');
+    assert!(Session::decode(&bytes).is_err());
+    let mut b = s.bookmarks[0].clone();
+    b.name = "é".repeat(2048);
+    s.bookmarks.push(b);
+    assert!(s.validate().is_ok());
+    s.bookmarks[1].name.push('a');
+    assert!(s.validate().is_err());
+    s.bookmarks = (0..ITEMS)
+        .map(|i| Bookmark {
+            name: i.to_string(),
+            view: s.bookmarks[0].view,
+        })
+        .collect();
+    assert!(s.validate().is_ok());
+    s.bookmarks.push(Bookmark {
+        name: "extra".into(),
+        view: s.bookmarks[0].view,
+    });
+    assert!(s.validate().is_err());
+    let json = String::from_utf8(example().encode().unwrap()).unwrap();
+    for invalid in [
+        json.replace("\"schema\": 1", "\"schema\": 2"),
+        json.replace("\"schema\": 1", "\"schema\": 1, \"schema\": 1"),
+        json.replace("\"paused\": null", "\"command\": null"),
+        json.replace("\"node\": \"app\"", "\"node\": \"unknown\""),
+    ] {
+        assert_ne!(invalid, json);
+        assert!(Session::decode(invalid.as_bytes()).is_err());
+    }
+    let mut s = example();
+    let mut r = s.routes[0].clone();
+    r.key = "other".into();
+    s.routes.push(r);
+    assert!(s.validate().is_err());
+    s.routes.pop();
+    let mut n = s.nodes[0].clone();
+    n.key = "copy".into();
+    s.nodes.push(n);
+    assert!(s.validate().is_err());
+    s.nodes.pop();
+    s.nodes[0].position = Some([f32::NAN, 1.]);
+    assert!(s.encode().is_err());
+}
+
+#[test]
+fn camera_across_viewports_and_bookmark_edits_without_live_nodes() {
+    let mut l = Layout::new(example());
+    let view = CameraView {
+        center: [-131.25, 87.75],
+        zoom: 1.875,
+    };
+    for size in [[1200., 740.], [2000., 1400.], [1600., 800.]] {
+        let current = CameraView::capture(view.restore(size), size);
+        assert_eq!(current, view);
+    }
+    assert!(CameraView { zoom: 0., ..view }.validate().is_err());
+    assert_eq!(
+        CameraView { zoom: 100., ..view }.restore([10., 10.]).scale,
+        4.
+    );
+    assert!(l.bookmark("   ", view, false).is_err());
+    l.bookmark("  Desk ", view, false).unwrap();
+    assert!(l.bookmark("Desk", view, false).is_err());
+    assert!(l.rename(0, "Desk").is_err());
+    l.rename(1, "Another").unwrap();
+    l.bookmark("Game capture", view, true).unwrap();
+    assert_eq!(l.draft.bookmarks[0].view, view);
+    l.draft.bookmarks.remove(1);
+    assert_eq!(l.draft.routes, example().routes);
+    assert!(preview(&l.draft, &Graph::default(), &HashSet::new())[0].contains("0/5"));
+}
+fn insert(inv: &mut Inventory, id: u32, facts: Facts) {
+    let k = inv.announce(id);
+    inv.update(k, |_| Record {
+        id,
+        serial: Some(id.into()),
+        permissions: 0o700,
+        facts,
+    });
+}
+fn node(name: &str) -> Facts {
+    Facts::Node {
+        name: Some(name.into()),
+        description: Some("Duplicate".into()),
+        class: Some("Audio/Sink".into()),
+        device: None,
+        state: Some("idle".into()),
+        error: None,
+        profile: None,
+        stream: None,
+        application: None,
+    }
+}
+fn port(parent: u32, name: &str, direction: Direction) -> Facts {
+    Facts::Port {
+        node: Some(parent),
+        local_id: None,
+        name: Some(name.into()),
+        direction,
+        channel: Some("FL".into()),
+        format: None,
+        media: Some(Media::Audio),
+        physical: None,
+        monitor: None,
+    }
+}
+fn graph(inv: &Inventory) -> Graph {
+    Graph::project(inv, inv.snapshot().unwrap())
+}
+
+#[test]
+fn order_collisions_port_evidence_and_reused_ids() {
+    let s = example();
+    for reverse in [true, false] {
+        let mut inv = Inventory::new(7);
+        let (a, b) = if reverse { (2, 1) } else { (1, 2) };
+        let mut layout = Layout::new(s.clone());
+        let mut ws = Workspace::default();
+        let mut entries = [(a, "games_sink"), (b, "recorder_sink")];
+        if reverse {
+            entries.reverse()
+        }
+        for (id, name) in entries {
+            insert(&mut inv, id, node(name));
+            layout.reconcile(&graph(&inv), &mut ws, [1720., 900.]);
+        }
+        assert_eq!(ws.positions[&inv.token(a)], [790., 252.]);
+        assert_eq!(ws.positions[&inv.token(b)], [1210., 252.]);
+        insert(&mut inv, 3, port(a, "monitor_FL", Direction::Output));
+        insert(&mut inv, 4, port(b, "playback_FL", Direction::Input));
+        let status = |inv: &Inventory| {
+            preview(&s, &graph(inv), &HashSet::new())
+                .into_iter()
+                .find(|l| l.starts_with("record-left "))
+                .unwrap()
+        };
+        assert!(status(&inv).contains("Would create"));
+        insert(&mut inv, 5, node("games_sink"));
+        assert!(status(&inv).contains("Ambiguous"));
+        layout.reconcile(&graph(&inv), &mut ws, [1720., 900.]);
+        assert_ne!(ws.positions[&inv.token(5)], [790., 252.]);
+        inv.remove(5);
+        insert(&mut inv, 5, port(a, "monitor_FL", Direction::Output));
+        assert!(status(&inv).contains("Ambiguous"));
+        inv.remove(5);
+        inv.remove(4);
+        insert(&mut inv, 4, port(b, "changed", Direction::Input));
+        assert!(status(&inv).contains("Waiting"));
+        inv.remove(4);
+        let mut changed = port(b, "playback_FL", Direction::Input);
+        if let Facts::Port { channel, .. } = &mut changed {
+            *channel = Some("FR".into());
+        }
+        insert(&mut inv, 4, changed);
+        assert!(status(&inv).contains("channel"));
+        inv.remove(a);
+        insert(&mut inv, a, node("unrelated"));
+        let g = graph(&inv);
+        assert!(Index::new(&g).unique(&s.nodes[0].selector).is_err());
+    }
+}
+
+#[test]
+fn hardware_profile_remap_preserves_routing_and_missing_positions() {
+    let mut inv = Inventory::new(4);
+    insert(
+        &mut inv,
+        1,
+        Facts::Device {
+            name: None,
+            class: None,
+            description: None,
+            hardware: Some("SHOAL-FIXTURE-01".into()),
+        },
+    );
+    let mut n = node("capture");
+    if let Facts::Node {
+        device,
+        profile,
+        class,
+        ..
+    } = &mut n
+    {
+        *device = Some(1);
+        *profile = Some("wrong".into());
+        *class = Some("Audio/Source/Virtual".into());
+    }
+    insert(&mut inv, 2, n);
+    let g = graph(&inv);
+    let mut l = Layout::new(example());
+    let idx = Index::new(&g);
+    assert!(
+        idx.unique(&l.draft.nodes[3].selector)
+            .err()
+            .unwrap()
+            .contains("profile")
+    );
+    let mut ws = Workspace::default();
+    l.reconcile(&g, &mut ws, [1080., 800.]);
+    l.capture(&ws).unwrap();
+    assert_eq!(l.draft.nodes[4].position, Some([-620., 560.]));
+    l.remap("games", Some(idx.eligible().next().unwrap().0.clone()))
+        .unwrap();
+    assert!(example().layout_only(&l.draft));
+    assert!(l.draft.nodes[0].position.is_none());
+    l.remap("interface", None).unwrap();
+    assert!(l.draft.validate().is_ok());
+}

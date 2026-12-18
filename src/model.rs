@@ -22,6 +22,8 @@ pub struct Record {
 #[serde(tag = "type")]
 pub enum Facts {
     Device {
+        #[serde(skip)]
+        hardware: Option<String>,
         name: Option<String>,
         description: Option<String>,
         class: Option<String>,
@@ -31,6 +33,12 @@ pub enum Facts {
         description: Option<String>,
         class: Option<String>,
         device: Option<u32>,
+        #[serde(skip)]
+        profile: Option<String>,
+        #[serde(skip)]
+        application: Option<String>,
+        #[serde(skip)]
+        stream: Option<String>,
         state: Option<String>,
         error: Option<String>,
     },
@@ -214,6 +222,9 @@ mod tests {
             description: Some("shared label".into()),
             class: None,
             device: None,
+            profile: None,
+            application: None,
+            stream: None,
             state: Some("idle".into()),
             error: None,
         }

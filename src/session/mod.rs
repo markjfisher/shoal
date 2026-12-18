@@ -1,0 +1,293 @@
+//! Portable, inert session data. Live PipeWire tokens never cross this boundary.
+pub mod layout;
+pub mod resolve;
+pub mod store;
+use crate::workspace::Point;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+pub type Result<T> = std::result::Result<T, String>;
+pub const BYTES: usize = 8 * 1024 * 1024;
+const ITEMS: usize = 16384;
+pub fn text(s: &str) -> Result<()> {
+    if s.trim().is_empty() || s.len() > 4096 || s.chars().any(char::is_control) {
+        return Err(
+            "Expected nonblank text of at most 4096 bytes without control characters".into(),
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub enum Selector {
+    Virtual {
+        name: String,
+        class: String,
+    },
+    Hardware {
+        device: String,
+        profile: String,
+        role: String,
+        class: String,
+    },
+    Application {
+        id: String,
+        stream: String,
+        class: String,
+    },
+}
+impl Selector {
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Self::Virtual { name, class } => {
+                text(name)?;
+                if !matches!(
+                    class.as_str(),
+                    "Audio/Sink" | "Audio/Source" | "Audio/Source/Virtual" | "Audio/Sink/Virtual"
+                ) {
+                    return Err("Unsupported virtual media class".into());
+                }
+            }
+            Self::Hardware {
+                device,
+                profile,
+                role,
+                class,
+            } => {
+                text(device)?;
+                text(profile)?;
+                text(role)?;
+                text(class)?;
+            }
+            Self::Application { id, stream, class } => {
+                text(id)?;
+                text(stream)?;
+                text(class)?;
+                if !class.starts_with("Stream/") {
+                    return Err("Expected stream class".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraView {
+    pub center: Point,
+    pub zoom: f32,
+}
+fn coordinates(p: Point) -> Result<()> {
+    if p.iter().all(|x| x.is_finite() && x.abs() <= 10_000_000.) {
+        Ok(())
+    } else {
+        Err("Invalid world coordinates".into())
+    }
+}
+impl CameraView {
+    pub fn validate(&self) -> Result<()> {
+        coordinates(self.center)?;
+        if !self.zoom.is_finite() || self.zoom <= 0. {
+            return Err("Invalid camera zoom".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bookmark {
+    pub name: String,
+    pub view: CameraView,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Node {
+    pub key: String,
+    pub selector: Selector,
+    pub position: Option<Point>,
+}
+/// Direction is structural (output/input). Only audio routes are supported.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoint {
+    pub node: String,
+    pub port: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub channel: Option<String>,
+    pub media: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub key: String,
+    pub output: Endpoint,
+    pub input: Endpoint,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub paused: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    pub schema: u32,
+    pub uuid: String,
+    pub revision: u64,
+    pub nodes: Vec<Node>,
+    pub routes: Vec<Route>,
+    pub bookmarks: Vec<Bookmark>,
+}
+impl Session {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            schema: 1,
+            uuid: uuid()?,
+            revision: 0,
+            nodes: vec![],
+            routes: vec![],
+            bookmarks: vec![],
+        })
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.schema != 1 {
+            return Err(format!("Unsupported session schema {}", self.schema));
+        }
+        if self.uuid == "00000000-0000-0000-0000-000000000000"
+            || self.uuid.len() != 36
+            || !self.uuid.bytes().enumerate().all(|(i, b)| {
+                if [8, 13, 18, 23].contains(&i) {
+                    b == b'-'
+                } else {
+                    b.is_ascii_hexdigit() && !b.is_ascii_uppercase()
+                }
+            })
+        {
+            return Err("Invalid session UUID".into());
+        }
+        if [self.nodes.len(), self.routes.len(), self.bookmarks.len()]
+            .into_iter()
+            .any(|n| n > ITEMS)
+        {
+            return Err("Collection exceeds 16384 entries".into());
+        }
+        let mut nodes = HashSet::new();
+        let mut selectors = HashSet::new();
+        for n in &self.nodes {
+            text(&n.key)?;
+            n.selector.validate()?;
+            if !nodes.insert(&n.key) || !selectors.insert(&n.selector) {
+                return Err(format!("Duplicate node key or selector {}", n.key));
+            }
+            if let Some(p) = n.position {
+                coordinates(p)?
+            }
+        }
+        let mut pairs = HashSet::new();
+        let mut keys = HashSet::new();
+        for r in &self.routes {
+            text(&r.key)?;
+            if let Some(s) = &r.paused {
+                text(s)?;
+            }
+            if !keys.insert(&r.key) || !pairs.insert((&r.output, &r.input)) {
+                return Err(format!("Duplicate route or pair {}", r.key));
+            }
+            for end in [&r.output, &r.input] {
+                if !nodes.contains(&end.node) {
+                    return Err(format!("Unknown node in {}", r.key));
+                }
+                text(&end.port)?;
+                if let Some(c) = &end.channel {
+                    text(c)?
+                }
+                if end.media != "audio" {
+                    return Err("Only audio routes are supported".into());
+                }
+            }
+        }
+        let mut names = HashSet::new();
+        for b in &self.bookmarks {
+            text(&b.name)?;
+            b.view.validate()?;
+            if b.name.trim() != b.name || !names.insert(&b.name) {
+                return Err("Duplicate or untrimmed bookmark name".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > BYTES {
+            return Err("Session exceeds 8 MiB".into());
+        }
+        let s: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        s.validate()?;
+        Ok(s)
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        if bytes.len() > BYTES {
+            return Err("Session exceeds 8 MiB".into());
+        }
+        Ok(bytes)
+    }
+    pub fn layouts(&self) -> HashMap<Selector, Point> {
+        self.nodes
+            .iter()
+            .filter_map(|n| Some((n.selector.clone(), n.position?)))
+            .collect()
+    }
+    pub fn layout_only(&self, other: &Self) -> bool {
+        if self.uuid != other.uuid || self.routes != other.routes {
+            return false;
+        }
+        let table = |s: &Self| {
+            s.nodes
+                .iter()
+                .map(|n| (n.key.clone(), n.selector.clone()))
+                .collect::<HashMap<_, _>>()
+        };
+        let (before, after) = (table(self), table(other));
+        self.routes
+            .iter()
+            .flat_map(|r| [&r.output, &r.input])
+            .all(|e| before.get(&e.node) == after.get(&e.node))
+    }
+}
+pub fn uuid() -> Result<String> {
+    std::fs::read_to_string("/proc/sys/kernel/random/uuid")
+        .map(|s| s.trim().into())
+        .map_err(|e| e.to_string())
+}
+
+pub fn dry_run(
+    path: &std::path::Path,
+    session: Session,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::{
+        graph::Graph,
+        model::{Inventory, Record},
+        observe,
+    };
+    struct ReadOnly(Session, bool);
+    impl observe::Observer for ReadOnly {
+        fn finished(&self) -> bool {
+            self.1
+        }
+        fn snapshot(
+            &mut self,
+            inv: &Inventory,
+            records: Vec<&Record>,
+        ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+            for line in resolve::preview(&self.0, &Graph::project(inv, records), &HashSet::new()) {
+                println!("{line}")
+            }
+            self.1 = true;
+            Ok(())
+        }
+    }
+    observe::observe(path, &mut ReadOnly(session, false))
+}
+
+#[cfg(test)]
+mod tests;

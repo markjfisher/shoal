@@ -217,6 +217,10 @@ impl Navigation {
             self.ws.fit(g, self.size);
             return false;
         }
+        if ui.button("Sessions and bookmarks").clicked() {
+            self.open_views = true;
+            return false;
+        }
         let set = &menu.selection;
         if set.is_empty() {
             return true;

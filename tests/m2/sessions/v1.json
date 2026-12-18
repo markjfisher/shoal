@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "uuid": "8ec41d67-709f-4e9d-8b76-7a2f3f90817f",
+  "revision": 1,
+  "nodes": [
+    {"key":"games","selector":{"virtual":{"name":"games_sink","class":"Audio/Sink"}},"position":[790,252]},
+    {"key":"record","selector":{"virtual":{"name":"recorder_sink","class":"Audio/Sink"}},"position":[1210,252]},
+    {"key":"app","selector":{"application":{"id":"org.shoal.fixture","stream":"app0","class":"Stream/Output/Audio"}},"position":[-42,252]},
+    {"key":"interface","selector":{"hardware":{"device":"SHOAL-FIXTURE-01","profile":"pro-audio","role":"capture","class":"Audio/Source/Virtual"}},"position":[-42,4]},
+    {"key":"late","selector":{"virtual":{"name":"temporary","class":"Audio/Sink"}},"position":[-620,560]}
+  ],
+  "routes": [
+    {"key":"existing","output":{"node":"app","port":"monitor_FL","channel":"FL","media":"audio"},"input":{"node":"games","port":"playback_FL","channel":"FL","media":"audio"},"paused":null},
+    {"key":"record-left","output":{"node":"games","port":"monitor_FL","channel":"FL","media":"audio"},"input":{"node":"record","port":"playback_FL","channel":"FL","media":"audio"},"paused":null},
+    {"key":"record-right","output":{"node":"games","port":"monitor_FR","channel":"FR","media":"audio"},"input":{"node":"record","port":"playback_FR","channel":"FR","media":"audio"},"paused":"Owner paused"},
+    {"key":"late-arrival","output":{"node":"games","port":"monitor_FL","channel":"FL","media":"audio"},"input":{"node":"late","port":"playback_FL","channel":"FL","media":"audio"},"paused":null}
+  ],
+  "bookmarks":[{"name":"Game capture","view":{"center":[790,300],"zoom":1.15}}]
+}

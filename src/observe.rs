@@ -64,6 +64,9 @@ fn node_update(
         description: None,
         class: None,
         device: None,
+        profile: None,
+        application: None,
+        stream: None,
         state: None,
         error: None,
     });
@@ -72,6 +75,9 @@ fn node_update(
         description,
         class,
         device,
+        profile,
+        application,
+        stream,
         state,
         error,
     } = &mut next
@@ -81,6 +87,9 @@ fn node_update(
             *description = p.string("node.description");
             *class = p.string("media.class");
             *device = p.number("device.id");
+            *profile = p.string("device.profile.name");
+            *application = p.string("application.id");
+            *stream = p.string("media.name");
         }
         if let Some(new_state) = state_change {
             *error = None;
@@ -149,6 +158,7 @@ fn bind(
                 previous.clone()
             } else {
                 Facts::Device {
+                    hardware: p.string("device.serial"),
                     name: p.string("device.name"),
                     description: p.string("device.description"),
                     class: p.string("media.class"),

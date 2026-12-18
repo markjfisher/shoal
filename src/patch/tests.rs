@@ -43,6 +43,9 @@ fn fixture() -> Inventory {
                 state: Some("idle".into()),
                 error: None,
                 device: None,
+                profile: None,
+                application: None,
+                stream: None,
             },
         );
         for (offset, ch) in [(0, "FL"), (1, "FR")] {

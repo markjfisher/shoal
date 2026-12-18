@@ -100,7 +100,7 @@ fn stereo_pair(g: &Graph, left: Pair, right: Pair) -> Result<(), String> {
     }
     Ok(())
 }
-fn feedback(g: &Graph, pairs: &[Pair]) -> bool {
+pub fn feedback(g: &Graph, pairs: &[Pair]) -> bool {
     // Treat every node as potentially forwarding to all outputs, including monitors.
     pairs.iter().any(|Pair((src, _), (dst, _))| {
         let mut stack = vec![*dst];

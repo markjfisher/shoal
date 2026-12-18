@@ -43,7 +43,7 @@ impl Patchbay {
     pub fn busy(&self) -> bool {
         self.enable_prompt || self.close || self.details || self.review.is_some()
     }
-    pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context) {
+    pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
         self.buttons.clear();
         self.invalid = None;
@@ -100,7 +100,8 @@ impl Patchbay {
             self.review = None;
             self.warn(ctx, "Graph changed · review selection again".into());
         }
-        if !self.closing
+        if !veto
+            && !self.closing
             && ctx.input(|i| i.viewport().close_requested())
             && (!self.status.owned.is_empty() || self.status.pending)
         {

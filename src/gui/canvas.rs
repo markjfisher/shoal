@@ -81,7 +81,13 @@ fn health(ui: &mut Ui, rect: Rect, view: &View) -> bool {
     false
 }
 
-pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool {
+pub fn draw(
+    ui: &mut Ui,
+    view: &View,
+    path: &Path,
+    nav: &mut Navigation,
+    lib: &mut super::sessions::Library,
+) -> bool {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(rect, 0, BG);
@@ -145,12 +151,16 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
         14.,
         DIM,
     );
+    lib.footer(ui, bottom, nav);
     if let Some(graph) = &view.graph {
         nav.sync(graph, view.revision, nav.area(body), live);
         if live {
             nav.resize(graph, rect.size());
-            nav.toolbar(ui, top, graph);
-            nav.panel(ui, body, graph);
+            lib.sync(view, nav, graph);
+            if !lib.visible {
+                nav.toolbar(ui, top, graph);
+                nav.panel(ui, body, graph);
+            }
         }
         let body = if live { nav.area(body) } else { body };
         nav.sync(graph, view.revision, body, live);
@@ -160,7 +170,10 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
             } else {
                 body.with_max_y(body.bottom() - 55.)
             };
-            nav.input(ui, clip, graph);
+            if !lib.visible {
+                nav.input(ui, clip, graph);
+            }
+            lib.track(ui.ctx(), nav);
         }
         nav.patch.feedback(ui, bottom);
         if live && !nav.patch.has_feedback() && !nav.ws.selected.is_empty() && bottom.width() > 840.
@@ -199,6 +212,9 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
         }
         if live {
             nav.context(ui, graph);
+            if std::mem::take(&mut nav.open_views) {
+                lib.visible = true;
+            }
         }
         #[cfg(feature = "gui-qa")]
         {
@@ -397,6 +413,7 @@ impl<'a> Scene<'a> {
                     name,
                     description,
                     class,
+                    ..
                 } = &d.record.facts
                 else {
                     unreachable!()
@@ -571,6 +588,7 @@ impl<'a> Scene<'a> {
             device,
             state,
             error,
+            ..
         } = &card.node.record.facts
         else {
             unreachable!()
@@ -795,6 +813,9 @@ mod tests {
             class: None,
             state: Some("idle".into()),
             device: None,
+            profile: None,
+            application: None,
+            stream: None,
             error: None,
         }
     }

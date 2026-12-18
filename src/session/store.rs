@@ -1,0 +1,357 @@
+//! Single local editor. Immutable reads and validation never create directories.
+use super::*;
+use std::{
+    env,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+fn root(state: bool) -> Result<PathBuf> {
+    let (key, fallback) = if state {
+        ("XDG_STATE_HOME", ".local/state")
+    } else {
+        ("XDG_DATA_HOME", ".local/share")
+    };
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(|p| PathBuf::from(p).join(fallback))
+                .filter(|p| p.is_absolute())
+        })
+        .map(|p| p.join("shoal"))
+        .ok_or_else(|| format!("No absolute {key} or HOME"))
+}
+pub fn session_path(name: &str) -> Result<PathBuf> {
+    if name.is_empty()
+        || name.len() > 100
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    {
+        return Err(
+            "Use 1–100 letters, digits, hyphens or underscores for the session name".into(),
+        );
+    }
+    Ok(root(false)?.join("sessions").join(format!("{name}.json")))
+}
+pub fn previous(path: &Path) -> PathBuf {
+    path.with_extension("previous.json")
+}
+fn directory(path: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(|e| e.to_string())
+}
+fn read(path: &Path) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    if !fs::metadata(path)
+        .map_err(|e| format!("{} · {e}", path.display()))?
+        .is_file()
+    {
+        return Err("Expected a regular file".into());
+    }
+    let f = File::open(path).map_err(|e| format!("{} · {e}", path.display()))?;
+    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Expected a regular file".into());
+    }
+    f.take(BYTES as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > BYTES {
+        return Err("File exceeds 8 MiB".into());
+    }
+    Ok(buf)
+}
+pub fn load(path: &Path) -> Result<Session> {
+    Session::decode(&read(path)?)
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Stage {
+    Write,
+    Sync,
+    Backup,
+    Publish,
+    Directory,
+}
+enum WriteError {
+    Unchanged(String),
+    Uncertain(String),
+}
+impl From<String> for WriteError {
+    fn from(e: String) -> Self {
+        Self::Unchanged(e)
+    }
+}
+impl From<WriteError> for String {
+    fn from(e: WriteError) -> Self {
+        match e {
+            WriteError::Unchanged(e) => format!("Save failed · {e}"),
+            WriteError::Uncertain(e) => {
+                format!("Durability unknown · reopen and verify before saving again · {e}")
+            }
+        }
+    }
+}
+fn publish(
+    path: &Path,
+    bytes: &[u8],
+    backup: bool,
+    exclusive: bool,
+    mut check: impl FnMut(Stage) -> std::io::Result<()>,
+) -> std::result::Result<(), WriteError> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(".{}.tmp", uuid()?));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    let mut published = false;
+    let result = (|| -> std::io::Result<()> {
+        let parent = File::open(dir)?;
+        check(Stage::Write)?;
+        f.write_all(bytes)?;
+        check(Stage::Sync)?;
+        f.sync_all()?;
+        if backup {
+            check(Stage::Backup)?;
+            let link = tmp.with_extension("old");
+            fs::hard_link(path, &link)?;
+            if let Err(e) = fs::rename(&link, previous(path)) {
+                let _ = fs::remove_file(link);
+                return Err(e);
+            }
+            // A retry may rename two hard links to the same inode (a no-op).
+            let _ = fs::remove_file(link);
+            parent.sync_all()?;
+        }
+        check(Stage::Publish)?;
+        if exclusive {
+            fs::hard_link(&tmp, path)?;
+        } else {
+            fs::rename(&tmp, path)?;
+        }
+        published = true;
+        check(Stage::Directory)?;
+        parent.sync_all()
+    })();
+    if exclusive || !published {
+        let _ = fs::remove_file(tmp);
+    }
+    result.map_err(|e| {
+        if published {
+            WriteError::Uncertain(e.to_string())
+        } else {
+            WriteError::Unchanged(e.to_string())
+        }
+    })
+}
+
+pub fn export(session: &Session, path: &Path) -> Result<()> {
+    publish(path, &session.encode()?, false, true, |_| Ok(())).map_err(Into::into)
+}
+pub fn camera(session: &Session) -> Result<CameraView> {
+    let data = read(&root(true)?.join(format!("{}.json", session.uuid)))?;
+    let view: CameraView = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    view.validate()?;
+    Ok(view)
+}
+pub fn save_camera(session: &Session, view: CameraView) -> Result<()> {
+    view.validate()?;
+    let dir = root(true)?;
+    directory(&dir)?;
+    publish(
+        &dir.join(format!("{}.json", session.uuid)),
+        &serde_json::to_vec(&view).map_err(|e| e.to_string())?,
+        false,
+        false,
+        |_| Ok(()),
+    )
+    .map_err(Into::into)
+}
+pub fn import(file: &Path, name: &str) -> Result<()> {
+    let mut session = load(file)?;
+    session.uuid = uuid()?;
+    session.revision = 0;
+    Editor::create(session_path(name)?, session)?;
+    Ok(())
+}
+pub struct Editor {
+    _lock: File,
+    path: PathBuf,
+    pub base: Session,
+    uncertain: bool,
+}
+impl Editor {
+    fn lock(path: &Path) -> Result<File> {
+        directory(path.parent().ok_or("Invalid session path")?)?;
+        let f = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(path.with_extension("lock"))
+            .map_err(|e| e.to_string())?;
+        f.try_lock()
+            .map_err(|e| format!("Another editor or lock error · {e}"))?;
+        Ok(f)
+    }
+    pub fn open(path: PathBuf, expected: Session) -> Result<Self> {
+        let lock = Self::lock(&path)?;
+        if load(&path)? != expected {
+            return Err("Session changed · preview again".into());
+        }
+        Ok(Self {
+            _lock: lock,
+            path,
+            base: expected,
+            uncertain: false,
+        })
+    }
+    pub fn create(path: PathBuf, session: Session) -> Result<Self> {
+        let lock = Self::lock(&path)?;
+        export(&session, &path)?;
+        Ok(Self {
+            _lock: lock,
+            path,
+            base: session,
+            uncertain: false,
+        })
+    }
+    pub fn save(&mut self, draft: &Session) -> Result<()> {
+        self.commit(draft, |_| Ok(()))
+    }
+    fn commit(
+        &mut self,
+        draft: &Session,
+        check: impl FnMut(Stage) -> std::io::Result<()>,
+    ) -> Result<()> {
+        if self.uncertain {
+            return Err("Reopen to verify storage".into());
+        }
+        if !self.base.layout_only(draft)
+            || draft.revision != self.base.revision
+            || load(&self.path)? != self.base
+        {
+            return Err("Stale session or routing edit refused · reopen a current preview".into());
+        }
+        let mut next = draft.clone();
+        next.revision = next.revision.checked_add(1).ok_or("Revision exhausted")?;
+        if let Err(e) = publish(&self.path, &next.encode()?, true, false, check) {
+            self.uncertain = matches!(e, WriteError::Uncertain(_));
+            return Err(e.into());
+        }
+        self.base = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    struct Temp(PathBuf);
+    impl Temp {
+        fn path() -> Self {
+            Self(
+                env::temp_dir()
+                    .join(format!("shoal-test-{}", uuid().unwrap()))
+                    .join("one.json"),
+            )
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+    fn session() -> Session {
+        Session::decode(include_bytes!("../../tests/m2/sessions/v1.json")).unwrap()
+    }
+
+    #[test]
+    fn roundtrip_lock_revision_route_guard_and_corruption() {
+        let tmp = Temp::path();
+        let p = &tmp.0;
+        let mut initial = session();
+        let mut editor = Editor::create(p.clone(), initial.clone()).unwrap();
+        assert!(Editor::open(p.clone(), initial.clone()).is_err());
+        for i in 1..=10 {
+            let mut draft = initial.clone();
+            draft.nodes[0].position = Some([-(i as f32), 42.]);
+            editor.save(&draft).unwrap();
+            assert_eq!(load(&previous(p)).unwrap(), initial);
+            drop(editor);
+            draft.revision += 1;
+            assert_eq!(load(p).unwrap(), draft);
+            editor = Editor::open(p.clone(), draft.clone()).unwrap();
+            initial = draft;
+        }
+        assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
+        let mut bad = initial.clone();
+        bad.routes.clear();
+        assert!(editor.save(&bad).is_err());
+        bad = initial.clone();
+        bad.nodes[0].selector = initial.nodes[1].selector.clone();
+        assert!(!initial.layout_only(&bad));
+        let mut external = initial.clone();
+        external.revision += 1;
+        fs::write(p, external.encode().unwrap()).unwrap();
+        assert!(editor.save(&initial).is_err());
+        assert_eq!(load(p).unwrap(), external);
+        fs::write(p, b"broken").unwrap();
+        assert!(editor.save(&initial).is_err());
+        assert_eq!(fs::read(p).unwrap(), b"broken");
+        assert!(load(&previous(p)).is_ok());
+        assert!(export(&initial, p).is_err());
+    }
+
+    #[test]
+    fn injected_save_failures_leave_complete_revisions() {
+        for failure in [
+            Stage::Write,
+            Stage::Sync,
+            Stage::Backup,
+            Stage::Publish,
+            Stage::Directory,
+        ] {
+            let tmp = Temp::path();
+            let p = &tmp.0;
+            let old = session();
+            let mut editor = Editor::create(p.clone(), old.clone()).unwrap();
+            let mut new = old.clone();
+            new.bookmarks.clear();
+            let e = editor
+                .commit(&new, |stage| {
+                    if stage == failure {
+                        Err(std::io::Error::from_raw_os_error(28))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap_err();
+            if failure == Stage::Directory {
+                assert!(e.contains("Durability unknown"));
+                assert!(editor.save(&old).is_err());
+                new.revision += 1;
+                assert_eq!(load(p).unwrap(), new);
+            } else {
+                assert_eq!(load(p).unwrap(), old);
+                editor.save(&new).unwrap();
+            }
+            assert_eq!(load(&previous(p)).unwrap(), old);
+            assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 3);
+        }
+    }
+}

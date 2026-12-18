@@ -141,6 +141,7 @@ impl Driver {
                     "find" | "fit" => Key::F,
                     "escape" => Key::Escape,
                     "reset" => Key::Home,
+                    "retry" => Key::R,
                     "enter" => Key::Enter,
                     "actual" => Key::Num1,
                     _ => panic!("unexpected test input"),
@@ -219,7 +220,7 @@ impl Driver {
         let Some(graph) = &view.graph else { return };
         let ws = &nav.ws;
         let data = serde_json::json!({
-            "seq":self.sequence,"revision":view.revision,
+            "seq":self.sequence,"generation":view.generation,"revision":view.revision,
             "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
             "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
             "selected":ws.selected.nodes().map(|k|k.id).collect::<Vec<_>>(),

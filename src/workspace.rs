@@ -69,6 +69,7 @@ pub struct Workspace {
     pub selected: Selection,
     pub port: Option<Target>,
     pub stale_history: bool,
+    pub edit: u64,
     raised: Vec<Token>,
     pub headings: Vec<(f32, String)>,
     gesture: Option<Gesture>,
@@ -323,7 +324,12 @@ impl Workspace {
         if self.undo.len() == 100 {
             self.undo.pop_front();
         }
+        self.edit += 1;
         self.undo.push_back(Move { before, after });
+    }
+    pub fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -340,6 +346,7 @@ impl Workspace {
                 return;
             }
             self.apply(&m.before);
+            self.edit += 1;
             self.redo.push(m);
         }
     }
@@ -352,6 +359,7 @@ impl Workspace {
                 return;
             }
             self.apply(&m.after);
+            self.edit += 1;
             self.undo.push_back(m);
         }
     }
@@ -428,6 +436,9 @@ mod tests {
                 description: Some("Same".into()),
                 class: None,
                 device: None,
+                profile: None,
+                application: None,
+                stream: None,
                 state: Some("running".into()),
                 error: None,
             },
