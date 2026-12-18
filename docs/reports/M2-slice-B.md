@@ -1,6 +1,6 @@
 # M2 Slice B · Layout recovery and session previews
 
-**18 December 2026 · Ready for owner review.** [Slice A](M2-slice-A.md) is accepted. This delivery covers [B1–B3](../milestones/M2.md#b--recovery-and-matching) for R03, R09, R12 and R13. No service, managed routing, activation or reconciliation is included. All automated graph changes used private PipeWire servers. The production graph was untouched.
+**18 December 2026 · Persistence provisionally accepted.** The [session refinement report](M2-slice-B-refinement.md) supersedes this initial walkthrough and GUI evidence. [Slice A](M2-slice-A.md) is accepted. This delivery covers [B1–B3](../milestones/M2.md#b--recovery-and-matching) for R03, R09, R12 and R13. No service, managed routing, activation or reconciliation is included. All automated graph changes used private PipeWire servers. The production graph was untouched.
 
 **Result.** All 21 identifiable nodes returned to their exact world coordinates after both a combined application/server restart and a server restart with the window open. Seventeen of the 22 live node IDs changed in the reordered run. The remaining unidentifiable node, midi-dump, lacks `media.class` and is listed as unsaved. The restore planner issued zero routing commands.
 

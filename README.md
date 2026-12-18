@@ -4,7 +4,7 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
-[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B.md) is ready for owner review.
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B persistence](docs/reports/M2-slice-B.md) provisionally accepted. [Session UI refinement](docs/reports/M2-slice-B-refinement.md) ready for final owner review.
 
 ## View your desktop graph
 
@@ -46,11 +46,22 @@ See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/repor
 
 ### Save a layout and named views
 
-Choose **Sessions** in the footer or use the canvas context menu. Enter a name such as `studio` and choose **New**. This creates an empty document. Arrange the graph, open the session again using its name in the footer, review the live identities and click **Save layout**. An asterisk marks unsaved edits. Weak or ambiguous identities stay movable for this run. Missing saved positions are retained until you explicitly forget or remap them.
+Open **Sessions** in the footer or from the canvas context menu. The footer shows the session name and **Saved** or **Unsaved changes** when a document is open. Click that name to return to the session controls.
 
-Pan and zoom to frame a view. Enter its name under **Named views**, click **Add view**, then **Save layout**. To rename a view, enter its new name and click **Rename** on its row. Use **Recall** to visit it or **Replace with current** to update it. The last camera saves automatically for the open session, independently of these edits. **Fit all** recovers an empty viewport.
+| Action | Shortcut | Behaviour |
+| --- | --- | --- |
+| New | Ctrl+N | Enter a name, then **Create session**. This reserves an empty document and takes the current arrangement as a draft. |
+| Open | Ctrl+O | Pick a session from the list, review the preview and choose **Open layout**. |
+| Save layout | Ctrl+S | Commit positions and named views. Undo back to the saved arrangement clears the unsaved indicator. |
+| Import | Ctrl+I | Browse or enter an absolute path. Check the preview, edit the suggested name and choose **Import and open**. |
+| Export | Ctrl+E | Choose a new file for the last saved document. Unsaved edits are excluded. |
+| Recovery | Sessions → Recovery | Review a previous save, then **Recover and open** under a fresh name. |
 
-For a saved session enter its name and choose **Open preview**, then **Open layout**. Shoal starts without a session unless you request one. With the [private server](#try-shoal-with-a-private-server) running and its socket exported, you can also reopen directly or inspect the sample document.
+**Discard layout changes** restores saved positions and views while leaving live connections alone. Save and discard are disabled when clean. Save or discard before switching sessions. **Diagnostics** shows revision numbers, identity evidence, unresolved positions and the read-only plan. Weak or ambiguous identities stay movable for this run.
+
+Use **Views** directly in the footer. Pan and zoom, enter a name and choose **Add view**. Type a new name before clicking **Rename** on a row. **Recall** navigates to a view. **Replace with current** updates one. **Delete** removes it. Save with Ctrl+S. The last camera saves automatically. **Fit all** recovers an empty viewport. Esc backs out of the chooser or dismisses a panel.
+
+Shoal starts without a session unless you request one. With the [private server](#try-shoal-with-a-private-server) running and its socket exported, you can also reopen directly or inspect the sample document.
 
 ```sh
 cargo build --locked --release --features gui
@@ -61,9 +72,9 @@ target/release/shoal --export studio ./studio-copy.json
 target/release/shoal --import ./studio-copy.json studio-copy
 ```
 
-Validation, export and import work offline. Export copies the last committed revision. Import creates an inactive session with a fresh UUID. Both protect existing destinations. The GUI accepts absolute paths under **Import or export a copy**. Session names allow 1–100 ASCII letters, digits, hyphens or underscores. Files live under `$XDG_DATA_HOME/shoal/sessions` (default `~/.local/share/shoal/sessions`). Cameras live under `$XDG_STATE_HOME/shoal` (default `~/.local/state/shoal`). Use **Inspect previous** and import the displayed backup under a fresh name for recovery.
+CLI validation, export and import work offline. Export copies the last committed revision. Import creates an inactive session with a fresh UUID. Both protect existing destinations. Session names allow 1–100 ASCII letters, digits, hyphens or underscores. Files live under `$XDG_DATA_HOME/shoal/sessions` (default `~/.local/share/shoal/sessions`). Cameras live under `$XDG_STATE_HOME/shoal` (default `~/.local/state/shoal`).
 
-Opening, previewing and saving layouts leave PipeWire links unchanged. Existing temporary links stay temporary. See the [owner walkthrough and regression results](docs/reports/M2-slice-B.md).
+Opening, previewing and saving layouts leave PipeWire links unchanged. Existing temporary links stay temporary. See the [owner walkthrough and regression results](docs/reports/M2-slice-B-refinement.md).
 
 ## Build and test
 
