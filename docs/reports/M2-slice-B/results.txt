@@ -1,0 +1,154 @@
+=== final ===
+    Checking shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+    Checking shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.83s
+    Checking shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running unittests src/main.rs (target/debug/deps/shoal-1f41b34805ee006d)
+
+running 10 tests
+test model::tests::child_before_parent_and_missing_channel ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.89s
+     Running unittests src/main.rs (target/debug/deps/shoal-88b6ebb403770846)
+
+running 31 tests
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::child_before_parent_and_missing_channel ... ok
+test feed::tests::paused_consumer_gets_one_wake_and_only_the_latest_status ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+test patch::worker::tests::busy_until_ack_and_late_observation_never_retries ... ok
+test patch::worker::tests::automatic_pairing_requires_matching_unambiguous_audio_metadata ... ok
+test patch::worker::tests::reject_direction_midi_unknown_permissions_self_monitor_cycle_and_replacement ... ok
+test patch::worker::tests::failed_compensation_keeps_residual_visible_until_observed_absent ... ok
+test patch::worker::tests::stale_is_refused_but_fan_in_dispatches_without_confirmation ... ok
+test patch::worker::tests::partial_removal_reports_remaining_leg_and_never_recreates ... ok
+test patch::worker::tests::stereo_needs_exact_unique_channels ... ok
+test patch::worker::tests::arbitrary_batch_revalidates_ownership_and_stops_on_timeout_or_lost_authority ... ok
+test workspace::tests::marquee_visible_segments_order_and_identity ... ok
+test session::tests::camera_across_viewports_and_bookmark_edits_without_live_nodes ... ok
+test workspace::tests::replacement_does_not_inherit_selection_drag_or_history ... ok
+test session::tests::hardware_profile_remap_preserves_routing_and_missing_positions ... ok
+test session::tests::order_collisions_port_evidence_and_reused_ids ... ok
+test workspace::tests::adjacent_rows_have_separate_targets_and_disable_at_low_zoom ... ok
+test workspace::tests::alignment_distribution_mixed_history_and_stale_group ... ok
+test session::store::tests::injected_save_failures_leave_complete_revisions ... ok
+test session::store::tests::roundtrip_lock_revision_route_guard_and_corruption ... ok
+test gui::canvas::tests::selection_snapshot_survives_additions_but_never_retargets_reused_ids ... ok
+test gui::canvas::tests::reused_node_and_reordered_ports_do_not_retarget_wires ... ok
+test session::tests::bounded_schema_and_reference_validation ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.94s
+
+=== scale ===
+Layout 4/5 matched · 16 external links unchanged · 0 releases
+late · Waiting · no matching node · Virtual { name: "temporary", class: "Audio/Sink" }
+Blocked · node #122 · Missing media.class
+existing · Satisfied · external #125 · active · app / monitor_FL to games / playback_FL
+record-left · Would create · games / monitor_FL to record / playback_FL
+record-right · Paused · Owner paused · games / monitor_FR to record / playback_FR
+late-arrival · late · Waiting · no matching node · games / monitor_FL to late / playback_FL
+
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+preview 0.996 2 [] None None [0.8770492076873779, 54.50396728515625, 116.0]
+camera error pt, relative scale 2.014742792777353e-05 2.073205029873293e-08
+recall 1.723 2 [] None None [1.149999976158142, 51.5, 199.0]
+bookmarks 2.767 2 [26, 61] None None [0.8734694123268127, 176.44482421875, 116.0]
+scene 22 87 16 [0.8734694123268127, 276.44482421875, 186.0] [1852.0, 856.0]
+camera error pt, relative scale 0.0 0.0
+changed IDs 17 position matches 21
+camera error pt, relative scale 0.0 0.0
+camera error pt, relative scale 2.014742792777353e-05 2.073205029873293e-08
+camera error pt, relative scale 0.0 0.0
+camera error pt, relative scale 1.3445116006648814e-05 1.4112472301874845e-08
+restored 1.808 2 [] None None [0.8734694123268127, 496.44482421875, 296.0]
+output scale 2 [1212.0, 496.0]
+camera error pt, relative scale 1.3445116006648814e-05 1.4112472301874845e-08
+output scale 1 [2492.0, 1216.0]
+camera error pt, relative scale 1.3445116006648814e-05 1.4112472301874845e-08
+camera error pt, relative scale 0.0 0.0
+PASS same-window PipeWire restart, 21 positions, generation 2
+scene 22 87 16 [1.125925898551941, 269.97601318359375, 116.0] [2492.0, 1216.0]
+camera error pt, relative scale 0.0 0.0
+close 0.982 2 [] None None [1.225806474685669, 34.0, 116.0]
+scene 22 87 16 [1.2459015846252441, -6.31201171875, 116.0] [2492.0, 1216.0]
+PASS import into empty storage, invalid camera, close cancel/discard/save, new layout
+PASS persistent positions, late arrival, bookmarks, camera and unchanged routing
+
+=== m0 ===
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [4.281, 4.048, 4.123, 3.707, 4.147, 3.78, 3.773, 4.347, 3.858, 4.042]
+watch initial ms 3.303
+B3 cycle 1 ms [0.825, 0.885, 0.935, 0.503, 0.765]
+B3 cycle 2 ms [0.845, 0.821, 0.81, 0.753, 0.753]
+B3 cycle 3 ms [0.861, 0.677, 0.781, 0.508, 0.771]
+B3 cycle 4 ms [0.916, 0.78, 1.021, 0.461, 1.126]
+B3 cycle 5 ms [0.814, 1.151, 0.966, 0.618, 0.718]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 31 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 0.739 ms No such file or directory (os error 2)
+B5 silent 4011.146 ms timeout waiting for registry sync
+B5 terminated server 3.136 ms shoal: /tmp/shoal-638q7r7b/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+
+=== inventory ===
+paused seconds 2.0 worker revision delta 53 resume ms 10.098 loss False
+paused seconds 2.0001 worker revision delta 54 resume ms 13.303 loss True
+silent socket ms 4062.134
+PASS Counter({'optional SPA params': 178})
+
+=== recheck ===
+max zoom anchor error 0.0001299266355007081
+25 changes: largest position error 7.008705708676176e-06
+distinct 100% port hits 87
+PASS check
+
+=== patch ===
+PASS cycles Counter({'Client': 232, 'Port': 200, 'Node': 40, 'Link': 33})
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+PASS lifetime Counter({'Client': 60, 'Port': 36, 'Node': 7, 'Link': 6})
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+PASS pause
+pause-loss ms 2023.3399290009402 revision delta 55 {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'} ['Temporary · #142 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62']
+PASS pause-loss
+
+=== canvas ===
+four directions and four modifier states passed 0.8770492076873779
+four directions and four modifier states passed 1.2459015846252441
+four directions and four modifier states passed 1.9836065769195557
+batch results ['Removed #141 · absent · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Removed #142 · absent · Games sink #26 / monitor_FR [FR] #30 to Recorder sink #61 / playback_FR [FR] #63', 'Removed #143 · absent · App0 #91 / monitor_FL [FL] #94 to Recorder sink #61 / playback_FL [FL] #62'] post-submit wait ms 59.38
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+
+=== baseline ===
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.468918079975992 1140 25.76138748554513 32.098741037771106 38.57877501286566 0
+PASS baseline
+
+=== dense ===
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.446219370991457 1000 29.868435027310625 33.448413014411926 41.640715033281595 0
+PASS dense

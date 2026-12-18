@@ -4,7 +4,7 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
-[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is ready for owner review.
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B.md) is ready for owner review.
 
 ## View your desktop graph
 
@@ -40,9 +40,30 @@ Hover over a node, port or device for full details. Inputs are on the left and o
 
 Right-click a selected node to make it the alignment anchor. Use **Left**, **Centre X**, **Right**, **Top**, **Centre Y** or **Bottom** to align selected nodes. Distribution keeps the two outer nodes fixed and equalises the gaps. Mixed selections move and arrange only the nodes. **Frame selection** fits the selected bodies and cable paths.
 
-Hover or select to highlight related links. Below 83⅓% zoom, enlarge a node before targeting its ports. Search includes raw names, descriptions, channel labels and IDs. Use **Fit all** to find new arrivals outside the current view. Layout changes last until reconnect or exit. Layout undo and redo only affect node placement.
+Hover or select to highlight related links. Below 83⅓% zoom, enlarge a node before targeting its ports. Search includes raw names, descriptions, channel labels and IDs. Use **Fit all** to find new arrivals outside the current view. Use **Sessions** to keep a layout across restarts. Layout undo and redo only affect node placement.
 
 See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/reports/M1-slice-1.md), [Slice 2 results](docs/reports/M1-slice-2.md) and [current patching evidence](docs/reports/M1-refinement.md).
+
+### Save a layout and named views
+
+Choose **Sessions** in the footer or use the canvas context menu. Enter a name such as `studio` and choose **New**. This creates an empty document. Arrange the graph, open the session again using its name in the footer, review the live identities and click **Save layout**. An asterisk marks unsaved edits. Weak or ambiguous identities stay movable for this run. Missing saved positions are retained until you explicitly forget or remap them.
+
+Pan and zoom to frame a view. Enter its name under **Named views**, click **Add view**, then **Save layout**. To rename a view, enter its new name and click **Rename** on its row. Use **Recall** to visit it or **Replace with current** to update it. The last camera saves automatically for the open session, independently of these edits. **Fit all** recovers an empty viewport.
+
+For a saved session enter its name and choose **Open preview**, then **Open layout**. Shoal starts without a session unless you request one. With the [private server](#try-shoal-with-a-private-server) running and its socket exported, you can also reopen directly or inspect the sample document.
+
+```sh
+cargo build --locked --release --features gui
+target/release/shoal --remote "$SHOAL_TEST_SOCKET" --gui --session studio
+target/release/shoal --validate tests/m2/sessions/v1.json
+target/release/shoal --remote "$SHOAL_TEST_SOCKET" --dry-run tests/m2/sessions/v1.json
+target/release/shoal --export studio ./studio-copy.json
+target/release/shoal --import ./studio-copy.json studio-copy
+```
+
+Validation, export and import work offline. Export copies the last committed revision. Import creates an inactive session with a fresh UUID. Both protect existing destinations. The GUI accepts absolute paths under **Import or export a copy**. Session names allow 1–100 ASCII letters, digits, hyphens or underscores. Files live under `$XDG_DATA_HOME/shoal/sessions` (default `~/.local/share/shoal/sessions`). Cameras live under `$XDG_STATE_HOME/shoal` (default `~/.local/state/shoal`). Use **Inspect previous** and import the displayed backup under a fresh name for recovery.
+
+Opening, previewing and saving layouts leave PipeWire links unchanged. Existing temporary links stay temporary. See the [owner walkthrough and regression results](docs/reports/M2-slice-B.md).
 
 ## Build and test
 
