@@ -14,14 +14,20 @@ pub struct Status {
     pub pending: bool,
     pub unknown: bool,
     pub failed: bool,
+    pub stale_before_dispatch: bool,
     pub lines: Vec<String>,
 }
+type Check = Box<dyn Fn(&Graph) -> Result<(), String> + Send>;
+struct Submission {
+    request: Request,
+    check: Check,
+}
 pub struct Client {
-    send: mpsc::SyncSender<Request>,
+    send: mpsc::SyncSender<Submission>,
     status: Arc<Mutex<Status>>,
 }
 pub struct Server {
-    recv: mpsc::Receiver<Request>,
+    recv: mpsc::Receiver<Submission>,
     status: Arc<Mutex<Status>>,
     wake: mpsc::SyncSender<()>,
 }
@@ -51,6 +57,9 @@ impl Server {
 }
 impl Client {
     pub fn submit(&self, request: Request) -> Result<(), String> {
+        self.submit_checked(request, Box::new(|_| Ok(())))
+    }
+    pub fn submit_checked(&self, request: Request, check: Check) -> Result<(), String> {
         let mut s = self.status.lock().unwrap();
         if s.id != 0 {
             return Err("Busy. Acknowledge the previous operation first".into());
@@ -63,9 +72,10 @@ impl Client {
             .map(|l| format!("Pending validation · {}", l.label))
             .collect();
         self.send
-            .try_send(request)
+            .try_send(Submission { request, check })
             .map_err(|_| "Patch worker unavailable")?;
         s.failed = false;
+        s.stale_before_dispatch = false;
         s.pending = true;
         s.id = id;
         s.lines = lines;
@@ -95,6 +105,7 @@ enum Step<H> {
     Rollback(Vec<Token>),
 }
 struct Job<H> {
+    check: Check,
     request: Request,
     index: usize,
     step: Step<H>,
@@ -137,7 +148,7 @@ impl<H: Creation> Worker<H> {
             });
         }
         if self.job.is_none()
-            && let Ok(request) = server.recv.try_recv()
+            && let Ok(Submission { request, check }) = server.recv.try_recv()
         {
             let lines = request
                 .plan
@@ -146,6 +157,7 @@ impl<H: Creation> Worker<H> {
                 .map(|l| format!("Pending · {}", l.label))
                 .collect();
             let mut job = Job {
+                check,
                 request,
                 index: 0,
                 step: Step::Dispatch,
@@ -159,6 +171,8 @@ impl<H: Creation> Worker<H> {
             };
             let r = &job.request;
             let valid = if !live || r.generation != view.generation || r.revision != view.revision {
+                server.status.lock().unwrap().stale_before_dispatch =
+                    live && r.generation == view.generation;
                 Err("Stale preview. Review the latest live graph".into())
             } else {
                 r.plan.validate(g, &self.owned.keys().copied().collect())
@@ -277,6 +291,7 @@ impl<H: Creation> Job<H> {
         let result = (|| -> Result<Option<String>, String> {
             match step {
                 Step::Dispatch => {
+                    (self.check)(g)?;
                     if self.invalidated {
                         return Err("Topology became incomplete. Review again".into());
                     }
@@ -344,6 +359,7 @@ impl<H: Creation> Job<H> {
                         let key = w.link.key;
                         self.created.push(key);
                         owned.insert(key, (p, handle));
+                        (self.check)(g)?;
                         if self.invalidated {
                             return Err("Topology became incomplete during creation".into());
                         }
@@ -430,6 +446,10 @@ impl<H: Creation> Job<H> {
                             .count()
                     {
                         self.failure = Some(format!("Failed · {reason}"));
+                    }
+                    #[cfg(feature = "service-qa")]
+                    if std::env::var("SHOAL_INTERRUPT").as_deref() == Ok("compensation") {
+                        std::process::exit(72);
                     }
                     for k in &self.created {
                         owned.remove(k);

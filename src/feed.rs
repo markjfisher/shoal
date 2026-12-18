@@ -46,6 +46,14 @@ pub struct Feed(Arc<Slot>, pub crate::patch::Client);
 
 impl Feed {
     pub fn connect(path: PathBuf, initial: View, repaint: impl Fn() + Send + 'static) -> Self {
+        Self::subscribe(path, initial, repaint, None)
+    }
+    pub fn subscribe(
+        path: PathBuf,
+        initial: View,
+        repaint: impl Fn() + Send + 'static,
+        pid: Option<Arc<std::sync::atomic::AtomicI32>>,
+    ) -> Self {
         let slot = Arc::new(Mutex::new(None));
         let (wake, receiver) = mpsc::sync_channel(1);
         // Even a toolkit wakeup may wait for the current paint pass.
@@ -55,7 +63,11 @@ impl Feed {
             }
         });
         let (client, server) = crate::patch::channel(wake.clone());
+        #[cfg(not(feature = "service"))]
+        let _ = pid;
         let mut sink = Publisher {
+            #[cfg(feature = "service")]
+            pid,
             server,
             slot: Arc::downgrade(&slot),
             wake,
@@ -77,6 +89,8 @@ impl Feed {
 }
 
 struct Publisher {
+    #[cfg(feature = "service")]
+    pid: Option<Arc<std::sync::atomic::AtomicI32>>,
     server: crate::patch::Server,
     slot: Weak<Slot>,
     wake: mpsc::SyncSender<()>,
@@ -99,6 +113,10 @@ impl Publisher {
 }
 
 impl Observer for Publisher {
+    #[cfg(feature = "service")]
+    fn manager_pid(&self) -> Option<&std::sync::atomic::AtomicI32> {
+        self.pid.as_deref()
+    }
     fn patch(&self) -> Option<(&View, &crate::patch::Server)> {
         Some((&self.current, &self.server))
     }
@@ -143,6 +161,8 @@ mod tests {
         let (client, server) = crate::patch::channel(wake.clone());
         let feed = Feed(Arc::new(Mutex::new(None)), client);
         let mut producer = Publisher {
+            #[cfg(feature = "service")]
+            pid: None,
             server,
             slot: Arc::downgrade(&feed.0),
             wake,

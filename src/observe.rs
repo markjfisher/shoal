@@ -269,7 +269,11 @@ struct Frame<'a> {
 type ResultBox = Result<(), Box<dyn std::error::Error>>;
 
 pub trait Observer {
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "service")]
+    fn manager_pid(&self) -> Option<&std::sync::atomic::AtomicI32> {
+        None
+    }
+    #[cfg(any(feature = "gui", feature = "service"))]
     fn patch(&self) -> Option<(&crate::feed::View, &crate::patch::Server)> {
         None
     }
@@ -332,6 +336,14 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let start = Instant::now();
     // A connected fd avoids libpipewire's environment overrides and remote fallback.
     let socket = UnixStream::connect(path)?;
+    #[cfg(feature = "service")]
+    if let Some(pid) = sink.manager_pid() {
+        let peer = rustix::net::sockopt::socket_peercred(&socket)?;
+        if peer.uid != rustix::process::geteuid() {
+            return Err("Different PipeWire server uid".into());
+        }
+        pid.store(peer.pid.as_raw_pid(), std::sync::atomic::Ordering::Release);
+    }
     socket.set_nonblocking(true)?;
     let main = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main, None)?;
@@ -341,9 +353,9 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let model = Rc::new(RefCell::new(Inventory::new(sink.generation())));
     let health = Rc::new(Health::default());
     let done = Rc::new(Cell::new(None));
-    #[cfg(feature = "gui")]
+    #[cfg(any(feature = "gui", feature = "service"))]
     let errors: crate::patch::native::Errors = Default::default();
-    #[cfg(feature = "gui")]
+    #[cfg(any(feature = "gui", feature = "service"))]
     let mut worker = crate::patch::Worker::default();
     let _core_listener = core
         .add_listener_local()
@@ -357,10 +369,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         })
         .error({
             let health = health.clone();
-            #[cfg(feature = "gui")]
+            #[cfg(any(feature = "gui", feature = "service"))]
             let errors = errors.clone();
             move |id, _, code, msg| {
-                #[cfg(feature = "gui")]
+                #[cfg(any(feature = "gui", feature = "service"))]
                 if crate::patch::native::error(&errors, id, msg) {
                     return;
                 }
@@ -439,6 +451,19 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             last_probe = Instant::now();
         }
 
+        // Classify related link and endpoint removals only after a round trip.
+        // Never drain the event loop with an outstanding inventory borrow.
+        #[cfg(feature = "service")]
+        if sink.manager_pid().is_some() && model.borrow().dirty {
+            let seq = core.sync(0)?;
+            let since = Instant::now();
+            while done.get() != Some(seq) {
+                dispatch();
+                health.check(since.elapsed(), "manager sync")?;
+            }
+            probe = None;
+            last_probe = Instant::now();
+        }
         let mut inventory = model.borrow_mut();
         if inventory.dirty {
             match inventory.snapshot() {
@@ -459,7 +484,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             inventory.snapshot()?;
             return Ok(());
         }
-        #[cfg(feature = "gui")]
+        #[cfg(any(feature = "gui", feature = "service"))]
         if (!inventory.dirty || pending.is_some())
             && let Some((view, server)) = sink.patch()
             && worker.tick(view, server, |pair, i| {

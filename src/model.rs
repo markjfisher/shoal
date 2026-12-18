@@ -150,7 +150,7 @@ impl Inventory {
         }
     }
 
-    #[cfg(feature = "gui")]
+    #[cfg(any(feature = "gui", feature = "service"))]
     pub fn token(&self, id: u32) -> Token {
         Token {
             id,

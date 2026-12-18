@@ -40,7 +40,7 @@ impl Handle {
         let Pair((on, op), (inn, ip)) = p;
         let mut port = ip.id;
         // QA-only rejection by the real private server, never a replacement endpoint.
-        if cfg!(feature = "gui-qa")
+        if cfg!(any(feature = "gui-qa", feature = "service-qa"))
             && index == 1
             && std::env::var_os("SHOAL_TEST_REJECT_RIGHT").is_some()
         {

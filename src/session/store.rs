@@ -259,17 +259,44 @@ impl Editor {
         })
     }
     pub fn save(&mut self, draft: &Session) -> Result<()> {
-        self.commit(draft, |_| Ok(()))
+        self.commit(draft, false, |_| Ok(()))
+    }
+    #[cfg(feature = "service")]
+    pub fn routing(&mut self, routes: Vec<Route>) -> Result<()> {
+        let mut next = self.base.clone();
+        next.routes = routes;
+        self.commit(&next, true, |_| Ok(()))
+    }
+    #[cfg(feature = "service")]
+    pub fn interrupted(&self) -> Result<bool> {
+        self.path
+            .with_extension("running")
+            .try_exists()
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(feature = "service")]
+    pub fn running(&self, active: bool) -> Result<()> {
+        let path = self.path.with_extension("running");
+        if active {
+            publish(&path, self.base.uuid.as_bytes(), false, true, |_| Ok(()))
+                .map_err(String::from)?;
+        } else {
+            fs::remove_file(&path)
+                .and_then(|_| File::open(path.parent().unwrap())?.sync_all())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     fn commit(
         &mut self,
         draft: &Session,
+        routing: bool,
         check: impl FnMut(Stage) -> std::io::Result<()>,
     ) -> Result<()> {
         if self.uncertain {
             return Err("Reopen to verify storage".into());
         }
-        if !self.base.layout_only(draft)
+        if (!routing && !self.base.layout_only(draft))
             || draft.revision != self.base.revision
             || load(&self.path)? != self.base
         {
@@ -330,7 +357,9 @@ mod tests {
             assert_eq!(load(p).unwrap(), draft);
             editor = Editor::open(p.clone(), draft.clone()).unwrap();
             editor
-                .commit(&draft, |_| panic!("unchanged save reached publication"))
+                .commit(&draft, false, |_| {
+                    panic!("unchanged save reached publication")
+                })
                 .unwrap();
             assert_eq!(load(&previous(p)).unwrap(), initial);
             assert_eq!(load(p).unwrap(), draft);
@@ -371,7 +400,7 @@ mod tests {
             let mut new = old.clone();
             new.bookmarks.clear();
             let e = editor
-                .commit(&new, |stage| {
+                .commit(&new, false, |stage| {
                     if stage == failure {
                         Err(std::io::Error::from_raw_os_error(28))
                     } else {

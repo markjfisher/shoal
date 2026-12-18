@@ -157,7 +157,12 @@ impl<'a> Index<'a> {
             .filter(|(s, _)| self.unique(s).is_ok())
             .map(|(s, v)| (s, v[0].node.key))
     }
-    fn endpoint(&self, nodes: &HashMap<&str, &Selector>, e: &Endpoint, out: bool) -> Result<End> {
+    pub fn endpoint(
+        &self,
+        nodes: &HashMap<&str, &Selector>,
+        e: &Endpoint,
+        out: bool,
+    ) -> Result<End> {
         let c = self
             .unique(nodes[e.node.as_str()])
             .map_err(|why| format!("{} · {why}", e.node))?;

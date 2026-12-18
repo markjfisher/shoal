@@ -102,20 +102,21 @@ fn stereo_pair(g: &Graph, left: Pair, right: Pair) -> Result<(), String> {
 }
 pub fn feedback(g: &Graph, pairs: &[Pair]) -> bool {
     // Treat every node as potentially forwarding to all outputs, including monitors.
-    pairs.iter().any(|Pair((src, _), (dst, _))| {
-        let mut stack = vec![*dst];
-        let mut seen = HashSet::new();
-        while let Some(n) = stack.pop() {
-            if n == *src {
-                return true;
-            }
-            if seen.insert(n) {
-                stack.extend(g.wires.iter().filter(|w| w.from.0 == n).map(|w| w.to.0));
-                stack.extend(pairs.iter().filter(|p| p.0.0 == n).map(|p| p.1.0));
-            }
+    pairs.iter().any(|p| feedback_for(g, pairs, p))
+}
+pub fn feedback_for(g: &Graph, pairs: &[Pair], Pair((src, _), (dst, _)): &Pair) -> bool {
+    let mut stack = vec![*dst];
+    let mut seen = HashSet::new();
+    while let Some(n) = stack.pop() {
+        if n == *src {
+            return true;
         }
-        false
-    })
+        if seen.insert(n) {
+            stack.extend(g.wires.iter().filter(|w| w.from.0 == n).map(|w| w.to.0));
+            stack.extend(pairs.iter().filter(|p| p.0.0 == n).map(|p| p.1.0));
+        }
+    }
+    false
 }
 pub fn plan(
     g: &Graph,
