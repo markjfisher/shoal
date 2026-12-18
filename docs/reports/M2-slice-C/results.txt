@@ -1,0 +1,102 @@
+--- recovery ---
+cycle 1 generation 2 2
+cycle 2 generation 2 2
+cycle 3 generation 2 2
+cycle 4 generation 2 2
+cycle 5 generation 2 2
+PASS activation x10 and five cycles ms {'initial': [49.11], 'late': [31.79, 33.26, 30.18, 29.75, 33.43], 'return': [57.07, 57.16, 57.67, 58.01, 57.78], 'service': [49.75, 49.48, 48.75, 49.14, 49.23], 'server': [161.89, 164.63, 165.29, 163.34, 163.94]}
+PASS source-first and destination-first ms [56.98, 57.12, 56.57, 57.2, 57.54, 57.3, 58.27, 56.77, 57.75, 57.22]
+fan-in and fan-out ms 102.83
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+--- interrupt ---
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 30.97
+PASS stereo {'code': 0, 'id': '9ab4b8db-22d1-49d4-9aa8-a72b95f1f2e3.1.2.0.4', 'instance': '9ab4b8db-22d1-49d4-9aa8-a72b95f1f2e3', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed · link-factory: unknown input port 4294967294', 'version': 1}
+PASS crash removal ms 18.34
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+--- stall ---
+diverged False Diverged · previous link #141 changed with endpoints present · link missing
+stall/divergence ms 30226.42 resync ms 10.73 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+--- wireplumber ---
+policy settled links 0
+diverged True Diverged · previous link #119 changed with endpoints present · link missing
+stall/divergence ms 30222.54 resync ms 7.19 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True
+--- measure ---
+cold/activation ms 9.77 45.57 status n/p50/p95/max ms 40 8.305 8.46 8.59
+idle seconds 5.0 CPU % one core 0.0 VmRSS:	    6968 kB
+studio · active · "Live" · revision 2 · generation 1 observation 3
+--expect 84310f94-07b2-4dd9-b63e-7088f5ddd4f2.1.3.2.5
+record-left · satisfied · service #141 · active · No change
+  {"channel":"FL","media":"audio","node":"games","port":"monitor_FL"} to {"channel":"FL","media":"audio","node":"record","port":"playback_FL"}
+  matches [[{"binding":14,"generation":1,"id":26},{"binding":17,"generation":1,"id":29}],[{"binding":49,"generation":1,"id":61},{"binding":50,"generation":1,"id":62}]] · links [{"owner":"service","serial":159,"state":"active","token":{"binding":127,"generation":1,"id":141}}] · last "Service · #141 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62"
+  selectors [{"virtual":{"class":"Audio/Sink","name":"games_sink"}},{"virtual":{"class":"Audio/Sink","name":"recorder_sink"}}]
+
+PASS release measurement
+--- rust ---
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+--- m0 ---
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [4.062, 3.504, 3.797, 3.797, 4.169, 3.822, 3.886, 3.691, 3.912, 4.732]
+watch initial ms 3.875
+B3 cycle 1 ms [1.223, 0.277, 1.143, 0.549, 0.792]
+B3 cycle 2 ms [0.86, 0.567, 1.134, 0.553, 0.83]
+B3 cycle 3 ms [1.185, 1.133, 0.824, 0.668, 0.828]
+B3 cycle 4 ms [1.019, 0.902, 0.927, 0.704, 1.248]
+B3 cycle 5 ms [1.417, 1.461, 1.246, 0.593, 0.792]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 30 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 1.212 ms No such file or directory (os error 2)
+B5 silent 4012.287 ms timeout waiting for registry sync
+B5 terminated server 3.151 ms shoal: /tmp/shoal-08xe9660/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.09s
+--- inventory ---
+PASS Counter({'optional SPA params': 178})
+--- gui ---
+max zoom anchor error 0.0001299266355007081
+25 changes: largest position error 7.008705708676176e-06
+distinct 100% port hits 87
+PASS check
+--- baseline ---
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.087441990035586 1200 24.79591401061043 26.89216297585517 29.939664993435144 0
+PASS baseline
+--- dense ---
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.25160907197278 1000 29.579989495687187 34.06215598806739 36.2455639988184 0
+PASS dense
+--- patch ---
+PASS cycles Counter({'Client': 232, 'Port': 200, 'Node': 40, 'Link': 33})
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+PASS failure Counter({'Client': 24, 'Port': 16, 'Node': 4, 'Link': 2})
+PASS lifetime Counter({'Client': 61, 'Port': 36, 'Node': 7, 'Link': 6})
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+PASS pause
+PASS pause-loss
+--- canvas ---
+batch results ['Removed #141 · absent · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Removed #142 · absent · Games sink #26 / monitor_FR [FR] #30 to Recorder sink #61 / playback_FR [FR] #63', 'Removed #143 · absent · App0 #91 / monitor_FL [FL] #94 to Recorder sink #61 / playback_FL [FL] #62'] post-submit wait ms 65.78
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+--- sessions ---
+changed IDs 17 position matches 21
+PASS same-window PipeWire restart, 21 positions, generation 2
+PASS import into empty storage, invalid camera, close cancel/discard/save, new layout
+PASS persistent positions, late arrival, bookmarks, camera and unchanged routing
+--- documents ---
+PASS import preview, suggested name, validation, cancellation, export protection, saved copy, undo and unchanged saves
+PASS camera, topology churn, bookmark reversal, temporary routing and discard with live link
+PASS session switching and recovery with temporary ownership preserved
