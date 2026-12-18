@@ -6,7 +6,7 @@ from pathlib import Path
 import interactions as it
 import check as f
 
-it.OUT = Path("target/m1-slice3")
+it.OUT = Path("target/m1-refinement")
 it.OUT.mkdir(exist_ok=True)
 it.CLI = f.m0["CLI"]
 
@@ -33,23 +33,42 @@ class Panel(it.Driver):
         self.send("frame")
         assert self.view["patching"]
 
-    def drag(self, out, inn, shot=False):
+    def pairing(self, enabled):
+        if self.view["stereo"] != enabled:
+            self.button("stereo")
+        assert self.view["stereo"] == enabled
+
+    def drag(self, out, inn, shot=None, expected=None):
         self.pointer("down", out)
         self.pointer("move", inn)
+        if expected is not None:
+            assert self.view["preview"] == [list(pair) for pair in expected], self.view
+            assert not self.view["invalid"]
+            assert {k for pair in expected for k in pair} <= set(
+                self.view["highlighted"]
+            )
         if shot:
-            self.capture("drag")
-        self.pointer("up", inn)
-        self.send("frame")
-        self.send("frame")
-
-    def apply(self):
+            self.capture(shot)
         start = time.monotonic()
-        self.button("apply")
+        self.pointer("up", inn)
+        assert not self.view["modal"]
+        return start
+
+    def finish(self, start):
+        operation = self.view["submitted"]
+        assert operation > 0 and not self.view["modal"]
         while time.monotonic() - start < 2:
             self.send("frame")
-            if "done" in self.view["buttons"]:
+            assert not self.view["modal"]
+            if self.view["completed"] == operation:
+                assert not self.view["pending"] and not self.view["cables"]
                 return round((time.monotonic() - start) * 1000, 2)
         raise AssertionError(self.view)
+
+    def remove(self, paired=False):
+        start = time.monotonic()
+        self.button("remove_pair" if paired else "remove")
+        return self.finish(start)
 
 
 def run_test(stack, mode):
@@ -92,6 +111,7 @@ def run_test(stack, mode):
         d = Panel(start, screen, env, root / f.REMOTE)
         assert not d.view["owned"] and not d.view["patching"]
         d.enable()
+        assert not d.view["stereo"]
         return d
 
     if mode == "failure":
@@ -107,29 +127,25 @@ def run_test(stack, mode):
         assert d.view["wire"] is not None, d.view["buttons"]
 
     def create(n, shot=False):
-        d.drag(*coords(), shot)
-        if n == 2:
-            d.button("stereo")
-        if shot:
-            d.send("frame")
-            d.capture("preview")
-        ms = d.apply()
+        d.pairing(n == 2)
+        seq = d.view["submitted"]
+        start = d.drag(*coords(), "preview" if shot else None, pair[:n])
+        assert d.view["submitted"] == seq + 1
+        ms = d.finish(start)
         assert len(d.view["owned"]) == n and all(
-            "Temporary" in l for l in d.view["lines"]
-        ), d.view["lines"]
+            "Temporary" in l for l in d.view["result"]
+        ), d.view["result"]
         assert set(check(pair[:n])) == set(d.view["owned"])
         audit(*("+" * n))
         if shot:
             d.capture("created")
-        d.button("done")
         return ms
 
     if mode in ("pause", "pause-loss"):
         from concurrent.futures import ThreadPoolExecutor
 
-        d.drag(*coords())
         server.send_signal(signal.SIGSTOP)
-        d.button("apply")
+        d.drag(*coords(), expected=pair[:1])
         time.sleep(0.1)
         d.send("frame")
         assert d.view["pending"] and d.view["operation"] == 1
@@ -156,9 +172,9 @@ def run_test(stack, mode):
         assert (
             not d.view["pending"]
             and d.view["operation"] == 1
-            and len(d.view["lines"]) == 1
+            and len(d.view["result"]) == 1
         )
-        assert "Temporary" in d.view["lines"][0] and d.view["links"] == 17
+        assert "Temporary" in d.view["result"][0] and d.view["links"] == 17
         assert (mode == "pause-loss") == ("Disconnected" in d.view["phase"])
         print(
             mode,
@@ -167,9 +183,8 @@ def run_test(stack, mode):
             "revision delta",
             d.view["revision"] - rev,
             d.view["phase"],
-            d.view["lines"],
+            d.view["result"],
         )
-        d.button("done")
         for _ in range(3):
             d.send("frame")
             assert d.view["operation"] == 0
@@ -181,13 +196,16 @@ def run_test(stack, mode):
         print("PASS", mode)
         return
     if mode == "loss":
-        d.drag(*coords())
         server.send_signal(signal.SIGSTOP)
-        d.button("apply")
+        d.drag(*coords(), expected=pair[:1])
         time.sleep(0.1)
         d.send("frame")
         assert d.view["pending"] and d.view["links"] == 16 and not d.view["owned"]
+        assert d.view["cables"] == 1
         d.capture("pending")
+        d.drag(d.point(src, 362, 86), d.point(dst, 0, 86))
+        assert d.view["submitted"] == 1 and "pending" in d.view["notice"]
+
         server.kill()
         server.wait(2)
         time.sleep(0.15)
@@ -197,9 +215,9 @@ def run_test(stack, mode):
             and not d.view["patching"]
             and not d.view["owned"]
         )
-        assert not d.view["pending"] and "unknown" in d.view["lines"][0]
+        assert not d.view["pending"] and "unknown" in d.view["result"][0]
+        assert not d.view["notice"] and "details" in d.view["buttons"]
         d.capture("unknown")
-        d.button("done")
         d.close()
         print("PASS loss", d.view["phase"])
         return
@@ -207,51 +225,77 @@ def run_test(stack, mode):
         a, b = coords()
         d.button("mode")
         d.drag(a, b)
-        assert not d.view["patching"] and "apply" not in d.view["buttons"]
+        assert not d.view["patching"] and not d.view["submitted"]
         d.enable()
-        d.drag(a, d.point(ids["recorder_sink"], 362, 62))
-        assert "apply" not in d.view["buttons"]
-        d.button("cancel")
-        d.drag(a, d.point(src, 0, 62))
-        assert "apply" not in d.view["buttons"]
-        d.capture("feedback")
-        d.button("cancel")
+        for end, reason, name in [
+            (d.point(dst, 362, 62), "direction", "direction"),
+            (d.point(src, 0, 62), "feedback", "feedback"),
+        ]:
+            d.pointer("down", a)
+            d.pointer("move", end)
+            assert reason in d.view["invalid"] and not d.view["preview"], d.view
+            d.capture(name)
+            d.pointer("up", end)
+            assert reason in d.view["notice"] and not d.view["modal"]
+        d.drag(a, (60, 700))
+        assert not d.view["notice"] and not d.view["submitted"]
+        d.pointer("down", a)
+        d.pointer("move", b)
+        d.send("escape")
+        d.pointer("up", b)
+        assert not d.view["submitted"]
         d.pointer("down", a)
         cmd("t")
         time.sleep(0.1)
         d.pointer("up", b)
         d.send("frame")
-        assert "apply" not in d.view["buttons"]
+        assert not d.view["submitted"] and "changed" in d.view["notice"]
         d.capture("stale")
-        d.button("cancel")
         audit()
         check()
         d.resize(2560, 1440)
         d.send("fit")
-        d.drag(*coords())
-        d.button("stereo")
-        d.send("frame")
+        d.pairing(True)
+        a, b = coords()
+        d.pointer("down", a)
+        d.pointer("move", b)
         d.capture("desktop")
-        d.button("cancel")
+        d.send("escape")
+        d.pointer("up", b)
+        assert not d.view["submitted"]
         d.resize(3840, 2160)
         d.send("fit")
         create(2)
         inspect()
         assert d.view["wire"] in d.view["owned"]
         d.capture("large")
-        d.button("remove")
-        d.button("stereo")
-        d.apply()
-        audit("-", "-")
+        d.remove()
+        assert len(d.view["owned"]) == 1
+        d.capture("individual")
+        check(pair[1:])
+        audit("-")
+        d.send("escape")
+        d.send("frame")
+        a, b = d.point(src, 362, 86), d.point(dst, 0, 86)
+        d.click(tuple((x + y) / 2 for x, y in zip(a, b)))
+        d.send("frame")
+        d.remove()
+        audit("-")
+        d.send("escape")
+        d.send("frame")
+        # AUX output must remain single even when Stereo is on.
+        aux = ids["capture"]
+        route = (ports[aux, "capture_AUX0"], pair[0][1])
+        d.finish(d.drag(d.point(aux, 362, 62), coords()[1], "aux", [route]))
+        assert set(check([route])) == set(d.view["owned"])
+        run("pw-link", "-r", f.REMOTE, "-d", *map(str, route))
+        audit("+", "-")
     elif mode == "fanout":
         # Existing app0 FL already feeds Games. Add an unused input separately.
         app = ids["app0"]
         route = (ports[app, "monitor_FL"], ports[dst, "playback_FL"])
-        d.drag(d.point(app, 362, 62), d.point(dst, 0, 62))
-        assert "fanin" not in d.view["buttons"]
-        d.apply()
+        d.finish(d.drag(d.point(app, 362, 62), d.point(dst, 0, 62), expected=[route]))
         assert set(check([route])) == set(d.view["owned"])
-        d.button("done")
         run("pw-link", "-r", f.REMOTE, "-d", *map(str, route))
         check()
         audit("+", "-")
@@ -289,14 +333,10 @@ def run_test(stack, mode):
                 assert d.view["wire"] in d.view["owned"]
                 if shot:
                     d.capture("inspect")
-                d.button("remove")
-                if n == 2:
-                    d.button("stereo")
-                times.append((t, d.apply()))
+                times.append((t, d.remove(n == 2)))
                 assert not d.view["owned"] and all(
-                    "Removed" in l for l in d.view["lines"]
+                    "Removed" in l for l in d.view["result"]
                 )
-                d.button("done")
                 d.send("escape")
                 d.send("frame")
                 check()
@@ -305,21 +345,25 @@ def run_test(stack, mode):
         # Fan-out from an already connected app to an occupied input.
         target = ids["music_sink"]
         a, b = d.point(ids["app0"], 362, 62), d.point(target, 0, 62)
-        d.drag(a, b)
-        d.button("apply")  # disabled
-        check()
-        audit()
-        d.button("fanin")
-        d.capture("contributors")
-        d.apply()
         extra = (ports[ids["app0"], "monitor_FL"], ports[target, "playback_FL"])
+        d.pairing(False)
+        d.finish(d.drag(a, b, "contributors", [extra]))
         old = check([extra])
         assert set(old) == set(d.view["owned"])
-        d.button("done")
+        seq = d.view["submitted"]
         d.drag(a, b)
-        d.button("apply")  # duplicate
-        d.button("cancel")
+        assert d.view["submitted"] == seq and not d.view["notice"]
         audit("+")
+        # A third source on this same input must leave both earlier links intact.
+        app = ids["app2"]
+        third = (ports[app, "monitor_FL"], extra[1])
+        d.finish(d.drag(d.point(app, 362, 62), b, expected=[third]))
+        group = check([extra, third])
+        assert old.items() <= group.items() and set(group) == set(d.view["owned"])
+        d.capture("mix")
+        run("pw-link", "-r", f.REMOTE, "-d", *map(str, third))
+        audit("+", "-")
+        assert check([extra]) == old
         run("pw-link", "-r", f.REMOTE, "-d", *map(str, extra))
         run("pw-link", "-r", f.REMOTE, *map(str, extra))
         new = check([extra])
@@ -337,18 +381,23 @@ def run_test(stack, mode):
                 original = check(pair[:1])
                 time.sleep(0.1)
                 audit("+")
-            d.drag(*coords())
-            d.button("stereo")
-            d.apply()
-            print("server rejection", d.view["lines"])
-            assert "unknown input port" in d.view["lines"][1] and not d.view["owned"]
+            d.pairing(True)
+            a, b = (
+                (d.point(src, 362, 86), d.point(dst, 0, 86)) if existing else coords()
+            )
+            d.finish(d.drag(a, b, expected=pair))
+            d.capture("failure-notice")
+            d.button("details")
+            d.send("frame")
+            print("server rejection", d.view["result"])
+            assert "unknown input port" in d.view["result"][1] and not d.view["owned"]
             if existing:
                 assert check(pair[:1]) == original
                 audit()
                 run("pw-link", "-r", f.REMOTE, "-d", *map(str, pair[0]))
                 audit("-")
             else:
-                assert "Rolled back" in d.view["lines"][0]
+                assert "Rolled back" in d.view["result"][0]
                 audit("+", "-")
                 check()
                 d.capture("failed")
