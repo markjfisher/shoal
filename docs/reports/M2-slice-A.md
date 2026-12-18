@@ -1,6 +1,6 @@
 # M2 Slice A · Canvas selection and editing
 
-**18 December 2026 · Ready for owner review.** [Approved scope](../milestones/M2.md#a--canvas-contract) · [Run evidence](M2-slice-A/results.txt) · [Private fixture instructions](#owner-test)
+**Formally accepted after owner testing.** The owner confirmed marquee selection, middle pan, alignment, filters and guarded deletion. The following evidence records the 18 December run. [Approved scope](../milestones/M2.md#a--canvas-contract) · [Run evidence](M2-slice-A/results.txt) · [Private fixture instructions](#owner-test)
 
 Selections now include live nodes and observed connections. Layout editing works in read-only mode. Delete requires explicit temporary patching and an eligible selection. The M1 connection owns every temporary link it creates. Exiting or losing the connection releases those links. No persistence, service or other Slice B work has begun.
 
