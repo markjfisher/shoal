@@ -1,9 +1,15 @@
 # Shoal — project charter and development brief
 
-**Status:** M0 and M1 Slices 1 and 2 accepted. M1 Slice 3 functionally approved on the private fixture. The interaction refinement awaits final M1 owner acceptance. Stop before M2.
+**Status:** M0 and M1 accepted. [M2 specification](docs/milestones/M2.md) under review. Implementation awaits owner approval.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
+
+### Owner decisions at M1 acceptance · 18 December 2026
+
+- Preserve the accepted Hyprland interactions and visual treatment. With optional stereo enabled, show the second cable only over a compatible target. Deliberate cross-channel drops remain individual routes.
+- In M2, use middle drag for pan and left background drag for marquee selection. Unify selection of nodes and all visible connections, preserve modifier selection and group movement, and provide selection-aware menus, alignment and distribution with layout history.
+- Keyboard removal remains subject to patching and ownership checks. Selection grants no authority. Keep layout commands independent of routing.
 
 ### Owner decisions after discovery · 17 December 2026
 

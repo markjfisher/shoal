@@ -4,6 +4,8 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 proposal](docs/milestones/M2.md) is under review. The controls below describe M1.
+
 ## View your desktop graph
 
 From the repository root in your normal Wayland session, run
@@ -12,7 +14,7 @@ From the repository root in your normal Wayland session, run
 cargo run --locked --release --features gui -- --remote "$XDG_RUNTIME_DIR/pipewire-0" --gui
 ```
 
-Leave **Read only** selected on the desktop during M1 review. Use [the private fixture](#try-shoal-with-a-private-server) for patching. This command selects the usual desktop PipeWire socket explicitly. For a custom runtime, substitute the absolute socket path. No fixture, elevated privileges or changes to your running audio setup are needed. The optional GUI uses Wayland and OpenGL/EGL. The first build also compiles the windowing and graphics dependencies.
+Leave **Read only** selected on the desktop for inspection. Use [the private fixture](#try-shoal-with-a-private-server) for patching. This command selects the usual desktop PipeWire socket explicitly. For a custom runtime, substitute the absolute socket path. No fixture, elevated privileges or changes to your running audio setup are needed. The optional GUI uses Wayland and OpenGL/EGL. The first build also compiles the windowing and graphics dependencies.
 
 Hover over a node, port or device for full details. Inputs are on the left and outputs on the right. Round pins represent audio. Square pins carry a type label. Filled pins have observed links. Wire colour follows the output channel for active links. Other states have text labels. Device numbers refer to the strip at the bottom. If the server disconnects, Shoal dims the last confirmed view. Use **Retry** or **R** to reconnect to the same socket. Close the window normally to quit.
 
