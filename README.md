@@ -34,7 +34,7 @@ Hover over a node, port or device for full details. Inputs are on the left and o
 
 Hover or select to highlight related links. Below 83⅓% zoom, enlarge a node before targeting its ports. Search includes raw names, descriptions, channel labels and IDs. Use **Fit all** to find new arrivals outside the current view. Layout changes last until reconnect or exit. Layout undo and redo only affect node placement.
 
-See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/reports/M1-slice-1.md), [Slice 2 results](docs/reports/M1-slice-2.md) and [Slice 3 patching evidence](docs/reports/M1-slice-3.md).
+See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/reports/M1-slice-1.md), [Slice 2 results](docs/reports/M1-slice-2.md) and [current patching evidence](docs/reports/M1-refinement.md).
 
 ## Build and test
 
@@ -82,14 +82,16 @@ Stop the watch first, then press **Ctrl+C in terminal 1** to remove the server a
 
 Verify the window says **shoal-m0** and shows 16 links. The initial **Read only** button is at the upper right. Click it, check that the full socket path matches the starter output, then choose **Enable for this connection**.
 
-1. Drag **Games sink** output `monitor_FL` to **Recorder sink** input `playback_FL`. If the pins are too small, zoom in first. Esc cancels a drag.
-2. Select **Stereo pair**. Check FL to FL and FR to FR, then click **Connect**. Each leg has its own result. Expect 18 links and **Temporary · 2**. Click **Done**.
-3. Click the wire between the cards. If several wires are close, choose the specific link by ID and endpoints. Verify the state, serial and ownership. Another way to reach the link is to select its port and click **Inspect temporary link** in the inspector.
-4. Choose **Review disconnection**, check **Stereo pair**, then **Disconnect**. Verify 16 links and **Temporary · 0**. Leaving stereo unchecked removes only the selected link.
+**Releasing over a valid input connects immediately.** Drag an output to another input to add a destination, or drag a different output to the same input to add a contributor. Existing routes stay in place. Repeating the same route does nothing.
 
-Try dragging from a monitor to an input of the same sink. Shoal should refuse the feedback path. For a separate test of an actual second-leg failure see [the owner checklist](docs/reports/M1-slice-3.md#owner-review).
+1. With **Stereo** off, drag **Games sink** output `monitor_FL` to **Recorder sink** input `playback_FL`. Look for rings on the target and a dashed preview. Release and check for a solid wire and 17 links. Click the wire and choose **Disconnect this link** to return to 16.
+2. Turn **Stereo** on in the toolbar. Repeat the drag. Two dashed cables should join matching FL and FR ports. Release to create the pair and verify 18 links. Each wire has its own inspector and **Disconnect this link** action. **Disconnect FL + FR** is available when Stereo is on and the pair is unambiguous and owned.
+3. Try an AUX output with Stereo on. Only the individual cable should appear. Ambiguous, missing and non-matching channel labels keep the gesture single. If one leg already exists, drag the missing leg to complete the pair.
+4. Hover over another output or a feedback path. A red cross and brief reason indicate rejection. Drop on empty canvas or press Esc to cancel. No new link should appear.
 
-Clicking the mode button again returns to read-only and keeps any existing temporary links. They disappear when Shoal disconnects. Reconnecting starts read-only with no replay. Existing external links remain inspectable. Extra contributors to an occupied input require explicit confirmation. The server determines actual signal behaviour.
+Zoom in if the ports are too small. When several wires coincide, choose by ID and endpoints. A port’s inspector also lists its temporary links. The footer opens pending and failure details, including rollback results. See [owner testing](docs/reports/M1-refinement.md#owner-review) for a private failure test.
+
+Click the mode button again to return to read-only. Existing temporary links stay until disconnected or Shoal exits. Reconnecting starts read-only without replay. External links remain inspectable. PipeWire determines actual signal behaviour.
 
 ## Inventory CLI
 

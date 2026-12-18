@@ -1,0 +1,202 @@
++ cargo fmt --check
++ cargo clippy --locked --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
++ cargo test --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/main.rs (target/debug/deps/shoal-1f41b34805ee006d)
+
+running 10 tests
+test model::tests::child_before_parent_and_missing_channel ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
++ cargo build --locked
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
++ python -Bu tests/m0/check.py
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [4.028, 4.912, 3.584, 3.701, 3.27, 3.576, 4.252, 3.776, 3.689, 3.828]
+watch initial ms 3.003
+B3 cycle 1 ms [1.059, 0.899, 0.773, 0.467, 0.791]
+B3 cycle 2 ms [0.933, 0.781, 0.827, 0.444, 0.774]
+B3 cycle 3 ms [0.812, 0.944, 0.828, 0.495, 0.94]
+B3 cycle 4 ms [0.899, 0.948, 0.789, 0.537, 0.926]
+B3 cycle 5 ms [0.91, 0.823, 0.792, 0.432, 0.776]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 31 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 0.752 ms No such file or directory (os error 2)
+B5 silent 4011.361 ms timeout waiting for registry sync
+B5 terminated server 3.14 ms shoal: /tmp/shoal-kwqkm449/shoal-m0: PipeWire error on proxy 0 (-32): connection error
++ cargo clippy --locked --all-features --all-targets -- -D warnings
+    Checking shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
++ cargo test --locked --all-features
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s
+     Running unittests src/main.rs (target/debug/deps/shoal-88b6ebb403770846)
+
+running 21 tests
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::child_before_parent_and_missing_channel ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test feed::tests::paused_consumer_gets_one_wake_and_only_the_latest_status ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+test patch::worker::tests::automatic_pairing_requires_matching_unambiguous_audio_metadata ... ok
+test patch::worker::tests::reject_direction_midi_unknown_permissions_self_monitor_cycle_and_replacement ... ok
+test patch::worker::tests::busy_until_ack_and_late_observation_never_retries ... ok
+test patch::worker::tests::failed_compensation_keeps_residual_visible_until_observed_absent ... ok
+test patch::worker::tests::partial_removal_reports_remaining_leg_and_never_recreates ... ok
+test patch::worker::tests::stale_is_refused_but_fan_in_dispatches_without_confirmation ... ok
+test patch::worker::tests::stereo_needs_exact_unique_channels ... ok
+test workspace::tests::replacement_does_not_inherit_selection_drag_or_history ... ok
+test workspace::tests::adjacent_rows_have_separate_targets_and_disable_at_low_zoom ... ok
+test gui::canvas::tests::reused_node_and_reordered_ports_do_not_retarget_wires ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
++ cargo build --locked --features gui-qa
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.04s
++ python -Bu tests/m1/check.py
+cold ms [185.473, 152.356, 231.04, 151.983, 155.894, 152.854, 150.48, 154.265, 151.501, 153.422]
+overview 1 2
+detail 1 2
+arrival 1 7
+watch revision/ms [(4, 24.249), (7, 42.306), (8, 11.68), (9, 11.046), (10, 10.627)]
+watch revision/ms [(12, 11.302), (14, 30.862), (15, 18.759), (16, 9.484), (17, 9.523)]
+watch revision/ms [(19, 9.923), (21, 24.858), (22, 10.804), (23, 9.439), (24, 9.665)]
+watch revision/ms [(26, 9.836), (29, 39.667), (30, 24.482), (31, 9.469), (32, 9.728)]
+watch revision/ms [(34, 9.794), (36, 23.684), (37, 24.376), (38, 9.808), (39, 9.726)]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+incomplete ms 12.637
+incomplete 1 40
+hardware 1 43
+paused seconds 2.0001 worker revision delta 53 resume ms 10.139 loss False
+paused seconds 2.0001 worker revision delta 54 resume ms 13.468 loss True
+disconnected 1 150
+reconnect 2 ms 149.187
+disconnect ms 11.304
+reconnect 3 ms 146.256
+disconnect ms 11.807
+reconnect 4 ms 145.09
+[
+  {
+    "success": true
+  }
+]
+large 4 2
+silent established connection ms 4491.764
+missing socket ms 80.017
+syncing ms 79.149
+silent socket ms 4060.045
+PASS Counter({'optional SPA params': 178})
++ python -Bu tests/m1/patch.py
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+1 leg create/remove ms [(32.98, 110.79), (49.49, 96.6), (49.42, 95.02), (48.15, 94.62), (49.1, 95.29), (48.86, 94.48), (47.94, 96.5), (49.7, 94.86), (49.01, 94.72), (48.64, 94.48)]
+preview 4.541 34 [26] 29 62 [0.8770492076873779, 18.819580078125, 116.0]
+created 4.893 38 [26] 29 62 [0.8770492076873779, 18.819580078125, 116.0]
+inspect 5.2 38 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+2 leg create/remove ms [(52.5, 99.7), (64.85, 126.63), (64.25, 127.45), (64.39, 127.95), (64.7, 128.11), (63.37, 127.8), (64.31, 128.07), (64.33, 127.91), (63.94, 128.05), (64.41, 127.56)]
+contributors 9.308 95 [91] 94 32 [0.8770492076873779, 18.819580078125, 116.0]
+mix 9.808 99 [101] 104 32 [0.8770492076873779, 18.819580078125, 116.0]
+confirmed fan-in and fan-out, duplicate, external replacement {142: 396} {142: 416}
+PASS cycles Counter({'Client': 232, 'Port': 200, 'Node': 40, 'Link': 33})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+choice 1.298 9 [] None None [0.8770492076873779, 54.50390625, 116.0]
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+failure-notice 1.066 5 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Rolled back #142 · absent', 'Failed · link-factory: unknown input port 4294967294']
+failed 1.451 5 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+failure-notice 2.004 8 [26] 30 63 [0.8770492076873779, 54.50396728515625, 116.0]
+server rejection ['Already present · #143 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62', 'Failed · link-factory: unknown input port 4294967294']
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+[
+  {
+    "success": true
+  }
+]
+close 1.26 6 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+normal release ms 157.539
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+kill release ms 70.432
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+sever release ms 78.792
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+PASS lifetime Counter({'Client': 61, 'Port': 36, 'Node': 7, 'Link': 6})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+direction 1.221 2 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+feedback 1.512 2 [26] 29 None [0.8770492076873779, 54.50396728515625, 116.0]
+stale 2.02 3 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+desktop 2.865 3 [26] 29 62 [1.2459015846252441, -6.31201171875, 116.0]
+large 4.011 7 [] None None [1.9836065769195557, -127.944091796875, 116.0]
+individual 4.563 8 [] None None [1.9836065769195557, -127.944091796875, 116.0]
+aux 5.449 9 [14] 18 62 [1.9836065769195557, -127.944091796875, 116.0]
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pending 1.045 2 [26] 29 62 [0.8770492076873779, 54.50396728515625, 116.0]
+unknown 1.499 3 [26] 30 None [0.8770492076873779, 54.50396728515625, 156.0]
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pause ms 2018.1379540008493 revision delta 54 Live ['Temporary · #142 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62']
+PASS pause
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+pause-loss ms 2027.055188023951 revision delta 55 {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'} ['Temporary · #142 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62']
+PASS pause-loss
++ cargo build --locked --features gui
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.46s
++ cargo build --release --locked --features gui-qa
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 1.55s
++ python -Bu tests/m1/interactions.py check
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+no initial overlap
+overview 0.613 2 [] None None [0.8770492076873779, 18.819580078125, 116.0]
+desktop 1.273 2 [] None None [1.2459015846252441, -57.00390625, 116.0]
+large 2.045 2 [] None None [1.9836065769195557, -208.651123046875, 116.0]
+zoom 2.498 2 [] None None [2.304621934890747, -452.8023681640625, -10.87799072265625]
+pan 4.063 2 [] None None [1.9836065769195557, -158.651123046875, 146.0]
+max zoom anchor error 0.0001299266355007081
+group 4.718 2 [91, 101, 96] None None [1.9836065769195557, -208.651123046875, 116.0]
+arrival 5.502 7 [91, 101, 96] None None [0.8770492076873779, 18.819580078125, 116.0]
+restored 5.916 10 [91, 101, 96] None None [0.8770492076873779, 18.819580078125, 116.0]
+25 changes: largest position error 7.008705708676176e-06
+AUX0 18 to [72, 77]
+fanout 7.259 42 [] None 18 [0.8629032373428345, 34.0, 116.0]
+inspector 7.543 42 [26] 27 27 [0.8629032373428345, 34.0, 116.0]
+Games left 27 from [94, 19]
+search 7.89 42 [] None None [1.25, 173.09808349609375, 260.6666564941406]
+focused 8.157 42 [14] None None [1.25, 173.09808349609375, 461.5]
+distinct 100% port hits 87
+PASS check
++ python -Bu tests/m1/interactions.py baseline
+scene 22 87 16 [0.8770492076873779, 18.819580078125, 116.0] [1852.0, 856.0]
+benchmark 1.759 2 [] None None [1.9836065769195557, -208.651123046875, 116.0]
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.26639482198516 1224 24.5311250037048 26.17281099082902 28.74606696423143 0
+PASS baseline
++ python -Bu tests/m1/interactions.py dense
+scene 110 435 80 [0.17313911020755768, 31.00347900390625, 116.0] [1852.0, 856.0]
+dense 1.828 2 [] None None [0.39158564805984497, -181.0950927734375, 116.00006103515625]
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.22181434399681 1080 27.70539847551845 29.529088991694152 33.431057003326714 0
+PASS dense
++ cargo build --release --locked --features gui
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 1.36s
++ echo COMPLETE
+COMPLETE

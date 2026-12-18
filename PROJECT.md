@@ -1,6 +1,6 @@
 # Shoal — project charter and development brief
 
-**Status:** M0 and M1 Slices 1 and 2 accepted. M1 Slice 3 authorized for explicit temporary audio patching. Stop for owner review before M2.
+**Status:** M0 and M1 Slices 1 and 2 accepted. M1 Slice 3 functionally approved on the private fixture. The interaction refinement awaits final M1 owner acceptance. Stop before M2.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
@@ -13,6 +13,7 @@ These decisions qualify the original proposals and sequencing below. See [discov
 - Preserve the accepted custom egui canvas, smooth node movement, mouse-centred zoom, background pan, global text scaling, node and port highlighting with secondary rings, shaped audio and MIDI pins, wire underpasses, highlighted wires on top and inspector navigation.
 - Consider named viewport bookmarks, optional minimap/navigation and persisted camera state alongside M2 layout persistence. These UX requirements are outside M1.
 - M1 starts read-only. PipeWire alone confirms topology. Keep pending operations separate. M1 patching uses temporary connection-owned links and disconnects only those created by Shoal. Safe removal of explicitly selected external links remains deferred R02 functionality.
+- After explicit enablement, drop to patch without routine dialogs. Fan-in and fan-out preserve existing routes. Exact duplicate drops do nothing. Single ports are fundamental. The optional Stereo toggle starts off and pairs only unambiguous FL and FR metadata. Keep each link independently inspectable and removable.
 - Prefer independent PipeWire rack boundaries with compiled internal graphs, subject to testing. JACK and Carla remain fallbacks. Investigate per-rack process isolation before M3. Protect unrelated racks where possible. Failed rack ports may disappear temporarily if recovery is reliable.
 - Generic parameters are mandatory. Prefer floating native editors and defer embedding. Preserve typed MIDI visibility now. MIDI routing will be required later, with active MIDI processing deferred.
 - Judge replacement by functional chain equivalence. LV2 and LADSPA substitutes are acceptable, including for ZamComp. VST3 remains P1. Revisit LADSPA versus LV2 order at the first hosting milestone using complexity and actual coverage.
@@ -84,7 +85,7 @@ Use these IDs for acceptance criteria, issue tracking and design changes. Requir
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | R01 | Live system-wide PipeWire graph: discover nodes, ports, links, devices, direction, channel labels and updates. Represent physical hardware, applications, virtual sinks/sources, and Shoal-owned processing nodes together. | P0 |
-| R02 | Connect and disconnect valid output-to-input ports graphically; stereo pair operations, fan-out, explicit mixing/fan-in, and an inspectable connection status. No hidden duplicate or unintended links. | P0 |
+| R02 | Connect and disconnect individual ports graphically. Support optional stereo pairing, additive fan-in and fan-out, and inspectable connection status. No hidden duplicate or unintended links. | P0 |
 | R03 | Save routing intent, node positions and processing configurations; restore and reconcile managed links on restart, device reconnect or application arrival. Never silently remove unrelated links. | P0 |
 | R04 | Real-time audio processing: gain, mute, bypass, mixer and meters; support mono and stereo, flexible channel counts and stable channel mapping. Do not tie port identity to the number of currently connected channels. | P0 |
 | R05 | LADSPA and LV2 plugin hosting; discovery via standard and user-defined paths, format-aware scan, parameter editing, state/presets where supported, and readable failure diagnostics. | P0 |
