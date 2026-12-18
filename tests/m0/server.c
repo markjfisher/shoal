@@ -5,7 +5,7 @@
 #include <unistd.h>
 
 static struct pw_context *context;
-static struct pw_impl_node *temporary, *capture;
+static struct pw_impl_node *temporary, *capture, *partner, *collision;
 static int mark_physical(void *data, struct pw_impl_port *port)
 {
     return pw_impl_port_update_properties(
@@ -128,6 +128,20 @@ static void command(void *data, int fd, uint32_t mask)
             exit(1);
         break;
     }
+    case 'p':
+        partner = adapter("partner", "Audio/Sink", false);
+        break;
+    case 'P':
+        pw_impl_node_destroy(partner);
+        partner = NULL;
+        break;
+    case 'c':
+        collision = adapter("games_sink", "Audio/Sink", false);
+        break;
+    case 'C':
+        pw_impl_node_destroy(collision);
+        collision = NULL;
+        break;
     case '+':
         temporary = adapter("temporary", "Audio/Sink", false);
         break;
