@@ -86,17 +86,15 @@ def check(stack):
     assert session["uuid"] != json.loads(SOURCE.read_text())["uuid"]
     d = launch(False)
     d.button("sessions")
-    d.button("session_name")
-    d.send("text studio")
-    d.button("open_preview")
+    d.button("open")
+    d.button("open_studio")
     d.send("frame")
     d.capture("preview")
     assert not state.exists()
     d.button("open_layout")
     d.send("frame")
-    d.button("session_close")
     assert d.view["positions"][str(ids["app0"])] == [-42.0, 252.0]
-    d.button("sessions")
+    d.button("views")
     d.button("recall0")
     d.send("frame")
     equal(camera(d), (790, 300, 1.15))
@@ -116,7 +114,7 @@ def check(stack):
     assert moved[str(ids["games_sink"])] != [790.0, 252.0]
     for i, label in enumerate(["Mix", "Overview"]):
         d.send("fit" if i else "actual")
-        d.button("sessions")
+        d.button("views")
         d.button("bookmark_name")
         d.send("text " + label)
         d.button("bookmark")
@@ -167,7 +165,7 @@ def check(stack):
     d.resize(2560, 1440)
     equal(camera(d), last)
     for i, b in enumerate(saved["bookmarks"]):
-        d.button("sessions")
+        d.button("views")
         d.button("recall" + str(i))
         d.send("frame")
         equal(camera(d), (*b["view"]["center"], b["view"]["zoom"]))
@@ -175,7 +173,9 @@ def check(stack):
     for scale in (2, 1):
         sp.run(
             ["swaymsg", f"output HEADLESS-1 scale {scale}"],
-            env=screen, check=True, stdout=sp.DEVNULL,
+            env=screen,
+            check=True,
+            stdout=sp.DEVNULL,
         )
         time.sleep(0.4)
         d.send("frame")
@@ -259,19 +259,21 @@ def check(stack):
     close_request()
     d.capture("close")
     d.button("session_close")
-    assert d.proc.poll() is None
+    assert d.proc.poll() is None and not d.view["session"]["visible"], d.view["session"]
     close_request()
     d.button("discard_exit")
+    assert not d.view["session"]["visible"], d.view["session"]
     assert d.proc.wait(3) == 0
     assert json.loads(path.read_text()) == saved
     d = launch(False)
-    d.button("sessions")
+    d.send("new")
     d.button("session_name")
     d.send("text new-layout")
-    d.button("new")
-    d.button("session_close")
+    d.button("create")
+    d.send("frame")
     close_request()
     d.button("save_exit")
+    assert not d.view["session"]["visible"], d.view["session"]
     assert d.proc.wait(3) == 0
     created = json.loads((sessions / "new-layout.json").read_text())
     assert (
