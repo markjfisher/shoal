@@ -304,3 +304,44 @@ fn automatic_pairing_requires_matching_unambiguous_audio_metadata() {
     add(&mut inv, 11, port(1, "AUX1", Direction::Output));
     assert_eq!(legs(&inv, pair(&inv), true), 1);
 }
+
+#[test]
+fn arbitrary_batch_revalidates_ownership_and_stops_on_timeout_or_lost_authority() {
+    for fault in ["timeout", "lost", "none"] {
+        let mut t = Test::new();
+        let keys = [link(&mut t.inv, 0), link(&mut t.inv, 1)];
+        let g = graph(&t.inv);
+        for w in &g.wires {
+            t.worker
+                .owned
+                .insert(w.link.key, (Pair(w.from, w.to), Fake(w.link.key.id)));
+        }
+        let mut request = t.request(false, Some(keys[0]));
+        assert!(disconnect(&g, &keys, &HashSet::from([keys[0]])).is_err());
+        request.plan = disconnect(&g, &[keys[1], keys[0]], &HashSet::from(keys)).unwrap();
+        t.client.submit(request).unwrap();
+        assert!(t.tick().pending);
+        assert!(!t.worker.owned.contains_key(&keys[1]));
+        if fault == "timeout" {
+            t.timeout();
+            assert!(t.client.status().lines[1].contains("Unattempted"));
+        }
+        t.inv.remove(31);
+        t.tick();
+        if fault == "lost" {
+            t.worker.owned.remove(&keys[0]);
+        }
+        let s = t.tick();
+        if fault == "none" {
+            assert!(s.pending);
+            t.inv.remove(30);
+            assert!(!t.tick().pending);
+        } else {
+            assert!(s.failed && s.lines[1].contains("present"));
+            if fault == "timeout" {
+                assert!(t.worker.owned.contains_key(&keys[0]));
+            }
+        }
+        assert_eq!(t.calls, 0);
+    }
+}

@@ -28,6 +28,7 @@ pub struct Leg {
 pub struct Plan {
     pub legs: Vec<Leg>,
     pub remove: bool,
+    pub stereo: bool,
 }
 #[derive(Clone)]
 pub struct Request {
@@ -201,15 +202,54 @@ pub fn plan(
     Ok(Plan {
         legs,
         remove: remove.is_some(),
+        stereo,
+    })
+}
+/// Capture the exact reviewed links. Never derive companions from channel labels.
+pub fn disconnect(g: &Graph, keys: &[Token], owned: &HashSet<Token>) -> Result<Plan, String> {
+    if keys.is_empty() {
+        return Err("Select connections first".into());
+    }
+    let mut seen = HashSet::new();
+    let mut legs = Vec::new();
+    for &key in keys {
+        if !seen.insert(key) {
+            return Err("Repeated link".into());
+        }
+        let w = g
+            .wires
+            .iter()
+            .find(|w| w.link.key == key)
+            .ok_or("Selected link disappeared")?;
+        let one = plan(g, Pair(w.from, w.to), false, Some(key), owned)
+            .map_err(|e| format!("Link #{} · {e}", key.id))?;
+        legs.extend(one.legs);
+    }
+    Ok(Plan {
+        legs,
+        remove: true,
+        stereo: false,
     })
 }
 impl Plan {
     pub fn validate(&self, g: &Graph, owned: &HashSet<Token>) -> Result<(), String> {
-        let first = &self.legs[0];
+        if self.remove && !self.stereo {
+            let keys = self
+                .legs
+                .iter()
+                .filter_map(|l| l.existing)
+                .collect::<Vec<_>>();
+            return if disconnect(g, &keys, owned)? == *self {
+                Ok(())
+            } else {
+                Err("Selected connections changed".into())
+            };
+        }
+        let first = self.legs.first().ok_or("Empty plan")?;
         let now = plan(
             g,
             first.pair,
-            self.legs.len() == 2,
+            self.stereo,
             if self.remove { first.existing } else { None },
             owned,
         )?;

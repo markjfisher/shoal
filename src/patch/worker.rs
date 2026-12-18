@@ -165,7 +165,9 @@ impl<H: Creation> Worker<H> {
             };
             if let Err(msg) = valid {
                 job.failed = true;
-                job.lines.fill(format!("Refused · {msg}"));
+                for line in &mut job.lines {
+                    *line = format!("Refused · {msg} · {line}")
+                }
                 job.index = job.lines.len();
             }
             self.job = Some(job)
@@ -191,6 +193,17 @@ impl<H: Creation> Worker<H> {
             s.pending = !done;
             s.unknown = job.late && !done;
             s.lines = job.lines.clone();
+            if job.late && !done && job.request.plan.remove {
+                for (i, line) in s.lines.iter_mut().enumerate().skip(job.index) {
+                    let leg = &job.request.plan.legs[i];
+                    let state = if i == job.index && matches!(job.step, Step::Removing) {
+                        "Unknown"
+                    } else {
+                        "Unattempted"
+                    };
+                    *line = format!("{state} · #{} · {}", leg.existing.unwrap().id, leg.label);
+                }
+            }
             if let Some(reason) = &job.failure {
                 s.lines.push(reason.clone());
             }
@@ -270,7 +283,7 @@ impl<H: Creation> Job<H> {
                     if self.late {
                         return Err("Expired before dispatch".into());
                     }
-                    if plan.legs.len() == 2 {
+                    if plan.stereo {
                         super::stereo_pair(g, plan.legs[0].pair, plan.legs[1].pair)?;
                     }
                     for (j, l) in plan.legs.iter().enumerate() {
@@ -285,6 +298,17 @@ impl<H: Creation> Job<H> {
                             &owned.keys().copied().collect(),
                         )?;
                         let now = &current.legs[0];
+                        // A previous confirmed release can be a contributor to this input.
+                        if plan.remove && i > 0 {
+                            let mut expected = l.clone();
+                            expected.contributors.retain(|k| {
+                                !plan.legs[..i].iter().any(|done| done.existing == Some(*k))
+                            });
+                            if now != &expected {
+                                return Err("Selected endpoints or contributors changed".into());
+                            }
+                            continue;
+                        }
                         if j < i && l.existing.is_none() {
                             if now.contributors != l.contributors
                                 || !now.existing.is_some_and(|k| {
@@ -323,7 +347,7 @@ impl<H: Creation> Job<H> {
                         if self.invalidated {
                             return Err("Topology became incomplete during creation".into());
                         }
-                        if plan.legs.len() == 2 {
+                        if plan.stereo {
                             super::stereo_pair(g, plan.legs[0].pair, plan.legs[1].pair)?;
                         }
                         if i == 1 {
