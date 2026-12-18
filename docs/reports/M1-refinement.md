@@ -2,7 +2,9 @@
 
 18 December 2026 · [Updated specification](../milestones/M1.md#slice-3--safe-temporary-audio-links) · [Scored run](M1-refinement/results.txt) · [Original Slice 3 evidence](M1-slice-3.md)
 
-**Ready for final M1 owner review.** The owner approved the original Slice 3 functionality on the private fixture. This report covers the subsequent interaction changes. All routing tests used disposable PipeWire servers. The production graph was untouched. M2 has not started.
+**M1 formally accepted on 18 December 2026.** Owner testing on Hyprland confirmed navigation, zoom, highlighting, search, layout undo/redo, direct patching, optional stereo, independent channel removal and invalid-target feedback. Preserve the second preview cable only over compatible targets and single-cable cross-channel drops.
+
+The owner approved the original Slice 3 functionality on the private fixture. This report covers the subsequent interaction changes. All routing tests used disposable PipeWire servers. The production graph was untouched. M2 implementation remains gated on specification review.
 
 [![Three application outputs feeding the same Music input, with the other routes preserved](M1-refinement/mix.png)](M1-refinement/mix.png)
 
