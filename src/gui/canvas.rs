@@ -163,7 +163,17 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
             nav.input(ui, clip, graph);
         }
         nav.patch.feedback(ui, bottom);
-        if !nav.patch.has_feedback() && bottom.width() > 940. {
+        if live && !nav.patch.has_feedback() && !nav.ws.selected.is_empty() && bottom.width() > 840.
+        {
+            label(
+                &p,
+                bottom.center(),
+                Align2::CENTER_CENTER,
+                nav.counts(graph),
+                14.,
+                MINT,
+            );
+        } else if !nav.patch.has_feedback() && bottom.width() > 940. {
             for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
                 .iter()
                 .enumerate()
@@ -178,6 +188,18 @@ pub fn draw(ui: &mut Ui, view: &View, path: &Path, nav: &mut Navigation) -> bool
         }
         let mut scene = Scene::default();
         scene.paint(ui, body, graph, nav);
+        if let Some(r) = nav.marquee {
+            p.rect(
+                r,
+                2.,
+                MINT.gamma_multiply(0.12),
+                Stroke::new(1.5, MINT),
+                StrokeKind::Inside,
+            );
+        }
+        if live {
+            nav.context(ui, graph);
+        }
         #[cfg(feature = "gui-qa")]
         {
             nav.highlighted = scene.lit.iter().map(|(_, port)| port.id).collect();
@@ -211,6 +233,8 @@ struct Scene<'a> {
     hover: Option<Target>,
     active: Vec<Target>,
     cables: Vec<Token>,
+    frozen: Option<Vec<Token>>,
+    picked: std::collections::HashSet<Token>,
     lit: std::collections::HashSet<(Token, Token)>,
     selected: std::collections::HashSet<Token>,
     titles: HashMap<Token, String>,
@@ -228,13 +252,15 @@ fn channel_color(ch: Option<&str>) -> Color32 {
 impl<'a> Scene<'a> {
     fn paint(&mut self, ui: &mut Ui, body: Rect, graph: &'a Graph, nav: &Navigation) {
         self.hover = nav.hover;
+        self.frozen = nav.frozen_order();
+        self.picked.extend(nav.ws.selected.links());
         self.cables
-            .extend([nav.patch.wire, nav.patch.hovered].into_iter().flatten());
-        self.selected.clone_from(&nav.ws.selected);
-        if self.selected.len() > 1 {
+            .extend(nav.ws.selected.links().chain(nav.patch.hovered));
+        self.selected.extend(nav.ws.selected.nodes());
+        if !self.selected.is_empty() && nav.ws.port.is_none() {
             self.active
                 .extend(self.selected.iter().copied().map(Target::node));
-        } else if let Some(target) = nav.ws.focus {
+        } else if let Some(target) = nav.ws.focus() {
             self.active.push(target);
         }
         if let Some(target) = nav.hover {
@@ -289,7 +315,7 @@ impl<'a> Scene<'a> {
         }
         let mut cards = vec![];
         let mut colors = HashMap::new();
-        for card in &graph.cards {
+        for card in nav.ws.ordered(graph) {
             self.titles.insert(card.node.key, friendly(graph, card));
             let r = Rect::from_min_size(
                 nav.origin + Vec2::from(camera.screen(nav.ws.positions[&card.node.key])),
@@ -454,7 +480,11 @@ impl<'a> Scene<'a> {
                 )
             })
             .collect();
-        wires.sort_by_key(|(lit, _)| *lit);
+        if let Some(order) = &self.frozen {
+            wires.sort_by_key(|(_, w)| order.iter().position(|k| *k == w.link.key));
+        } else {
+            wires.sort_by_key(|(lit, _)| *lit);
+        }
         for (highlight, wire) in wires {
             if highlight {
                 self.lit.extend([wire.from, wire.to]);
@@ -495,7 +525,15 @@ impl<'a> Scene<'a> {
                 color
             };
             let points = super::patchbay::curve(a, b, s);
-            for (weight, ink) in [(6., BG), (if highlight { 3.8 } else { 2. }, color)] {
+            let selected = self.picked.contains(&wire.link.key);
+            let width = if selected {
+                4.8
+            } else if highlight {
+                3.8
+            } else {
+                2.
+            };
+            for (weight, ink) in [(if selected { 7.5 } else { 6. }, BG), (width, color)] {
                 p.add(epaint::CubicBezierShape::from_points_stroke(
                     points,
                     false,
@@ -884,5 +922,94 @@ mod tests {
             assert!(!output.shapes.is_empty());
             output.textures_delta.clear();
         }
+    }
+    #[test]
+    fn selection_snapshot_survives_additions_but_never_retargets_reused_ids() {
+        use crate::workspace::{Camera, Combine, Member};
+        let mut inv = Inventory::new(9);
+        add(&mut inv, 1, node());
+        add(&mut inv, 2, node());
+        add(&mut inv, 3, port(1, Direction::Output, 0));
+        add(&mut inv, 4, port(2, Direction::Input, 0));
+        let link = || Facts::Link {
+            output_node: 1,
+            output_port: 3,
+            input_node: 2,
+            input_port: 4,
+            state: Some("paused".into()),
+            error: None,
+        };
+        add(&mut inv, 5, link());
+        let mut nav = Navigation::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1600., 960.));
+        nav.sync(&project(&inv), 1, screen, true);
+        nav.ws.camera = Camera::default();
+        let a = inv.token(1);
+        let b = inv.token(2);
+        nav.ws.positions.insert(a, [50., 50.]);
+        nav.ws.positions.insert(b, [800., 50.]);
+        let ctx = Context::default();
+        let step = |nav: &mut Navigation, g: &Graph, rev, events| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                nav.sync(g, rev, screen, true);
+                nav.input(ui, screen, g);
+            })
+            .textures_delta
+            .clear();
+        };
+        let start = pos2(500., 120.);
+        let end = pos2(750., 220.);
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        for n in 0..25 {
+            let rev = n * 3 + 2;
+            let k = inv.token(5);
+            step(
+                &mut nav,
+                &project(&inv),
+                rev,
+                vec![press(start, true), Event::PointerMoved(end)],
+            );
+            assert_eq!(nav.wire(), Some(k));
+            add(&mut inv, 6, link());
+            step(&mut nav, &project(&inv), rev + 1, vec![press(end, false)]);
+            assert_eq!(nav.ws.selected.links().collect::<Vec<_>>(), [k]);
+            nav.ws.selected.combine([Member::Node(a)], Combine::Add);
+            inv.remove(6);
+            inv.remove(5);
+            add(&mut inv, 5, link());
+            step(&mut nav, &project(&inv), rev + 2, vec![]);
+            assert_ne!(inv.token(5), k);
+            assert_eq!(nav.ws.selected.primary(), Some(Member::Node(a)));
+            assert_eq!(nav.ws.selected.links().count(), 0);
+        }
+        let g = project(&inv);
+        let set = nav.ws.selected.clone();
+        step(
+            &mut nav,
+            &g,
+            100,
+            vec![
+                press(start, true),
+                Event::PointerMoved(end),
+                Event::WindowFocused(false),
+            ],
+        );
+        assert_eq!(nav.ws.selected, set);
+        assert!(nav.marquee.is_none());
+        nav.ws.positions.insert(b, [50., 50.]);
+        assert_eq!(nav.ws.hit(&g, [75., 60.]).unwrap().node, b);
+        nav.ws.raise(a);
+        assert_eq!(nav.ws.hit(&g, [75., 60.]).unwrap().node, a);
+        assert_eq!(nav.patch.sequence, 0);
     }
 }

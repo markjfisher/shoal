@@ -19,7 +19,7 @@ pub struct Patchbay {
     #[cfg(feature = "gui-qa")]
     pub completed: Status,
     pub drag: Option<(End, u64, Pos2)>,
-    pub wire: Option<Token>,
+    pub review: Option<(u64, Plan)>,
     pub hovered: Option<Token>,
     pub revision: u64,
     pub socket: String,
@@ -28,7 +28,7 @@ pub struct Patchbay {
     pub invalid: Option<(End, String)>,
     pub pending: Vec<Pair>,
     pub notice: Option<(String, f64)>,
-    pub hits: Vec<Token>,
+
     pub sequence: u64,
     outgoing: Option<Plan>,
     diagnostics: std::collections::VecDeque<Status>,
@@ -41,7 +41,7 @@ pub struct Patchbay {
 }
 impl Patchbay {
     pub fn busy(&self) -> bool {
-        self.enable_prompt || self.close || self.details || !self.hits.is_empty()
+        self.enable_prompt || self.close || self.details || self.review.is_some()
     }
     pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context) {
         #[cfg(feature = "gui-qa")]
@@ -83,22 +83,22 @@ impl Patchbay {
         self.revision = v.revision;
         if !matches!(v.phase, Phase::Live) {
             self.drag = None;
-            self.hits.clear();
+            self.review = None;
             self.enable_prompt = false;
-            self.wire = None;
+
             self.hovered = None;
             if matches!(v.phase, Phase::Disconnected(_)) {
                 self.enabled = false;
                 self.status.owned.clear();
             }
         }
-        if let Some(k) = self.wire
-            && !v
-                .graph
-                .as_ref()
-                .is_some_and(|g| g.wires.iter().any(|w| w.link.key == k))
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|(rev, _)| *rev != v.revision)
         {
-            self.wire = None
+            self.review = None;
+            self.warn(ctx, "Graph changed · review selection again".into());
         }
         if !self.closing
             && ctx.input(|i| i.viewport().close_requested())
@@ -108,7 +108,7 @@ impl Patchbay {
             self.close = true
         }
     }
-    fn clicked(&mut self, response: Response, _name: &str) -> bool {
+    pub fn clicked(&mut self, response: Response, _name: &str) -> bool {
         #[cfg(feature = "gui-qa")]
         self.buttons
             .insert(_name.into(), response.rect.center().into());
@@ -160,6 +160,7 @@ impl Patchbay {
         ctx.request_repaint_after(std::time::Duration::from_secs(3));
     }
     pub fn queue(&mut self, plan: Plan) {
+        self.notice = None;
         self.pending = plan
             .legs
             .iter()
@@ -217,6 +218,16 @@ impl Patchbay {
             || !self.diagnostics.is_empty()
     }
     pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: &Client) {
+        if self.busy() {
+            Modal::new(Id::unique("patch"))
+                .frame(Frame::new().fill(PANEL).inner_margin(20.))
+                .show(ctx, |ui| {
+                    ui.set_max_height((ctx.content_rect().height() - 80.).max(180.));
+                    ScrollArea::vertical()
+                        .max_height((ctx.content_rect().height() - 80.).max(180.))
+                        .show(ui, |ui| self.content(ui, v));
+                });
+        }
         if let Some(plan) = self.outgoing.take() {
             self.sequence += 1;
             let request = Request {
@@ -233,17 +244,6 @@ impl Patchbay {
             }
             ctx.request_repaint();
         }
-        if !self.busy() {
-            return;
-        }
-        Modal::new(Id::unique("patch"))
-            .frame(Frame::new().fill(PANEL).inner_margin(20.))
-            .show(ctx, |ui| {
-                ui.set_max_height((ctx.content_rect().height() - 80.).max(180.));
-                ScrollArea::vertical()
-                    .max_height((ctx.content_rect().height() - 80.).max(180.))
-                    .show(ui, |ui| self.content(ui, v));
-            });
     }
     fn content(&mut self, ui: &mut Ui, v: &View) {
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
@@ -296,31 +296,36 @@ impl Patchbay {
                 self.diagnostics.clear();
                 self.details = false;
             }
-        } else if let Some(g) = v.graph.as_deref() {
-            if !self.hits.is_empty() {
-                ui.heading("Choose a connection");
-                for k in self.hits.clone() {
-                    if let Some(w) = g.wires.iter().find(|w| w.link.key == k)
-                        && ui
-                            .button(format!(
-                                "#{}   {} to {}",
-                                k.id,
-                                patch::describe(g, w.from, true),
-                                patch::describe(g, w.to, false)
-                            ))
-                            .clicked()
-                    {
-                        self.wire = Some(k);
-                        self.hits.clear();
-                    }
-                }
+        } else if let Some((rev, plan)) = self.review.clone() {
+            ui.heading(format!("Disconnect {} temporary links?", plan.legs.len()));
+            for l in &plan.legs {
+                ui.label(format!("#{}   {}", l.existing.unwrap().id, l.label));
             }
-            if self.clicked(ui.button("Cancel"), "cancel") || escape {
-                self.hits.clear()
+            ui.label("Links are removed one at a time. A failure stops the remaining removals.");
+            if escape || self.clicked(ui.button("Cancel"), "cancel") {
+                self.review = None;
+            } else if self.clicked(ui.button("Disconnect selected links"), "confirm") {
+                self.review = None;
+                if self.enabled
+                    && !self.status.pending
+                    && rev == v.revision
+                    && matches!(v.phase, Phase::Live)
+                    && v.graph
+                        .as_ref()
+                        .is_some_and(|g| plan.validate(g, &self.status.owned).is_ok())
+                {
+                    self.queue(plan);
+                } else {
+                    self.warn(ui.ctx(), "Selection changed · nothing submitted".into());
+                }
+                ui.ctx().request_repaint();
             }
         }
     }
-    pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token) {
+    pub fn available(&self) -> bool {
+        self.enabled && !self.status.pending && self.outgoing.is_none() && !self.busy()
+    }
+    pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token, single: bool) {
         let Some(w) = g.wires.iter().find(|w| w.link.key == key) else {
             return;
         };
@@ -340,6 +345,12 @@ impl Patchbay {
         ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         if self.status.owned.contains(&key) {
             ui.colored_label(MINT, LIFE);
+            if !single {
+                ui.label(
+                    "Multiple items selected. Use the selection menu or select this link alone.",
+                );
+                return;
+            }
             let pair = Pair(w.from, w.to);
             for stereo in [false, true] {
                 if stereo && !self.stereo {
@@ -350,7 +361,7 @@ impl Patchbay {
                     continue;
                 }
                 let r = ui.add_enabled(
-                    self.enabled && !self.status.pending,
+                    self.available(),
                     Button::new(if stereo {
                         "Disconnect FL + FR"
                     } else {

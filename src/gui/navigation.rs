@@ -3,9 +3,16 @@ use super::canvas::{DIM, MINT, PANEL, TEXT};
 use crate::{
     graph::{Card, Graph, Item},
     model::{Facts, Token},
-    workspace::{Target, Workspace, friendly},
+    workspace::{
+        Arrange, Combine, Member, Selection, Target, Workspace, friendly,
+        geometry::{Bounds, SceneGeometry},
+    },
 };
 use eframe::egui::*;
+mod gestures;
+mod menu;
+use gestures::Press;
+use menu::Menu;
 
 #[derive(Default)]
 pub struct Navigation {
@@ -24,14 +31,16 @@ pub struct Navigation {
     revision: Option<u64>,
     focus_search: bool,
     pending_center: Option<Target>,
-    button: Option<PointerButton>,
-    pressed_target: Option<Target>,
-    pressed_revision: u64,
+    press: Option<Press>,
+    menu: Option<Menu>,
+    canvas_focus: bool,
+    pub marquee: Option<Rect>,
 }
 
 impl Navigation {
     pub fn resize(&mut self, graph: &Graph, size: Vec2) {
         if self.viewport != size {
+            self.cancel_press();
             if !self.manual_camera {
                 self.ws.fit(graph, self.size);
             }
@@ -45,18 +54,24 @@ impl Navigation {
             (body.height() - 76. - if graph.devices.is_empty() { 0. } else { 46. }).max(1.),
         ];
         if !live {
-            self.ws.cancel();
+            self.cancel_press();
+            self.menu = None;
             self.hover = None;
-            self.button = None;
         }
         if self.revision != Some(revision) {
+            self.cancel_stale(graph);
+            self.menu = None;
             self.ws.sync(graph, self.size);
+            self.check_geometry(graph);
+            if self.ws.selected.is_empty() && self.ws.port.is_none() {
+                self.inspector = false;
+            }
             self.revision = Some(revision);
         }
     }
 
     pub fn area(&self, body: Rect) -> Rect {
-        if self.search || self.inspector || self.patch.wire.is_some() {
+        if self.search || self.inspector {
             body.with_max_x(body.right() - (body.width() * 0.4).min(346.))
         } else {
             body
@@ -69,9 +84,8 @@ impl Navigation {
         }
     }
     fn clear(&mut self) {
-        self.patch.wire = None;
-        self.ws.selected.clear();
-        self.ws.focus = None;
+        self.ws.selected = Selection::default();
+        self.ws.port = None;
         self.inspector = false;
     }
     pub fn toolbar(&mut self, ui: &mut Ui, top: Rect, graph: &Graph) {
@@ -86,7 +100,10 @@ impl Navigation {
         let search = controls
             .selectable_label(self.search, "Search")
             .on_hover_text("Search nodes and ports   Ctrl+F");
-        let open = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
+        let open = self.press.is_none()
+            && self.menu.is_none()
+            && !self.patch.busy()
+            && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
         if search.clicked() || open {
             self.search = open || !self.search;
             self.focus_search = self.search;
@@ -185,7 +202,6 @@ impl Navigation {
                 self.search = false;
             } else {
                 self.inspector = false;
-                self.patch.wire = None;
             }
             return;
         }
@@ -224,15 +240,14 @@ impl Navigation {
                     }
                 }
             });
-        } else if let Some(k) = self.patch.wire {
-            self.patch.wire_details(ui, graph, k);
-        } else if let Some(target) = self.ws.focus
+        } else if let Some(k) = self.wire() {
+            let single =
+                self.ws.selected.nodes().next().is_none() && self.ws.selected.links().count() == 1;
+            self.patch.wire_details(ui, graph, k, single);
+        } else if let Some(target) = self.ws.focus()
             && let Some(card) = graph.cards.iter().find(|c| c.node.key == target.node)
         {
             ScrollArea::vertical().id_salt(target.node).show(ui, |ui| {
-                if self.ws.selected.len() > 1 {
-                    ui.label(format!("{} nodes selected", self.ws.selected.len()));
-                }
                 ui.label(RichText::new(friendly(graph, card)).size(19.).color(TEXT));
                 if ui.button("Centre node").clicked() {
                     jump = Some(target);
@@ -293,12 +308,11 @@ impl Navigation {
                             port: Some(end.1),
                         });
                     }
-                    if self.patch.status.owned.contains(&wire.link.key)
-                        && ui
-                            .button(format!("Inspect temporary link #{}", wire.link.key.id))
-                            .clicked()
+                    if ui
+                        .button(format!("Inspect link #{}", wire.link.key.id))
+                        .clicked()
                     {
-                        self.patch.wire = Some(wire.link.key);
+                        self.pick(Member::Link(wire.link.key), false);
                     }
                     count += 1;
                 }
@@ -312,7 +326,6 @@ impl Navigation {
         if let Some(target) = jump {
             self.search = false;
             self.inspector = true;
-            self.patch.wire = None;
             self.pending_center = Some(target);
             ui.ctx().request_repaint();
         }
@@ -322,173 +335,25 @@ impl Navigation {
         if let Some(target) = self.pending_center.take() {
             self.focus(graph, target);
         }
-        if self.patch.busy() {
+        if self.patch.busy() || self.menu.is_some() {
+            if ui.input(|i| i.events.contains(&Event::WindowFocused(false))) {
+                self.canvas_focus = false;
+            }
+
             self.hover = None;
             self.patch.hovered = None;
             return;
         }
-        let events = ui.input(|i| i.events.clone());
-        for event in events {
-            match event {
-                Event::Key {
-                    key: Key::Escape,
-                    pressed: true,
-                    ..
-                } => {
-                    if self.patch.drag.take().is_some() {
-                        self.button = None
-                    } else if self.ws.dragging() {
-                        self.ws.cancel();
-                        self.button = None;
-                    } else if self.search {
-                        self.search = false;
-                    } else {
-                        self.clear();
-                    }
-                }
-                Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    repeat: false,
-                    ..
-                } if !self.search => match key {
-                    Key::Z if modifiers.command && modifiers.shift => self.ws.redo(),
-                    Key::Z if modifiers.command => self.ws.undo(),
-                    Key::Y if modifiers.command => self.ws.redo(),
-                    Key::F if !modifiers.command => {
-                        self.manual_camera = false;
-                        self.ws.fit(graph, self.size)
-                    }
-                    Key::Home => {
-                        self.manual_camera = false;
-                        self.ws.reset(graph, self.size)
-                    }
-                    Key::Num1 => {
-                        self.manual_camera = true;
-                        self.ws.zoom_center(1., self.size)
-                    }
-                    Key::Enter if let Some(t) = self.ws.focus => self.focus(graph, t),
-                    _ => {}
-                },
-                Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: true,
-                    modifiers,
-                } if clip.contains(pos) && self.button.is_none() => {
-                    let at = (pos - self.origin).into();
-                    let hit = self.ws.hit(graph, at);
-                    if button == PointerButton::Middle
-                        || (button == PointerButton::Primary
-                            && (hit.is_none() || ui.input(|i| i.key_down(Key::Space))))
-                    {
-                        self.manual_camera = true;
-                        self.ws.pan_start(at);
-                    } else if button == PointerButton::Primary
-                        && let Some(t) = hit
-                    {
-                        self.patch.wire = None;
-                        if self.patch.enabled
-                            && let Some(k) = t.port
-                        {
-                            self.patch.notice = None;
-                            self.patch.drag = Some(((t.node, k), self.patch.revision, pos));
-                        }
-                        let multi = modifiers.shift || modifiers.command;
-                        if !multi && t.port.is_none() && self.ws.selected.contains(&t.node) {
-                            self.ws.focus = Some(t);
-                        } else {
-                            self.ws.select(t, multi);
-                        }
-                        if t.port.is_none() && self.ws.selected.contains(&t.node) {
-                            self.ws.move_start(at);
-                        }
-                    } else {
-                        continue;
-                    }
-                    self.pressed_revision = self.patch.revision;
-                    self.pressed_target = hit;
-                    self.button = Some(button);
-                }
-                Event::PointerMoved(pos) => self.ws.motion((pos - self.origin).into()),
-                Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: false,
-                    modifiers,
-                } if self.button == Some(button) => {
-                    self.button = None;
-                    let at = (pos - self.origin).into();
-                    self.ws.motion(at);
-                    self.ws.release();
-                    if let Some((start, rev, origin)) = self.patch.drag.take()
-                        && origin.distance(pos) > 5.
-                    {
-                        if clip.contains(pos)
-                            && let Some(t) = self.ws.hit(graph, at)
-                            && let Some(port) = t.port
-                        {
-                            match self.patch.candidate(
-                                graph,
-                                crate::patch::Pair(start, (t.node, port)),
-                                rev,
-                            ) {
-                                Ok(Some(plan)) => self.patch.queue(plan),
-                                Ok(None) => {}
-                                Err(reason) => self.patch.warn(ui.ctx(), reason),
-                            }
-                        }
-                        continue;
-                    }
-                    if button == PointerButton::Primary
-                        && ui.input(|i| i.pointer.primary_clicked())
-                        && clip.contains(pos)
-                        && self.pressed_target == self.ws.hit(graph, at)
-                    {
-                        if let Some(t) = self.ws.hit(graph, at) {
-                            if !modifiers.shift && !modifiers.command {
-                                self.ws.select(t, false);
-                                let opening = !self.inspector && !self.search;
-                                self.inspector = true;
-                                self.search = false;
-                                if (opening && pos.x > self.area(clip).right())
-                                    || ui.input(|i| i.pointer.button_double_clicked(button))
-                                {
-                                    self.pending_center = Some(t);
-                                }
-                            }
-                        } else {
-                            self.clear();
-                            if self.pressed_revision != self.patch.revision {
-                                continue;
-                            }
-                            let hits = self.wires_at(graph, pos);
-                            if hits.len() == 1 {
-                                self.patch.wire = Some(hits[0]);
-                            } else {
-                                self.patch.hits = hits;
-                            }
-                        }
-                        ui.ctx().request_repaint();
-                    }
-                }
-                Event::WindowFocused(false) => {
-                    self.patch.drag = None;
-                    self.ws.cancel();
-                    self.button = None;
-                }
-                Event::MouseWheel { unit, delta, .. } => {
-                    let units = match unit {
-                        MouseWheelUnit::Point => delta.y / 220.,
-                        MouseWheelUnit::Line => delta.y * 0.15,
-                        MouseWheelUnit::Page => delta.y,
-                    };
-                    self.zoom(ui, clip, units.exp());
-                }
-                Event::Zoom(factor) => self.zoom(ui, clip, factor),
-                _ => {}
-            }
+        self.events(ui, clip, graph);
+        if std::mem::take(&mut self.ws.stale_history) {
+            self.patch
+                .warn(ui.ctx(), "Layout edit skipped · a node disappeared".into());
+        }
+        if self.marquee.is_some() {
+            self.hover = None;
+            self.patch.hovered = None;
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            return;
         }
         self.hover = ui
             .input(|i| i.pointer.hover_pos())
@@ -531,7 +396,7 @@ impl Navigation {
     }
 
     fn zoom(&mut self, ui: &Ui, clip: Rect, factor: f32) {
-        if !self.ws.dragging()
+        if self.press.is_none()
             && let Some(p) = ui.input(|i| i.pointer.hover_pos())
             && clip.contains(p)
         {

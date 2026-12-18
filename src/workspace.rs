@@ -4,6 +4,9 @@ use crate::graph::{CARD_WIDTH, Card, FIRST_PIN, Graph, ROW_STEP, height};
 use crate::model::{Facts, Token};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+pub mod geometry;
+mod selection;
+pub use selection::*;
 pub type Point = [f32; 2];
 type Positions = HashMap<Token, Point>;
 pub const MIN_PIN_SCALE: f32 = 20. / ROW_STEP;
@@ -63,8 +66,10 @@ enum Gesture {
 pub struct Workspace {
     pub camera: Camera,
     pub positions: Positions,
-    pub selected: HashSet<Token>,
-    pub focus: Option<Target>,
+    pub selected: Selection,
+    pub port: Option<Target>,
+    pub stale_history: bool,
+    raised: Vec<Token>,
     pub headings: Vec<(f32, String)>,
     gesture: Option<Gesture>,
     undo: VecDeque<Move>,
@@ -101,21 +106,24 @@ impl Workspace {
             return;
         }
         let live: HashSet<_> = graph.cards.iter().map(|c| c.node.key).collect();
-        if self.selected.iter().any(|k| !live.contains(k)) {
+        if matches!(&self.gesture,Some(Gesture::Move{before,..}) if before.keys().any(|k|!live.contains(k)))
+        {
             self.cancel();
         }
-        self.selected.retain(|k| live.contains(k));
-        if let Some(focus) = self.focus
-            && !graph.cards.iter().any(|c| {
-                c.node.key == focus.node
-                    && focus
-                        .port
-                        .is_none_or(|k| c.inputs.iter().chain(&c.outputs).any(|p| p.key == k))
+        self.raised.retain(|k| live.contains(k));
+        self.selected.retain(|m| match m {
+            Member::Node(k) => live.contains(&k),
+            Member::Link(k) => graph.wires.iter().any(|w| w.link.key == k),
+        });
+        self.port = self.port.filter(|t| {
+            graph.cards.iter().any(|c| {
+                c.node.key == t.node
+                    && c.inputs
+                        .iter()
+                        .chain(&c.outputs)
+                        .any(|p| Some(p.key) == t.port)
             })
-        {
-            self.selected.remove(&focus.node);
-            self.focus = self.selected.iter().copied().next().map(Target::node);
-        }
+        });
         let original = self.positions.len();
         self.positions.retain(|k, _| live.contains(k));
         if original != self.positions.len() || self.positions.len() != live.len() {
@@ -204,22 +212,27 @@ impl Workspace {
         };
     }
 
+    pub fn focus(&self) -> Option<Target> {
+        self.port.or_else(|| match self.selected.primary() {
+            Some(Member::Node(k)) => Some(Target::node(k)),
+            _ => None,
+        })
+    }
     pub fn select(&mut self, t: Target, extend: bool) {
-        if !extend {
-            self.selected.clear();
-        }
-        if extend && !self.selected.insert(t.node) {
-            self.selected.remove(&t.node);
-            self.focus = self.selected.iter().next().copied().map(Target::node);
-        } else {
-            self.selected.insert(t.node);
-            self.focus = Some(t);
-        }
+        self.port = t.port.map(|_| t);
+        self.selected.combine(
+            [Member::Node(t.node)],
+            if extend {
+                Combine::Toggle
+            } else {
+                Combine::Replace
+            },
+        );
     }
 
     pub fn hit(&self, graph: &Graph, screen: Point) -> Option<Target> {
         let [x, y] = self.camera.world(screen);
-        for card in graph.cards.iter().rev() {
+        for card in self.ordered(graph).into_iter().rev() {
             let node = card.node.key;
             let [left, top] = self.positions[&node];
             let (dx, dy) = (x - left, y - top);
@@ -256,8 +269,8 @@ impl Workspace {
     pub fn move_start(&mut self, origin: Point) {
         let before = self
             .selected
-            .iter()
-            .map(|k| (*k, self.positions[k]))
+            .nodes()
+            .map(|k| (k, self.positions[&k]))
             .collect();
         self.gesture = Some(Gesture::Move { origin, before });
     }
@@ -299,7 +312,8 @@ impl Workspace {
             self.remember(before);
         }
     }
-    fn remember(&mut self, before: Positions) {
+    fn remember(&mut self, mut before: Positions) {
+        before.retain(|k, v| self.positions.get(k).is_some_and(|p| p != v));
         let after = before.keys().map(|k| (*k, self.positions[k])).collect();
         if before == after {
             return;
@@ -321,6 +335,10 @@ impl Workspace {
         self.cancel();
         if let Some(m) = self.undo.pop_back() {
             self.headings.clear();
+            if m.before.keys().any(|k| !self.positions.contains_key(k)) {
+                self.stale_history = true;
+                return;
+            }
             self.apply(&m.before);
             self.redo.push(m);
         }
@@ -329,6 +347,10 @@ impl Workspace {
         self.cancel();
         if let Some(m) = self.redo.pop() {
             self.headings.clear();
+            if m.after.keys().any(|k| !self.positions.contains_key(k)) {
+                self.stale_history = true;
+                return;
+            }
             self.apply(&m.after);
             self.undo.push_back(m);
         }
@@ -434,7 +456,7 @@ mod tests {
         inv.remove(2);
         let replacement = node(&mut inv, 2);
         ws.sync(&snapshot(&inv), SIZE);
-        assert!(!ws.dragging() && ws.selected.is_empty() && ws.focus.is_none());
+        assert!(!ws.dragging() && ws.selected.is_empty() && ws.focus().is_none());
         let new = ws.positions[&replacement];
         assert!((first[0] - new[0]).abs() >= CARD_WIDTH || (first[1] - new[1]).abs() >= 60.);
         ws.undo();
@@ -488,5 +510,138 @@ mod tests {
             ws.hit(&graph, ws.camera.screen([x + 1., y + FIRST_PIN])),
             Some(Target::node(n))
         );
+    }
+
+    #[test]
+    fn marquee_visible_segments_order_and_identity() {
+        use Member::*;
+        use geometry::{Bounds, SceneGeometry};
+        let mut inv = Inventory::new(1);
+        let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(|id| inv.announce(id));
+        for scale in [0.5, 1., 2.] {
+            let pt = |x: f32, y: f32| [x * scale, y * scale];
+            let rect = |x, y, u, v| Bounds(pt(x, y), pt(u, v));
+            let path = vec![pt(0., 0.), pt(50., 50.), pt(100., 0.)];
+            let scene = SceneGeometry {
+                nodes: vec![
+                    (Node(d), rect(40., 40., 60., 60.)),
+                    (Node(e), rect(40., 40., 60., 60.)),
+                ],
+                wires: vec![
+                    (Link(a), path.clone()),
+                    (Link(b), path),
+                    (Link(c), vec![pt(0., 50.), pt(50., 0.)]),
+                ],
+                radius: scale,
+            };
+            assert!(scene.hits(rect(3., 34., 5., 36.)).is_empty());
+            assert_eq!(scene.hits(rect(45., 45., 55., 55.)), [Node(e)]);
+            assert_eq!(
+                scene.hits(rect(24., 24., 26., 26.)),
+                [Link(a), Link(b), Link(c)]
+            );
+            assert_eq!(scene.hits(rect(10., 10., 13., 13.)), [Link(a), Link(b)]);
+            let all = scene.hits(rect(-1., -1., 101., 101.));
+            let mut set = Selection::default();
+            set.combine(all.clone(), Combine::Replace);
+            assert_eq!(set.primary(), Some(Node(e)));
+            set.combine([Node(e)], Combine::Toggle);
+            assert_eq!(set.primary(), Some(Link(c)));
+            set.combine([Node(d)], Combine::Add);
+            set.combine([Link(a), Node(d)], Combine::Subtract);
+            assert_eq!(set.links().collect::<Vec<_>>(), [b, c]);
+            set.promote(Link(b));
+            assert_eq!(set.primary(), Some(Link(b)));
+        }
+        inv.remove(1);
+        assert_ne!(inv.announce(1), a);
+    }
+
+    #[test]
+    fn alignment_distribution_mixed_history_and_stale_group() {
+        let mut inv = Inventory::new(1);
+        let keys = [1, 2, 3, 4, 5, 6].map(|id| node(&mut inv, id));
+        for n in 1..6 {
+            for row in 0..n {
+                add(
+                    &mut inv,
+                    10 * n + row,
+                    Facts::Port {
+                        node: Some(n),
+                        local_id: Some(row),
+                        name: None,
+                        direction: Direction::Input,
+                        channel: None,
+                        format: None,
+                        media: None,
+                        physical: None,
+                        monitor: None,
+                    },
+                );
+            }
+        }
+        let g = snapshot(&inv);
+        let mut w = Workspace::default();
+        w.sync(&g, SIZE);
+        for (i, k) in keys.iter().enumerate() {
+            let x = [0., 0., 800., 1200., 2200., 2400.][i];
+            w.positions.insert(*k, [x, x]);
+        }
+        w.selected.combine(
+            keys[..5].iter().copied().map(Member::Node),
+            Combine::Replace,
+        );
+        w.selected
+            .combine([Member::Link(inv.announce(100))], Combine::Add);
+        let original = w.positions.clone();
+        for axis in 0..2 {
+            let size = |i: usize| [CARD_WIDTH, height(&g.cards[i])][axis];
+            for fraction in [0., 0.5, 1.] {
+                w.arrange(&g, Arrange::Align(axis, fraction));
+                let edge = |i: usize| w.positions[&keys[i]][axis] + fraction * size(i);
+                for i in 0..5 {
+                    assert_eq!(edge(i), edge(4));
+                    assert_eq!(
+                        w.positions[&keys[i]][1 - axis],
+                        original[&keys[i]][1 - axis]
+                    );
+                }
+                assert!(w.layout_edit(&g, Arrange::Distribute(axis)).is_err());
+                assert_eq!(w.positions[&keys[5]], original[&keys[5]]);
+                let aligned = w.positions.clone();
+                w.undo();
+                assert_eq!(w.positions, original);
+                w.redo();
+                assert_eq!(w.positions, aligned);
+                w.undo();
+            }
+            w.arrange(&g, Arrange::Distribute(axis));
+            let gap =
+                |i: usize| w.positions[&keys[i + 1]][axis] - w.positions[&keys[i]][axis] - size(i);
+            for i in 1..4 {
+                assert!((gap(i) - gap(0)).abs() < 0.001);
+            }
+            for i in [0, 4, 5] {
+                assert_eq!(w.positions[&keys[i]], original[&keys[i]]);
+            }
+            let distributed = w.positions.clone();
+            w.undo();
+            assert_eq!(w.positions, original);
+            w.redo();
+            assert_eq!(w.positions, distributed);
+            w.undo();
+        }
+        for _ in 0..105 {
+            w.move_start([0., 0.]);
+            w.motion([12., 8.]);
+            w.release();
+        }
+        assert_eq!(w.undo.len(), 100);
+        assert!(!w.can_redo());
+        let last = w.positions[&keys[0]];
+        w.positions.remove(&keys[1]);
+        w.undo();
+        assert!(w.stale_history);
+        assert_eq!(w.positions[&keys[0]], last);
     }
 }
