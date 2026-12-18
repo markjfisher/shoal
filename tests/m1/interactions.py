@@ -120,6 +120,19 @@ def benchmark(driver, dense):
         yield f"add {x} {y}"
         yield f"unadd {x} {y}"
         assert before != (node in map(str, d.view["selected"]))
+        # M2 A. Include a live marquee preview and undo a full group drag.
+        yield "down 8 80"
+        yield "move 1440 940"
+        yield "move 3820 2040"
+        yield "up 3820 2040"
+        assert len(d.view["selected"]) >= 3 and int(node) in d.view["selected"]
+        initial = d.view["positions"]
+        yield f"down {x} {y}"
+        yield f"move {x+24} {y+14}"
+        yield f"up {x+24} {y+14}"
+        assert d.view["positions"] != initial
+        yield "undo"
+        assert d.view["positions"] == initial
 
     for _ in range(2):
         for event in script():

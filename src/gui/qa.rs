@@ -91,6 +91,8 @@ impl Driver {
         let mut words = line.split_whitespace();
         let action = words.next().unwrap();
         let modifiers = match action {
+            "ctrl" => Modifiers::CTRL,
+            "subtract" => Modifiers::CTRL | Modifiers::SHIFT,
             "add" | "unadd" => Modifiers::SHIFT,
             "find" | "undo" | "redo" => Modifiers::COMMAND,
             _ => Modifiers::NONE,
@@ -107,19 +109,25 @@ impl Driver {
                 delta: egui::vec2(0., number()),
                 modifiers,
             }),
-            "move" | "down" | "up" | "add" | "unadd" | "pan" | "end" => {
+            "move" | "down" | "up" | "add" | "unadd" | "pan" | "end" | "right" | "release"
+            | "ctrl" | "subtract" => {
                 let pos = egui::pos2(number(), number());
                 events.push(Event::PointerMoved(pos));
                 if action != "move" {
                     let button = if matches!(action, "pan" | "end") {
                         PointerButton::Middle
+                    } else if matches!(action, "right" | "release") {
+                        PointerButton::Secondary
                     } else {
                         PointerButton::Primary
                     };
                     events.push(Event::PointerButton {
                         pos,
                         button,
-                        pressed: matches!(action, "down" | "add" | "pan"),
+                        pressed: matches!(
+                            action,
+                            "down" | "add" | "pan" | "right" | "ctrl" | "subtract"
+                        ),
                         modifiers,
                     });
                 }
@@ -127,6 +135,7 @@ impl Driver {
             "text" => events.push(Event::Text(line[5..].into())),
             _ => {
                 let key = match action {
+                    "delete" | "hold_delete" => Key::Delete,
                     "undo" => Key::Z,
                     "redo" => Key::Y,
                     "find" | "fit" => Key::F,
@@ -137,6 +146,9 @@ impl Driver {
                     _ => panic!("unexpected test input"),
                 };
                 for pressed in [true, false] {
+                    if !pressed && action == "hold_delete" {
+                        break;
+                    }
                     events.push(Event::Key {
                         key,
                         pressed,
@@ -210,8 +222,9 @@ impl Driver {
             "seq":self.sequence,"revision":view.revision,
             "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
             "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
-            "selected":ws.selected.iter().map(|k|k.id).collect::<Vec<_>>(),
-            "port":ws.focus.and_then(|f|f.port.map(|k|k.id)),
+            "selected":ws.selected.nodes().map(|k|k.id).collect::<Vec<_>>(),
+            "selected_links":ws.selected.links().map(|k|k.id).collect::<Vec<_>>(),
+            "port":ws.focus().and_then(|f|f.port.map(|k|k.id)),
             "highlighted":nav.highlighted,
             "submitted":nav.patch.sequence,"stereo":nav.patch.stereo,
             "invalid":nav.patch.invalid.as_ref().map(|(_,reason)|reason),
@@ -219,7 +232,7 @@ impl Driver {
             "preview":nav.patch.preview.iter().flat_map(|plan|plan.legs.iter().map(|l|[l.pair.0.1.id,l.pair.1.1.id])).collect::<Vec<_>>(),
             "cables":nav.patch.pending.len(),"modal":nav.patch.busy(),
             "completed":nav.patch.completed.id,"result":nav.patch.completed.lines,"operation":nav.patch.status.id,"phase":view.phase,"buttons":nav.patch.buttons,"patching":nav.patch.enabled,"owned":nav.patch.status.owned.iter().map(|t|t.id).collect::<Vec<_>>(),
-            "pending":nav.patch.status.pending,"lines":nav.patch.status.lines,"wire":nav.patch.wire.map(|t|t.id),
+            "pending":nav.patch.status.pending,"lines":nav.patch.status.lines,"wire":nav.wire().map(|t|t.id),
             "hover":nav.hover.and_then(|f|f.port.map(|k|k.id)),
             "query":nav.query,"search":nav.search,
             "links":graph.wires.len(),"ports":graph.cards.iter().map(|c|c.inputs.len()+c.outputs.len()).sum::<usize>(),
