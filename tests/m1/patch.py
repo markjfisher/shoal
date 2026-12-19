@@ -221,6 +221,33 @@ def run_test(stack, mode):
         d.close()
         print("PASS loss", d.view["phase"])
         return
+    if mode == "cross":
+        d.pairing(True)
+        a, b = coords()
+        d.pointer("down", a)
+        d.pointer("move", b)
+        assert len(d.view["preview"]) == 2
+        invalid = d.point(dst, 362, 62)
+        d.pointer("move", invalid)
+        assert d.view["invalid"] and not d.view["preview"]
+        d.pointer("up", invalid)
+        assert not d.view["submitted"]
+        audit()
+        extra = []
+        for i in (0, 1):
+            j = 1 - i
+            cross = (pair[i][0], pair[j][1])
+            a, b = d.point(src, 362, 62 + i * 24), d.point(dst, 0, 62 + j * 24)
+            d.finish(d.drag(a, b, expected=[cross]))
+            extra.append(cross)
+            assert set(check(extra)) == set(d.view["owned"])
+            audit("+")
+        d.close()
+        time.sleep(0.15)
+        check()
+        audit("-", "-")
+        print("PASS temporary cross-channel and invalid hover")
+        return
     if mode == "guards":
         a, b = coords()
         d.button("mode")
@@ -464,6 +491,7 @@ if __name__ == "__main__":
         raise RuntimeError("assertions required")
     for mode in sys.argv[1:] or [
         "cycles",
+        "cross",
         "fanout",
         "failure",
         "lifetime",

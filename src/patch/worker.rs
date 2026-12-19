@@ -194,6 +194,13 @@ impl<H: Creation> Worker<H> {
                 refresh = true;
                 job.late = true
             }
+            // Fixture-only delay of the proxy acknowledgement. Keep registry
+            // publication and the real five-second watchdog running.
+            #[cfg(feature = "service-qa")]
+            let live = live
+                && !(matches!(job.step, Step::Creating(_))
+                    && job.started.elapsed() < Duration::from_secs(6)
+                    && std::env::var_os("SHOAL_TEST_LATE_CONFIRM").is_some());
             if live && job.index < job.lines.len() {
                 job.advance(g, &mut self.owned, &mut create);
             }

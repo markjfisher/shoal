@@ -21,7 +21,7 @@ CLI = fixture.m0["CLI"].parent.parent / "release" / "shoal"
 
 
 class Driver:
-    def __init__(self, start, screen, env, path, dense=False):
+    def __init__(self, start, screen, env, path, dense=False, expected=None):
         self.screen = screen
         env.update(
             WAYLAND_DISPLAY=screen["WAYLAND_DISPLAY"],
@@ -43,7 +43,7 @@ class Driver:
         self.send("frame")
         v = self.view
         assert [len(v["positions"]), v["ports"], v["links"]] == (
-            [110, 435, 80] if dense else [22, 87, 16]
+            expected or ([110, 435, 80] if dense else [22, 87, 16])
         )
         print(
             "scene", len(v["positions"]), v["ports"], v["links"], v["camera"], v["size"]

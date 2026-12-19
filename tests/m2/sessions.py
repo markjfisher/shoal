@@ -66,7 +66,22 @@ def check(stack):
     ids = nodes(before)
     run(CLI, "--validate", SOURCE)
     initial = files()
-    plans = [run(CLI, "--remote", socket, "--dry-run", SOURCE) for _ in range(2)]
+
+    # The integrated GUI includes the C diagnostic CLI. An unresolved
+    # enabled endpoint is exit 1 even when preview itself succeeded.
+    def preview():
+        result = sp.run(
+            [CLI, "--remote", socket, "--dry-run", SOURCE],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        diag(CLI, result.stderr)
+        assert result.returncode == 1
+        return result.stdout
+
+    plans = [preview() for _ in range(2)]
     print(plans[0])
     assert plans[0] == plans[1] and all(
         t in plans[0]

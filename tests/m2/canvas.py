@@ -185,7 +185,15 @@ def check(stack):
         and all("Removed" in l for l in d.view["result"])
     ), d.view
     print("batch results", d.view["result"], "post-submit wait ms", elapsed)
-    d.finish(d.drag(d.point(src, 362, 62), d.point(dst, 0, 62)))
+    # Final link removal can precede a node's switch to idle. Let that
+    # observation settle before pressing, or the stale-drag guard cancels
+    # this independent gesture. Never accept the previous operation's result.
+    time.sleep(0.15)
+    d.send("frame")
+    start_time = d.drag(d.point(src, 362, 62), d.point(dst, 0, 62))
+    assert d.view["submitted"] == 5, d.view
+    d.finish(start_time)
+    assert len(d.view["owned"]) == 1
     box()
     menu("removable")
     d.send("delete")
