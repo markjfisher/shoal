@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+    --qa) profile=debug; flags=(-DSHOAL_QA);;
+    "") profile=release; flags=();;
+    *) echo "usage: scripts/build-muted-worker [--qa]" >&2; exit 2;;
+esac
+dir="${CARGO_TARGET_DIR:-target}/$profile"
+mkdir -p "$dir"
+cc -O2 -Wall -Werror "${flags[@]}" src/service/worker/muted.c \
+    $(pkg-config --cflags --libs libpipewire-0.3) -o "$dir/shoal-muted"
