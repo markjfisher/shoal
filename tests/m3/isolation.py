@@ -4,7 +4,7 @@ from lab import Lab, ExitStack, ask, clean, by
 import json, select, time, signal
 
 
-def heartbeat(p, active):
+def heartbeat(p, active, replies=None):
     """Bound control response and require callback progress only while active."""
     last = None
     for _ in range(2):
@@ -16,6 +16,8 @@ def heartbeat(p, active):
         if not reply:
             return False
         beat = json.loads(reply)[0][1]
+        if replies is not None:
+            replies.append(beat)
         if last is not None:
             return not active or beat != last
         last = beat
@@ -61,6 +63,21 @@ def trial(f, kind, busy, trial_id):
             target.send_signal(signal.SIGSTOP)
             assert not heartbeat(target, busy)
             incident["detected_ms"] = round(1000 * (time.monotonic() - start), 3)
+        if kind == "callback":
+            # The control pipe must keep answering. A pipe timeout cannot
+            # accidentally satisfy this test of stalled render progress.
+            ask(target, "i6")
+            while not ask(target, "h", 0.25)[0][0]:
+                assert time.monotonic() - start < 0.5
+                time.sleep(0.002)
+            replies = []
+            assert not heartbeat(target, True, replies)
+            assert len(replies) == 2 and replies[0] == replies[1]
+            assert ask(target, "h", 0.25) == [[1, replies[0]]]
+            incident.update(
+                callback_beats=replies,
+                detected_ms=round(1000 * (time.monotonic() - start), 3),
+            )
         target.kill()
         assert target.wait(3) == -signal.SIGKILL
         incident["reaped_ms"] = round(1000 * (time.monotonic() - start), 3)
@@ -103,20 +120,27 @@ def trial(f, kind, busy, trial_id):
     f.close(target)
 
 
-def run(n):
+def run(n, callback=False):
     with ExitStack() as stack:
         f = Lab(stack, n)
         for spec in [(0, 0, 1), (1, 1, 0), (2, 1, 1), (3, 0, 1), (4, 1, 0)]:
             f.spawn(spec)
         f.link(0, 2)
         f.link(2, 1)
-        for kind in ("kill", "stall"):
+        for kind in (("callback",) if callback else ("kill", "stall")):
             for i in range(5):
-                trial(f, kind, i != 0, i)
+                trial(f, kind, callback or i != 0, i)
         for p in list(f.groups):
             f.close(p)
 
 
 if __name__ == "__main__":
-    run(1024)
-    run(256)
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--callback", action="store_true", help="stall only the rendering callback"
+    )
+    args = parser.parse_args()
+    run(1024, args.callback)
+    run(256, args.callback)

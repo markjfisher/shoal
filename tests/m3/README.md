@@ -92,3 +92,66 @@ DSP ports against pw-dump before patching by port ID. No sessions are opened.
   0 → 2 → 1 must remain intact. The independent 3 → 5 → 4 path loses
   only worker 5 and its links. A quiet unlinked worker is allowed to idle.
   Detection and reap times are measured from the intervention.
+
+## Reliability investigation
+
+Run these from the repository root, one command at a time. Keep assertions
+enabled. Use a fresh output directory for each investigation. The full
+matrix takes several minutes and about 160 MiB. The CPU cases need
+`taskset`, two available logical CPUs and permission to set affinity.
+They deliberately compete for two CPUs. The additional fixture uses its
+own private daemon. Keep the watchdog and latency runs free of added load.
+
+```sh
+tests/m3/build.sh
+out=$(mktemp -d target/m3b/investigation-XXXXXX)
+python -Bu tests/m3/oracle.py
+python -Bu tests/m3/reliability.py "$out/solo-child" solo child 20
+python -Bu tests/m3/decode.py "$out/solo-child"
+```
+
+For the full matrix use a separate subdirectory. Preserve failures even
+if another case passes. Exit status is nonzero for a failed group.
+
+```sh
+(
+  status=0
+  for load in solo fixture pinned cpu mixed; do
+    for mode in child local direct; do
+      python -Bu tests/m3/reliability.py "$out/matrix/$load-$mode" "$load" "$mode" 20 || status=1
+    done
+  done
+  python -Bu tests/m3/decode.py "$out"/matrix/* >"$out/matrix.jsonl" || status=1
+  exit "$status"
+)
+```
+
+Each numbered capture contains native-endian 256-frame records per endpoint
+and a JSON window with patch order and counters. Keep the entire directory,
+including raw.log and FAILED markers. The decoder can run again offline.
+It reports the first affected edges via input/output samples, position,
+clock and producer timing. A missing upstream window at a boundary gives
+no ordering evidence. The tests score the existing post-warm-up interval.
+
+Run the unchanged full latency criteria and the shorter diagnostic
+comparison separately. The latter starts a fresh graph for each path
+configuration and can also decode an existing directory without a count.
+
+```sh
+python -Bu tests/m3/latency.py >"$out/latency.jsonl"
+python -Bu tests/m3/serial.py "$out/serial" 20 >"$out/serial.log"
+python -Bu tests/m3/serial.py "$out/serial"
+python -Bu tests/m3/isolation.py --callback >"$out/callback.jsonl"
+```
+
+The callback case deliberately blocks one synthetic audio thread. Stop on
+any unrelated disruption. To verify the candidate generic Filter in the
+actual canvas, add the M1 headless Sway QA dependencies, then run
+
+```sh
+cargo build --locked --features gui-qa
+python -Bu tests/m3/generic.py
+```
+
+This writes target/m3b/generic.png and creates temporary links only on
+the private graph. The test checks that exiting Shoal removes them.
