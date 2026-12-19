@@ -1,0 +1,122 @@
+--- rust ---
+--no-default-features
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--features gui
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--features service
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--all-features
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--- reg ---
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 31 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 0.784 ms No such file or directory (os error 2)
+B5 silent 4012.178 ms timeout waiting for registry sync
+B5 terminated server 3.16 ms shoal: /tmp/shoal-494dl357/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+PASS Counter({'optional SPA params': 178})
+PASS cycles Counter({'Client': 231, 'Port': 200, 'Node': 40, 'Link': 33})
+PASS temporary cross-channel and invalid hover
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+PASS lifetime Counter({'Client': 61, 'Port': 36, 'Node': 7, 'Link': 6})
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+PASS pause
+PASS pause-loss
+m2/canvas
+    assert len(owned) == 3
+AssertionError
+--- repeat ---
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 30 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 1.86 ms No such file or directory (os error 2)
+B5 silent 4013.051 ms timeout waiting for registry sync
+B5 terminated server 3.147 ms shoal: /tmp/shoal-wkd2037s/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+PASS Counter({'optional SPA params': 178})
+PASS cycles Counter({'Client': 232, 'Port': 200, 'Node': 40, 'Link': 33})
+PASS temporary cross-channel and invalid hover
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+PASS lifetime Counter({'Client': 61, 'Port': 36, 'Node': 7, 'Link': 6})
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+PASS pause
+PASS pause-loss
+m2/canvas
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+m2/canvas
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+m2/sessions
+PASS same-window PipeWire restart, 21 positions, generation 2
+PASS import into empty storage, invalid camera, close cancel/discard/save, new layout
+PASS persistent positions, late arrival, bookmarks, camera and unchanged routing
+m2/documents
+PASS import preview, suggested name, validation, cancellation, export protection, saved copy, undo and unchanged saves
+PASS camera, topology churn, bookmark reversal, temporary routing and discard with live link
+PASS session switching and recovery with temporary ownership preserved
+--- gui ---
+distinct 100% port hits 87
+PASS check
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.162466158042662 1140 25.940797524526715 30.082586919888854 34.283853019587696 0
+PASS baseline
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.19383695104625 940 31.25029691727832 37.7186459954828 43.61695109400898 0
+PASS dense
+control [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.15 RSS kB 9144
+churn [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.166 RSS kB 9688
+--- audio2 ---
+control [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.118 service CPU % 0.166 RSS kB 9100
+churn [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.2 RSS kB 9620
+--- service ---
+PASS activation x10 and five cycles ms {'initial': [58.11], 'late': [33.79, 38.4, 33.0, 33.47, 39.27], 'return': [65.41, 42.41, 46.31, 69.02, 57.51], 'service': [56.01, 79.51, 51.11, 59.05, 59.6], 'server': [149.41, 148.74, 136.51, 130.78, 167.12]}
+PASS source-first and destination-first ms [69.21, 57.31, 67.21, 68.37, 32.73, 58.8, 73.55, 69.65, 57.19, 63.9]
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 36.68
+PASS stereo {'code': 0, 'id': '1c852507-0353-413e-8aff-9de7928714ce.1.2.0.4', 'instance': '1c852507-0353-413e-8aff-9de7928714ce', 'outcome': 'failed', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed · link-factory: unknown input port 4294
+PASS crash removal ms 25.56
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+stall/divergence ms 30229.45 resync ms 10.46 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+stall/divergence ms 30223.36 resync ms 8.58 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True
+--- managed ---
+PASS workflow
+PASS silent
+PASS late
+PASS cycles
+PASS failure
+PASS failure_existing
+PASS mix
+PASS external
+PASS concurrent
+PASS recovery
