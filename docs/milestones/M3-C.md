@@ -1,12 +1,12 @@
 # M3 Slice C · Durable rack management
 
-**Proposal for owner review · No implementation authorised**
+**Approved · [C1 ready for owner review](../reports/M3-C1.md) · Stop before C2**
 
-The owner accepts the Slice B architecture for continued development. Retain one independently supervised native filter worker per active rack. **Final live audio correctness remains outstanding.** The original [M3 contracts, C thresholds and stop rules](M3.md#delivery-and-acceptance) remain in force. This proposal changes sequencing and what can be signed off independently.
+The owner accepts the Slice B architecture for continued development. Retain one independently supervised native filter worker per active rack. **Final live audio correctness remains outstanding.** The original [M3 contracts, C thresholds and stop rules](M3.md#delivery-and-acceptance) remain in force. This plan changes sequencing and what can be signed off independently.
 
-## Decision requested
+## Approved scope
 
-Approve C1–C4 as a headless management slice, with an evidence checkpoint after each increment. Permit real workers and rack links only inside verified private fixtures, initially with safety silence enforced. Reserve non-silent rack tests for a separate, explicitly selected diagnostic run on that fixture. Keep normal rack activation unavailable pending live review. Preserve existing M2 operation for sessions without racks. No GUI work, unattended activation, production experiments or further workaround search.
+C1–C4 form a headless management slice, with an evidence checkpoint after each increment. Permit real workers and rack links only inside verified private fixtures, initially with safety silence enforced. Reserve non-silent rack tests for a separate, explicitly selected diagnostic run on that fixture. Keep normal rack activation unavailable pending live review. Preserve existing M2 operation for sessions without racks. No GUI work, unattended activation, production experiments or further workaround search.
 
 | Evidence | Can be accepted independently | Cannot establish |
 | --- | --- | --- |

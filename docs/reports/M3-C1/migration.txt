@@ -1,0 +1,54 @@
+Schema 1 → 2 · revision 0 → 1 · add empty rack collection · preserve 5 nodes, 4 routes, 1 bookmarks and previous document
+--upgrade review 0bb4deb5-1d26-481f-88a9-0339dceda10e 0
+Upgraded to schema 2 · revision 1
+28319531a2f6e8fecf0707c1e04c91b6c920efbb42e4fbd49b268c132469ef0e  before.json
+28319531a2f6e8fecf0707c1e04c91b6c920efbb42e4fbd49b268c132469ef0e  data/shoal/sessions/review.previous.json
+1ac8bd8b438d678a9ea221e422353b7c777db5a9119bb4f4e41eaaf06b23aba5  after.json
+--- before.json
++++ after.json
+@@ -1,7 +1,8 @@
+ {
+-  "schema": 1,
++  "schema": 2,
++  "racks": [],
+   "uuid": "0bb4deb5-1d26-481f-88a9-0339dceda10e",
+-  "revision": 0,
++  "revision": 1,
+   "nodes": [
+     {
+       "key": "games",
+Already schema 2 · no changes
+Session c1000000-0000-4000-8000-000000000000 revision 1 · planned only · 0 workers started
+Rack c1000000-0000-4000-8000-00000000000a · Voice · 1×1 audio · 328 plan bytes
+  input port-c100000000004000800000000000000b · Channel 11 · no channel label
+  output port-c100000000004000800000000000000f · Channel 15 · no channel label
+  c1000000-0000-4000-8000-00000000000b · gain -3 dB
+  c1000000-0000-4000-8000-00000000000f · wet c1000000-0000-4000-8000-00000000000b × 1 trim -6 dB · mute true bypass false dry silence
+Rack c1000000-0000-4000-8000-000000000014 · Stereo · 2×2 audio · 568 plan bytes
+  input port-c1000000000040008000000000000015 · Channel 21 · FL
+  input port-c1000000000040008000000000000016 · Channel 22 · FR
+  output port-c1000000000040008000000000000019 · Channel 25 · FL
+  output port-c100000000004000800000000000001a · Channel 26 · FR
+  c1000000-0000-4000-8000-000000000015 · gain -3 dB
+  c1000000-0000-4000-8000-000000000016 · gain -3 dB
+  c1000000-0000-4000-8000-000000000019 · wet c1000000-0000-4000-8000-000000000015 × 1 trim -6 dB · mute true bypass false dry silence
+  c1000000-0000-4000-8000-00000000001a · wet c1000000-0000-4000-8000-000000000016 × 1 trim -6 dB · mute true bypass false dry silence
+Rack c1000000-0000-4000-8000-00000000001e · Matrix · 3×2 audio · 800 plan bytes
+  input port-c100000000004000800000000000001f · Channel 31 · AUX0
+  input port-c1000000000040008000000000000020 · Channel 32 · AUX0
+  input port-c1000000000040008000000000000021 · Channel 33 · no channel label
+  output port-c1000000000040008000000000000023 · Channel 35 · no channel label
+  output port-c1000000000040008000000000000024 · Channel 36 · no channel label
+  c1000000-0000-4000-8000-00000000001f · gain -3 dB
+  c1000000-0000-4000-8000-000000000020 · gain -3 dB
+  c1000000-0000-4000-8000-000000000021 · gain -3 dB
+  c1000000-0000-4000-8000-000000000026 · c1000000-0000-4000-8000-000000000021 gain 2 dB
+  c1000000-0000-4000-8000-000000000027 · mix c1000000-0000-4000-8000-000000000026 × -0.5 + c1000000-0000-4000-8000-00000000001f × 0.25
+  c1000000-0000-4000-8000-000000000023 · wet c1000000-0000-4000-8000-000000000027 × 1 trim -6 dB · mute true bypass false dry c1000000-0000-4000-8000-000000000020
+  c1000000-0000-4000-8000-000000000024 · wet c1000000-0000-4000-8000-000000000020 × 1 trim -6 dB · mute true bypass false dry silence
+existing · app / monitor_FL → games / playback_FL · availability unknown offline
+record-left · games / monitor_FL → record / playback_FL · availability unknown offline
+record-right · games / monitor_FR → record / playback_FR · Paused · Owner paused
+late-arrival · games / monitor_FL → late / playback_FL · availability unknown offline
+feed · app / monitor_FL → c1000000-0000-4000-8000-00000000001e / port-c1000000000040008000000000000021 · availability unknown offline
+mix · c1000000-0000-4000-8000-00000000001e / port-c1000000000040008000000000000023 → record / playback_FL · availability unknown offline

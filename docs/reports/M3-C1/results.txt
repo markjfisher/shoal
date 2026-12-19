@@ -1,0 +1,60 @@
+PASS migration v1 → v2, stale/unclean refusals, unchanged preview and repeat, exact v1 backup
+PASS schema 1 10 imports/exports, 10 distinct new namespaces
+PASS schema 2 10 imports/exports, 10 distinct new namespaces
+PASS 19 invalid documents refused
+PASS non-writing shape diff and muted feedback refusal
+PASS private preview and service refusal, zero non-client topology events
+target/c1/--all-features.log
+54 passed 0 failed
+target/c1/--features gui.log
+54 passed 0 failed
+target/c1/--features service.log
+51 passed 0 failed
+target/c1/--no-default-features.log
+24 passed 0 failed
+target/c1/dsp.log
+14 passed 0 failed
+test session::racks::tests::possible_dry_path_and_external_return ... ok
+test session::tests::camera_across_viewports_and_bookmark_edits_without_live_nodes ... ok
+test session::tests::hardware_profile_remap_preserves_routing_and_missing_positions ... ok
+test session::tests::planned_rack_does_not_hide_ambiguous_or_missing_peer ... ok
+test session::tests::order_collisions_port_evidence_and_reused_ids ... ok
+test session::racks::tests::stopped_boundary_and_route_guards ... ok
+test session::store::tests::injected_save_failures_leave_complete_revisions ... ok
+test session::racks::tests::aggregate_resources ... ok
+test session::store::tests::explicit_upgrade_failure_boundaries ... ok
+test session::store::tests::roundtrip_lock_revision_route_guard_and_corruption ... ok
+test session::store::tests::v2_layout_roundtrip_preserves_rack_state ... ok
+test session::tests::bounded_schema_and_reference_validation ... ok
+test session::racks::tests::dense_plans_are_charged_before_publication ... ok
+sessions
+PASS same-window PipeWire restart, 21 positions, generation 2
+PASS import into empty storage, invalid camera, close cancel/discard/save, new layout
+PASS persistent positions, late arrival, bookmarks, camera and unchanged routing
+documents
+PASS import preview, suggested name, validation, cancellation, export protection, saved copy, undo and unchanged saves
+PASS camera, topology churn, bookmark reversal, temporary routing and discard with live link
+PASS session switching and recovery with temporary ownership preserved
+service
+PASS activation x10 and five cycles ms {'initial': [49.39], 'late': [31.68, 38.43, 31.44, 31.4, 31.16], 'return': [57.36, 57.32, 57.93, 57.12, 58.89], 'service': [49.09, 49.48, 50.38, 50.67, 50.07], 'server': [188.5, 165.75, 159.81, 160.32, 161.62]}
+PASS source-first and destination-first ms [57.12, 57.2, 57.48, 57.06, 56.75, 57.25, 56.63, 57.01, 56.85, 56.67]
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 32.05
+PASS stereo {'code': 0, 'id': '8701f7c9-544f-47c7-8111-801268753d0f.1.2.0.4', 'instance': '8701f7c9-544f-47c7-8111-801268753d0f', 'outcome': 'failed', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed · link-factory: unknown input port 4294967294', 'version': 1}
+PASS crash removal ms 18.31
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+stall/divergence ms 30227.51 resync ms 11.96 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+stall/divergence ms 30226.58 resync ms 10.57 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True
