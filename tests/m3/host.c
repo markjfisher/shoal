@@ -29,7 +29,8 @@ struct stats {
   uint64_t first, next, samples, impulse[WIDTH][101];
   unsigned count[WIDTH], times[LIMIT];
   uint64_t frame[110], stamp[110];
-  unsigned stamps;
+  unsigned stamps, previous_block_matches;
+  uint64_t first_bad, max_interval_ns, last_entry_ns;
   float error;
   int policy;
 };
@@ -112,8 +113,13 @@ static void check(struct node *a, unsigned ch, unsigned n, uint64_t at) {
     if (disappearing && y == 0)
       continue;
     float error = fabsf(y - x);
-    if (!(error <= 1e-5f))
+    if (!(error <= 1e-5f)) {
+      if (!s->bad)
+        s->first_bad = at + i;
       s->bad++;
+      if (code && y == gain * signal_at(at + i - n, code % 100 - 1))
+        s->previous_block_matches++;
+    }
     if (error > s->error)
       s->error = error;
     if (fabsf(y) > .2f && s->count[ch] < 101)
@@ -206,6 +212,9 @@ static void process(void *data, struct spa_io_position *pos) {
       s->frame[s->stamps] = marker;
       s->stamp[s->stamps++] = t;
     }
+    if (s->last_entry_ns && t - s->last_entry_ns > s->max_interval_ns)
+      s->max_interval_ns = t - s->last_entry_ns;
+    s->last_entry_ns = t;
     s->next = at + n;
     s->samples += n;
     if (fail)
@@ -233,7 +242,10 @@ static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
   snprintf(name, sizeof name, "shoal-b-%u", id);
   a->filter = pw_filter_new_simple(
       pw_main_loop_get_loop(mainloop), name,
-      pw_properties_new("node.name", name, "media.class", "Audio/Filter",
+      pw_properties_new("node.name", name, "media.class",
+                        getenv("SHOAL_GENERIC_FILTER") ? "Filter"
+                                                       : "Audio/Filter",
+                        "media.type", "Audio", "media.category", "Filter",
                         "node.want-driver", "true", "node.autoconnect", "false",
                         "node.passive", "false", "node.virtual", "true", NULL),
       &events, a);
@@ -294,7 +306,9 @@ static void report(struct node *a) {
   printf("],\"stamps\":[");
   for (unsigned k = 0; k < s->stamps; k++)
     printf("%s[%lu,%lu]", k ? "," : "", s->frame[k], s->stamp[k]);
-  printf("]}");
+  printf("],\"max_interval_ns\":%lu,\"first_bad\":%lu,\"previous_block_"
+         "matches\":%u}",
+         s->max_interval_ns, s->first_bad, s->previous_block_matches);
 }
 static void command(void *data, int fd, uint32_t mask) {
   char line[512];

@@ -67,9 +67,8 @@ class Lab:
         for (i, ni, no), (oid, _) in zip(spec, ids, strict=True):
             props = by(rows, "Node")[oid]["props"]
             assert props["node.autoconnect"] is False
-            assert (
-                props["node.name"] == f"shoal-b-{i}"
-                and props["media.class"] == "Audio/Filter"
+            assert props["node.name"] == f"shoal-b-{i}" and props["media.class"] == (
+                "Filter" if "SHOAL_GENERIC_FILTER" in self.env else "Audio/Filter"
             )
             client = by(rows, "Client")[props["client.id"]]["props"]
             assert int(client["application.process.id"]) == p.pid, client
