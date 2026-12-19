@@ -1,10 +1,10 @@
 # M2 Slice D · Managed patchbay
 
-19 December 2026 · Ready for owner review
+19 December 2026 · Slice D and M2 formally accepted
 
 [Private Hyprland walkthrough](../managed.md) · [Test results](M2-slice-D/results.txt) · [Approval criteria](../milestones/M2.md#d--owner-workflow)
 
-**D1 and D2 passed on isolated PipeWire. D3 has automated Wayland evidence and awaits the owner's five tasks and explicit sign-off.** No desktop routing, deployment, unattended startup, deferred UI work or M3 implementation was performed.
+**D1 and D2 passed on isolated PipeWire. D3 passed all five owner tasks on Hyprland.** No desktop routing, deployment, unattended startup, deferred UI work or M3 implementation was performed.
 
 ![Managed wire with confirmed endpoints and independent disconnect actions](M2-slice-D/managed.png)
 
@@ -74,7 +74,7 @@ Actual Sway headless frames, scale 1, software GL and pixman. Times are seconds 
 | Resized | [4.814 at 2560×1440](M2-slice-D/medium.png), [5.643 at 3840×2160](M2-slice-D/desktop.png) |
 | Relaunched at 1920×1080 | [0.714 reconnect](M2-slice-D/reconnect.png), [1.275 marquee](M2-slice-D/marquee.png), [1.618 menu](M2-slice-D/menu.png), [1.979 undo](M2-slice-D/undo.png), [2.424 deletion review](M2-slice-D/batch.png), [3.172 bookmark](M2-slice-D/bookmark.png) |
 
-The [uncoached owner checks](../managed.md#five-owner-checks) remain unscored. Require 5/5, no unintended edits and explicit Hyprland usability acceptance. Desktop scaling, physical pointer feel and real hardware policy remain owner or future integration evidence.
+The owner confirmed **5/5 [acceptance tasks](../managed.md#five-owner-checks) passed on Hyprland** and formally accepted Slice D and M2. Owner testing also confirmed live updates across concurrent editing and viewing windows, whole-set refusal for mixed managed and external links, successful batch deletion of eligible managed links, persistent divergence after external removal without automatic reconnection, and explicit Resume restoring the intended link. The [additional usability items](../UI-backlog.md#deferred-at-m2-acceptance) are deferred. This sign-off does not establish compatibility with every hardware or policy configuration.
 
 ## Regression and reproduction
 
@@ -105,4 +105,4 @@ Formatting and strict lint passed. Rust tests passed 10 core, 33 GUI, 30 service
 
 One canvas regression attempt missed the next drag immediately after batch removal. Its driver could accept the preceding result. The test now allows the idle transition to settle, checks the new submission number and requires exactly one owned link. Three consecutive runs passed. The B preview test now explicitly checks exit 1 and its original plan content. The first silent-server experiment expected late success. The earlier observation deadline made that expectation incorrect, so separate tests verify uncertain disconnection and late confirmation.
 
-The 4 MiB IPC frame ceiling also applies to combined graph and document snapshots. Large valid offline sessions can exceed this and fail attachment explicitly. Explicit layout save waits for the service reply and can delay the window on slow storage. Automatic activation, direct external disconnection and the separate UI backlog remain deferred. The missing-feature CLI usage issue is [recorded](../service.md#cli-usability-backlog). Stop here for owner review before M3.
+The 4 MiB IPC frame ceiling also applies to combined graph and document snapshots. Large valid offline sessions can exceed this and fail attachment explicitly. Explicit layout save waits for the service reply and can delay the window on slow storage. Automatic activation, direct external disconnection and the separate UI backlog remain deferred. The missing-feature CLI usage issue is [recorded](../service.md#cli-usability-backlog). M3 requires a separately approved specification.

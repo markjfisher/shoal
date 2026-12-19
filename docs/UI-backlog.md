@@ -8,3 +8,16 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 | Manual path submission | A pasted or typed absolute filename must work directly with Enter and the action button, without traversing directories. Test spaces, missing files, invalid input and existing export targets. |
 | Session workflow | Review document operations together, including dialog sizing, visual hierarchy, focus, validation, keyboard use and usability at desktop resolution and scale. Recheck the reported flash. |
 | Canvas stacking | Moving a selected node over another must raise its highlighted connections with it. Use the same visible stacking and occlusion rules for rendering, hit tests, clicks and marquee selection. Test covered pins, crossing wires and mixed selections. |
+
+## Deferred at M2 acceptance
+
+19 December 2026 · The owner accepted M2. Keep these six items in the consolidated UI review, outside M3.
+
+| Item | Review and verification |
+| --- | --- |
+| Inspector text | Allow selection and copying of labels, values and raw identifiers. Check keyboard and context-menu copy without changing canvas selection. |
+| Layout and named view persistence | Make it clear when a view exists only in the draft, which action persists it and what Save layout includes. Verify save, discard and reopening. |
+| Named view recall | Keep the views management panel open after recall so the owner can compare several views without reopening it. Preserve explicit dismissal. |
+| Unsaved changes | Use familiar desktop presentation and action placement for Save, Discard and Cancel. Verify keyboard focus, Escape and safe cancellation on close. |
+| Connection status | Make the live owner and the presence or absence of saved routing intent readily discoverable. Include external matches satisfying saved routes and protected links. |
+| Saved routing panel | Review presentation, grouping, terminology and action labels for preview, active management, edit access, paused, missing and divergent routes. Check that the effects of Resume, Forget and disconnect are clear. |
