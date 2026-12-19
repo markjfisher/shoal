@@ -2,13 +2,13 @@
 
 A PipeWire-native modular audio patchbay, plugin host and effects rack manager for Linux.
 
-**The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
+**The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary or service-managed audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
-[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. Slice D authorised.
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) ready for owner review.
 
 ## Headless routing service
 
-Build with `cargo build --locked --release --features service`. Follow the [private fixture CLI walkthrough](docs/service.md) to preview, activate, inspect and stop a managed session. Service-owned links can disappear when the service stops. GUI attachment is deferred.
+Build with `cargo build --locked --release --features service`. Follow the [private fixture CLI walkthrough](docs/service.md) to preview, activate, inspect and stop a managed session. Service-owned links can disappear when the service stops. For managed editing, follow the [private GUI owner walkthrough](docs/managed.md). The gui feature includes service support. Attach explicitly with `--remote PATH --gui --session NAME --attach`.
 
 ## View your desktop graph
 
@@ -76,7 +76,7 @@ target/release/shoal --export studio ./studio-copy.json
 target/release/shoal --import ./studio-copy.json studio-copy
 ```
 
-CLI validation, export and import work offline. Export copies the last committed revision. Import creates an inactive session with a fresh UUID. Both protect existing destinations. Session names allow 1–100 ASCII letters, digits, hyphens or underscores. Files live under `$XDG_DATA_HOME/shoal/sessions` (default `~/.local/share/shoal/sessions`). Cameras live under `$XDG_STATE_HOME/shoal` (default `~/.local/state/shoal`).
+The sample dry-run returns exit 1 while its late endpoint is unresolved. CLI validation, export and import work offline. Export copies the last committed revision. Import creates an inactive session with a fresh UUID. Both protect existing destinations. Session names allow 1–100 ASCII letters, digits, hyphens or underscores. Files live under `$XDG_DATA_HOME/shoal/sessions` (default `~/.local/share/shoal/sessions`). Cameras live under `$XDG_STATE_HOME/shoal` (default `~/.local/state/shoal`).
 
 Opening, previewing and saving layouts leave PipeWire links unchanged. Existing temporary links stay temporary. See the [owner walkthrough and regression results](docs/reports/M2-slice-B-refinement.md).
 
