@@ -44,18 +44,26 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
 // Synchronous audit also sees globals too short-lived for a snapshot.
 static FILE *audit;
 static atomic_uint xruns;
-static void xrun(void *data) { atomic_fetch_add(&xruns, 1); }
+static struct { uint32_t id; atomic_uint count; } per_node[128];
+static void xrun(void *data)
+{
+    atomic_fetch_add(&xruns, 1);
+    atomic_fetch_add((atomic_uint *)data, 1);
+}
 static const struct pw_impl_node_rt_events node_events = {
     .version = PW_VERSION_IMPL_NODE_RT_EVENTS, .xrun = xrun,
 };
-static struct spa_hook monitors[64];
+static struct spa_hook monitors[SPA_N_ELEMENTS(per_node)];
 static size_t used;
 static int monitor(void *data, struct pw_global *global)
 {
     if (getenv("SHOAL_AUDIO_TEST") && !strcmp(pw_global_get_type(global), PW_TYPE_INTERFACE_Node)) {
         if (used == SPA_N_ELEMENTS(monitors))
             exit(1);
-        pw_impl_node_add_rt_listener(pw_global_get_object(global), &monitors[used++], &node_events, NULL);
+        per_node[used].id = pw_global_get_id(global);
+        pw_impl_node_add_rt_listener(pw_global_get_object(global), &monitors[used], &node_events,
+                                     &per_node[used].count);
+        used++;
     }
     return 0;
 }
@@ -80,6 +88,10 @@ static void command(void *data, int fd, uint32_t mask)
     if (read(fd, &c, 1) != 1)
         exit(0);
     switch (c) {
+    case 'X':
+        for (size_t i = 0; i < used; i++)
+            printf("= %u %u\n", per_node[i].id, atomic_load(&per_node[i].count));
+        break;
     case 'x':
         printf("= %u xruns\n", atomic_load(&xruns));
         break;
