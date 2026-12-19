@@ -1,6 +1,7 @@
 //! Independent headless routing authority. Disk and IPC are confined to the
 //! coordinator and its client threads, away from the PipeWire dispatch loop.
-mod ipc;
+pub mod canvas;
+pub(crate) mod ipc;
 mod manager;
 mod plan;
 use crate::{

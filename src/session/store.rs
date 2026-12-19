@@ -265,7 +265,11 @@ impl Editor {
     pub fn routing(&mut self, routes: Vec<Route>) -> Result<()> {
         let mut next = self.base.clone();
         next.routes = routes;
-        self.commit(&next, true, |_| Ok(()))
+        self.stage(&next)
+    }
+    #[cfg(feature = "service")]
+    pub fn stage(&mut self, next: &Session) -> Result<()> {
+        self.commit(next, true, |_| Ok(()))
     }
     #[cfg(feature = "service")]
     pub fn interrupted(&self) -> Result<bool> {

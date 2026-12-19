@@ -2,24 +2,27 @@
 use crate::model::{Direction, Facts, Inventory, Record, Token};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub key: Token,
     pub record: Record,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Card {
     pub node: Item,
     pub inputs: Vec<Item>,
     pub outputs: Vec<Item>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Wire {
     pub link: Item,
     pub from: (Token, Token),
     pub to: (Token, Token),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Graph {
     pub devices: Vec<Item>,
     pub cards: Vec<Card>,

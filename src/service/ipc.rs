@@ -18,6 +18,7 @@ pub const CLIENTS: usize = 12;
 pub const QUEUE: usize = 8;
 pub const FRAME: usize = 4 * 1024 * 1024;
 pub struct Reply {
+    pub canvas: bool,
     pub queue: SyncSender<Arc<Vec<u8>>>,
     pub client: std::sync::Weak<()>,
 }
@@ -32,7 +33,7 @@ pub struct Listener {
     pub load: Arc<Mutex<(usize, usize)>>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
     pub version: u32,
@@ -71,6 +72,9 @@ fn read(reader: &mut impl BufRead) -> Result<Vec<u8>> {
         .take(FRAME as u64 + 1)
         .read_until(b'\n', &mut bytes)
         .map_err(|e| e.to_string())?;
+    if bytes.is_empty() {
+        return Err("Connection closed".into());
+    }
     if bytes.len() > FRAME || bytes.last() != Some(&b'\n') {
         return Err("Oversize or incomplete frame".into());
     }
@@ -109,6 +113,7 @@ fn connection(
     let (send, recv) = mpsc::sync_channel(1);
     let client = Arc::new(());
     let send = Reply {
+        canvas: msg.op == "canvas",
         queue: send,
         client: Arc::downgrade(&client),
     };
@@ -220,17 +225,23 @@ impl Drop for Listener {
     }
 }
 
-pub fn client(msg: Message, json: bool) -> Result<u8> {
+pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
     let mut stream = UnixStream::connect(path(&msg.remote)?)
         .map_err(|e| format!("Service unavailable · {e}"))?;
     peer(&stream)?;
-    let watch = msg.op == "watch";
+    let watch = matches!(msg.op.as_str(), "watch" | "canvas");
     if !watch {
         stream
             .set_read_timeout(Some(Duration::from_secs(6)))
             .map_err(|e| e.to_string())?;
     }
     let data = serde_json::to_vec(&msg).map_err(|e| e.to_string())?;
+    if data.len() >= FRAME {
+        return Err("Request exceeds IPC frame limit".into());
+    }
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| e.to_string())?;
     stream
         .write_all(&data)
         .and_then(|_| stream.write_all(b"\n"))
@@ -248,17 +259,24 @@ pub fn client(msg: Message, json: bool) -> Result<u8> {
             if let Some(prev) = last
                 && prev + 1 != seq
             {
-                return Ok(print(&error(3, "Revision gap · resync"), json));
+                receive(error(3, "Revision gap · resync"))?;
+                return Ok(3);
             }
             last = Some(seq);
         }
-        print(&value, json);
+        receive(value)?;
         if !watch || code > 1 {
             return Ok(code);
         }
     }
 }
 
+pub fn client(msg: Message, json: bool) -> Result<u8> {
+    exchange(msg, |v| {
+        print(&v, json);
+        Ok(())
+    })
+}
 #[cfg(test)]
 mod tests {
     #[test]

@@ -5,6 +5,21 @@ use plan::{Bound, Row};
 const REVIEW: &str = "Interrupted operation · review before resume";
 const HISTORY: usize = 128;
 
+#[derive(serde::Serialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Pending,
+    Unknown,
+    Failed,
+    Complete,
+}
+
+struct Batch {
+    interrupted: bool,
+    remaining: VecDeque<(String, patch::Leg)>,
+    lines: Vec<String>,
+    removed: HashSet<Token>,
+}
 struct Job {
     plan: Plan,
     replanned: bool,
@@ -31,11 +46,12 @@ struct Manager {
     owned: HashSet<Token>,
     bindings: HashMap<String, Bound>,
     last: HashMap<String, String>,
-    results: VecDeque<(String, String)>,
+    results: VecDeque<(String, String, Outcome)>,
     rows: Vec<Row>,
     dirty: bool,
     writes: u64,
     watchers: Vec<Reply>,
+    batch: Option<Batch>,
     peak: usize,
     queue_peak: usize,
     dropped: usize,
@@ -87,6 +103,7 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
         dirty: true,
         writes: 0,
         watchers: vec![],
+        batch: None,
         peak: 0,
         queue_peak: 0,
         dropped: 0,
@@ -106,7 +123,7 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
             listener.requests.try_recv().inspect(|_| stats.0 -= 1)
         };
         if let Ok((msg, reply)) = next {
-            let watch = msg.op == "watch";
+            let watch = matches!(msg.op.as_str(), "watch" | "canvas");
             let response = m.command(msg);
             let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
             m.watchers.retain(|w| w.client.strong_count() != 0);
@@ -131,9 +148,22 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
 impl Manager {
     fn publish(&mut self, sent: &mut u64) {
         if self.sequence != *sent && !self.watchers.is_empty() {
-            let bytes = ipc::frame(&self.snapshot(None));
+            let status = self.snapshot(None);
+            let bytes = ipc::frame(&status);
+            let canvas = self
+                .watchers
+                .iter()
+                .any(|w| w.canvas)
+                .then(|| ipc::frame(&self.canvas(status)));
             self.watchers.retain(|w| {
-                if w.queue.try_send(bytes.clone()).is_err() {
+                if w.queue
+                    .try_send(if w.canvas {
+                        canvas.clone().unwrap()
+                    } else {
+                        bytes.clone()
+                    })
+                    .is_err()
+                {
                     self.dropped += 1;
                     false
                 } else {
@@ -153,12 +183,12 @@ impl Manager {
             self.sequence
         )
     }
-    fn remember(&mut self, ticket: String, outcome: String) {
-        self.results.retain(|(id, _)| id != &ticket);
+    fn remember(&mut self, ticket: String, outcome: String, kind: Outcome) {
+        self.results.retain(|(id, _, _)| id != &ticket);
         if self.results.len() == HISTORY {
             self.results.pop_front();
         }
-        self.results.push_back((ticket, outcome));
+        self.results.push_back((ticket, outcome, kind));
     }
     fn save(&mut self, routes: Vec<Route>) -> Result<()> {
         if let Some(e) = &self.fault {
@@ -190,7 +220,7 @@ impl Manager {
                     for key in j.keys {
                         self.last.insert(key, "Unknown · server lost".into());
                     }
-                    self.remember(j.ticket, "Unknown · server lost".into());
+                    self.finish_batch(j.ticket, "Unknown · server lost".into(), Outcome::Unknown);
                 }
             }
         }
@@ -225,9 +255,16 @@ impl Manager {
                 if self
                     .results
                     .back()
-                    .is_none_or(|(_, s)| !s.starts_with("Unknown"))
+                    .is_none_or(|(_, _, kind)| *kind != Outcome::Unknown)
                 {
-                    self.remember(id, "Unknown · awaiting worker confirmation".into());
+                    if let Some(b) = &mut self.batch {
+                        b.interrupted = true;
+                    }
+                    self.remember(
+                        id,
+                        "Unknown · awaiting worker confirmation".into(),
+                        Outcome::Unknown,
+                    );
                     self.dirty = true;
                 }
             }
@@ -350,13 +387,17 @@ impl Manager {
             }
             let graph = self.view.graph.as_deref().unwrap();
             let rows = plan::rows(&preview, graph, &self.owned);
-            for leg in &plan.legs {
+            for leg in plan.legs.iter().filter(|l| remove || l.existing.is_none()) {
                 if let Some(i) = rows.iter().position(|r| r.pair == Some(leg.pair)) {
                     targets.push((i, leg.pair));
                 }
             }
         }
-        let count = plan.legs.len();
+        let count = plan
+            .legs
+            .iter()
+            .filter(|l| remove || l.existing.is_none())
+            .count();
         let check = move |g: &Graph| {
             let rows = plan::rows(&preview, g, &HashSet::new());
             if targets.len() != count
@@ -390,7 +431,11 @@ impl Manager {
         for k in keys {
             self.last.insert(k, outcome.clone());
         }
-        self.remember(ticket, outcome);
+        if self.pending.is_none() {
+            self.finish_batch(ticket, outcome, Outcome::Failed)
+        } else {
+            self.remember(ticket, outcome, Outcome::Pending)
+        }
         self.dirty = true;
     }
     fn finish(&mut self, status: patch::Status) {
@@ -422,6 +467,7 @@ impl Manager {
             return;
         }
         let mut result = status.lines.join(" / ").replace("Temporary ·", "Service ·");
+        let mut failed = status.failed;
         if !job.remove {
             let mut routes = self.editor.base.routes.clone();
             let external_won = status.stale_before_dispatch
@@ -461,6 +507,7 @@ impl Manager {
                     r.paused = Some("Unconfirmed creation · inspect before resume".into());
                 }
             }
+            failed = !confirmed;
             if !confirmed {
                 result = format!("Failed or unconfirmed · {result}");
             }
@@ -469,6 +516,7 @@ impl Manager {
                 std::process::exit(72);
             }
             if let Err(e) = self.save(routes) {
+                failed = true;
                 result = format!("Storage failure · inspect residuals · {e} · {result}");
             }
         } else if status.failed {
@@ -481,8 +529,110 @@ impl Manager {
                 self.last.insert(k, result.clone());
             }
         }
-        self.remember(job.ticket, result);
+        self.finish_batch(
+            job.ticket,
+            result,
+            if failed {
+                Outcome::Failed
+            } else {
+                Outcome::Complete
+            },
+        );
         self.dirty = true;
+    }
+    fn start_batch(&mut self, plan: Plan, ticket: &str) -> Result<String> {
+        let mut remaining = VecDeque::new();
+        for leg in plan.legs {
+            let mut matches = self.rows.iter().enumerate().filter(|(_, row)| {
+                row.link == leg.existing && row.pair == Some(leg.pair) && row.links.len() == 1
+            });
+            let (i, _) = matches
+                .next()
+                .ok_or("No unique managed intent for selected link")?;
+            if matches.next().is_some() {
+                return Err("Conflicting managed intents".into());
+            }
+            remaining.push_back((self.editor.base.routes[i].key.clone(), leg));
+        }
+        self.batch = Some(Batch {
+            interrupted: false,
+            remaining,
+            lines: vec![],
+            removed: HashSet::new(),
+        });
+        if let Err(e) = self.release_next(ticket) {
+            self.batch = None;
+            return Err(e);
+        }
+        Ok("Managed removal accepted".into())
+    }
+    fn release_next(&mut self, ticket: &str) -> Result<()> {
+        let batch = self.batch.as_ref().unwrap();
+        let (key, leg) = batch.remaining.front().unwrap().clone();
+        let k = leg.existing.unwrap();
+        let i = self
+            .editor
+            .base
+            .routes
+            .iter()
+            .position(|r| r.key == key)
+            .ok_or("Intent changed")?;
+        if self.rows[i].link != Some(k) {
+            return Err("Binding changed".into());
+        }
+        let plan = patch::disconnect(self.view.graph.as_ref().unwrap(), &[k], &self.owned)?;
+        let mut expected = leg;
+        expected.contributors.retain(|k| !batch.removed.contains(k));
+        if plan.legs[0] != expected {
+            return Err("Selection changed".into());
+        }
+        let mut routes = self.editor.base.routes.clone();
+        let forgotten = routes.remove(i);
+        self.save(routes)?;
+        self.bindings.remove(&key);
+        self.dispatch(vec![key], plan, ticket.into(), Some(forgotten));
+        Ok(())
+    }
+    fn finish_batch(&mut self, ticket: String, result: String, mut kind: Outcome) {
+        let Some(batch) = self.batch.as_mut() else {
+            return self.remember(ticket, result, kind);
+        };
+        let (_, leg) = batch.remaining.pop_front().unwrap();
+        let k = leg.existing.unwrap();
+        batch.lines.push(format!("#{} · {result}", k.id));
+        batch.removed.insert(k);
+        if kind == Outcome::Complete && !batch.interrupted && !batch.remaining.is_empty() {
+            match self.release_next(&ticket) {
+                Ok(()) => return,
+                Err(e) => self
+                    .batch
+                    .as_mut()
+                    .unwrap()
+                    .lines
+                    .push(format!("Stopped · {e}")),
+            }
+        }
+        let mut batch = self.batch.take().unwrap();
+        if !batch.remaining.is_empty() && kind == Outcome::Complete {
+            kind = Outcome::Failed;
+        }
+        for (_, l) in batch.remaining {
+            batch
+                .lines
+                .push(format!("#{} · unattempted", l.existing.unwrap().id))
+        }
+        self.remember(ticket, batch.lines.join(" / "), kind);
+    }
+    fn canvas(&self, mut v: Value) -> Value {
+        v["document"] = json!(self.editor.base);
+        v["projection"] = self
+            .view
+            .graph
+            .as_deref()
+            .map(canvas::projection)
+            .unwrap_or_default();
+        v["latest"] = json!(self.results.back().map(|(_, s, _)| s));
+        v
     }
     fn snapshot(&self, only: Option<&str>) -> Value {
         let s = &self.editor.base;
@@ -551,19 +701,21 @@ impl Manager {
         }
         let arg = msg.argument.as_deref();
         match (msg.op.as_str(), arg) {
+            ("canvas", None) => return self.canvas(self.snapshot(None)),
             ("status" | "watch", None) => return self.snapshot(None),
             ("explain", Some(key)) if self.editor.base.routes.iter().any(|r| r.key == key) => {
                 return self.snapshot(Some(key));
             }
             ("result", Some(id)) => {
-                return match self.results.iter().find(|(ticket, _)| ticket == id) {
-                    Some((_, result)) => {
-                        json!({"version":1,"code":0,"id":id,"result":result,"instance":self.instance})
+                return match self.results.iter().find(|(ticket, _, _)| ticket == id) {
+                    Some((_, result, kind)) => {
+                        json!({"version":1,"code":0,"id":id,"outcome":kind,"result":result,"instance":self.instance})
                     }
                     None => error(1, "Unknown request · expired, restarted or never accepted"),
                 };
             }
-            ("activate" | "stop", None) | ("add" | "pause" | "resume" | "forget", Some(_)) => {}
+            ("activate" | "stop", None)
+            | ("layout" | "patch" | "manage" | "add" | "pause" | "resume" | "forget", Some(_)) => {}
             _ => {
                 return error(
                     2,
@@ -618,13 +770,15 @@ impl Manager {
         self.dirty = true;
         match result {
             Ok(text) => {
-                if self.pending.is_none() {
-                    self.remember(ticket.clone(), text.clone());
+                if self.pending.is_none()
+                    && self.results.back().is_none_or(|(id, _, _)| id != &ticket)
+                {
+                    self.remember(ticket.clone(), text.clone(), Outcome::Complete);
                 }
                 json!({"version":1,"code":0,"id":ticket,"message":format!("{text} · result {ticket}"),"revision":self.editor.base.revision,"instance":self.instance})
             }
             Err(e) => {
-                self.remember(ticket, e.clone());
+                self.remember(ticket, e.clone(), Outcome::Failed);
                 error(if self.fault.is_some() { 4 } else { 2 }, &e)
             }
         }
@@ -640,6 +794,67 @@ impl Manager {
         }
         let arg = msg.argument.as_ref().unwrap();
         let g = self.view.graph.as_deref().unwrap();
+        if msg.op == "layout" {
+            let draft = Session::decode(arg.as_bytes())?;
+            if !s.layout_only(&draft) || draft.revision != s.revision {
+                return Err("Stale layout · review changes".into());
+            }
+            if let Err(e) = self.editor.save(&draft) {
+                self.fault = Some(e.clone());
+                self.active = false;
+                return Err(e);
+            }
+            return Ok("Layout saved".into());
+        }
+        if matches!(msg.op.as_str(), "patch" | "manage") {
+            if !self.active {
+                return Err("Activate first".into());
+            }
+            let plan: Plan = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+            plan.validate(g, &self.owned)?;
+            if plan.remove {
+                if msg.op != "patch" || !msg.release {
+                    return Err("Explicit managed removal required".into());
+                }
+                return self.start_batch(plan, ticket);
+            }
+            let claim = msg.op == "manage";
+            let mut next = canvas::addition(&s, g, &plan, claim)?;
+            let rows = plan::rows(&next, g, &self.owned);
+            let mut keys = vec![];
+            for ((r, row), leg) in next
+                .routes
+                .iter_mut()
+                .zip(rows)
+                .skip(s.routes.len())
+                .zip(plan.legs.iter().filter(|l| l.existing.is_some() == claim))
+            {
+                if row.pair != Some(leg.pair)
+                    || if claim {
+                        row.state != "satisfied"
+                            || row.link != leg.existing
+                            || self.owned.contains(&row.link.unwrap())
+                    } else {
+                        row.state != "ready"
+                    }
+                {
+                    return Err("Conflicting, unsafe or changed endpoint".into());
+                }
+                if !claim {
+                    r.paused = Some(REVIEW.into());
+                    keys.push(r.key.clone())
+                }
+            }
+            if let Err(e) = self.editor.stage(&next) {
+                self.fault = Some(e.clone());
+                self.active = false;
+                return Err(e);
+            }
+            if !claim {
+                self.dispatch(keys, plan, ticket.into(), None)
+            }
+            return Ok("Route recorded".into());
+        }
         if msg.op == "add" {
             if !self.active {
                 return Err("Activate first".into());

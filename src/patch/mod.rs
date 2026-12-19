@@ -10,21 +10,21 @@ use std::collections::HashSet;
 pub use worker::{Client, Server, Status, Worker, channel};
 
 pub type End = (Token, Token);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pair(pub End, pub End);
 impl Pair {
     pub fn matches(self, w: &Wire) -> bool {
         self == Self(w.from, w.to)
     }
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Leg {
     pub pair: Pair,
     pub existing: Option<Token>,
     pub contributors: Vec<Token>,
     pub label: String,
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Plan {
     pub legs: Vec<Leg>,
     pub remove: bool,
@@ -180,7 +180,8 @@ pub fn plan(
             .ok_or("Missing link. Inspect the current topology")?;
             if !owned.contains(&w.link.key) {
                 return Err(
-                    "External link. Only this connection’s temporary links can be removed".into(),
+                    "External link. Only links owned by this patching authority can be removed"
+                        .into(),
                 );
             }
             Some(w.link.key)
