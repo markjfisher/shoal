@@ -1,0 +1,160 @@
+=== offline ===
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 0.48s
+     Running unittests src/lib.rs (target/release/deps/shoal-882daef95d738b1d)
+
+running 1 test
+test dsp::compile::ownership::destruction_thread_and_final_sample ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/control.rs (target/release/deps/control-cd97fc2b03264e31)
+
+running 5 tests
+test concurrent_feedback_tracks_rendered_sequence ... ok
+test fault_latch_and_buffer_extents ... ok
+test identity_metadata_and_validation ... ok
+test reject_before_publication ... ok
+test saturation_and_explicit_commit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/realtime.rs (target/release/deps/realtime-be91e057d1c9278b)
+
+running 1 test
+test allocation_audit ... 64x64, 128 stages, 1024 sends, 1408 parameters, 2048 frames, full rings: retained 1303568 bytes, inline Renderer=3456 Control=288
+100181 measured callbacks, 2004 applied, RT alloc/realloc/free=0/0/0. Lifecycle alloc/free=18163/18163 bytes=2654029/2654029
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/signals.rs (target/release/deps/signals-e0df0fd8d758d580)
+
+running 7 tests
+test bypass_skips_trim_but_never_mute_or_safety ... ok
+test detect_channel_swap_lost_block_and_offset ... 3x5 sample 512 input [1.0, 0.0, 0.0] output [0.5, 0.0, 0.0, 0.5, 0.0]
+3x5 sample 513 input [-1.0, 0.0, 0.0] output [-0.5, 0.0, 0.0, -0.5, 0.0]
+3x5 sample 514 input [0.0, 1.0, 0.0] output [0.0, -0.25, -0.1252968, 0.0, 0.0]
+3x5 sample 515 input [0.0, -1.0, 0.0] output [0.0, 0.25, 0.1252968, 0.0, 0.0]
+3x5 sample 516 input [0.0, 0.0, 1.0] output [0.0, 0.99763113, 0.5, 0.0, 0.0]
+3x5 sample 517 input [0.0, 0.0, -1.0] output [0.0, -0.99763113, -0.5, 0.0, 0.0]
+ok
+test isolate_fault_and_silent_default ... ok
+test metering_and_invalid_values ... ok
+test partition_and_signal_oracle ... 189 streams, 5755860 output samples, max absolute errors signal=2.488174821735356e-8 peak=2.488174821735356e-8 rms=1.1917345443812621e-9
+ok
+test ramp_retarget_and_matrix ... ok
+test serial_parallel ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+=== rust ===
+--no-default-features
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--features gui
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--features service
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--all-features
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== reg ===
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [3.841, 3.55, 3.825, 3.422, 3.842, 3.811, 3.692, 4.046, 3.917, 3.726]
+watch initial ms 3.14
+B3 cycle 1 ms [0.916, 0.968, 0.805, 0.338, 0.736]
+B3 cycle 2 ms [0.851, 0.87, 0.783, 0.834, 0.783]
+B3 cycle 3 ms [0.812, 0.957, 0.835, 0.753, 0.77]
+B3 cycle 4 ms [0.864, 0.891, 0.81, 0.445, 0.785]
+B3 cycle 5 ms [0.978, 0.85, 0.822, 0.774, 0.77]
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 31 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 0.785 ms No such file or directory (os error 2)
+B5 silent 4010.742 ms timeout waiting for registry sync
+B5 terminated server 3.144 ms shoal: /tmp/shoal-iwodhabc/shoal-m0: PipeWire error on proxy 0 (-32): connection error
+PASS Counter({'optional SPA params': 178})
+PASS cycles Counter({'Client': 231, 'Port': 200, 'Node': 40, 'Link': 33})
+PASS temporary cross-channel and invalid hover
+PASS fanout Counter({'Client': 28, 'Port': 18, 'Node': 5, 'Link': 3})
+PASS failure Counter({'Client': 25, 'Port': 16, 'Node': 4, 'Link': 2})
+PASS lifetime Counter({'Client': 60, 'Port': 36, 'Node': 7, 'Link': 6})
+PASS guards Counter({'Client': 29, 'Port': 24, 'Node': 6, 'Link': 3})
+PASS loss {'Disconnected': 'PipeWire error on proxy 0 (-32): connection error'}
+PASS pause
+PASS pause-loss
+PASS [('-', 'Link'), ('-', 'Link'), ('-', 'Link'), ('+', 'Link'), ('-', 'Link')]
+PASS same-window PipeWire restart, 21 positions, generation 2
+PASS import into empty storage, invalid camera, close cancel/discard/save, new layout
+PASS persistent positions, late arrival, bookmarks, camera and unchanged routing
+PASS import preview, suggested name, validation, cancellation, export protection, saved copy, undo and unchanged saves
+PASS camera, topology churn, bookmark reversal, temporary routing and discard with live link
+PASS session switching and recovery with temporary ownership preserved
+
+=== interaction ===
+max zoom anchor error 0.0001299266355007081
+25 changes: largest position error 7.008705708676176e-06
+distinct 100% port hits 87
+PASS check
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.477669515064918 1100 27.285579475574195 31.86839702539146 42.746552964672446 0
+PASS baseline
+duration, samples, p50/p95/max ms, idle frames in 5 s 30.385086293914355 980 30.515888473019004 34.7584750270471 40.013714926317334 0
+PASS dense
+
+=== service ===
+PASS activation x10 and five cycles ms {'initial': [48.95], 'late': [31.95, 32.88, 35.47, 34.18, 31.13], 'return': [57.36, 57.24, 65.65, 58.83, 71.07], 'service': [50.02, 48.89, 51.98, 49.7, 50.69], 'server': [177.64, 17 …
+PASS source-first and destination-first ms [73.42, 59.68, 70.81, 60.29, 69.6, 67.19, 57.33, 67.69, 36.23, 63.88]
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 56.52
+PASS stereo {'code': 0, 'id': '0c13f457-c7b5-4790-82aa-eb83c4bffc08.1.2.0.4', 'instance': '0c13f457-c7b5-4790-82aa-eb83c4bffc08', 'outcome': 'failed', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed …
+PASS crash removal ms 24.7
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+stall/divergence ms 30235.02 resync ms 12.77 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+stall/divergence ms 30227.32 resync ms 10.43 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True
+
+=== managed ===
+PASS workflow
+PASS silent
+PASS late
+PASS cycles
+PASS failure
+PASS failure_existing
+PASS mix
+PASS external
+PASS concurrent
+PASS recovery
+
+=== audio ===
+control [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.118 service CPU % 0.183 RSS kB 9196
+churn [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.233 RSS kB 9744
