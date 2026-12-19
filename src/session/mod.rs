@@ -1,5 +1,6 @@
 //! Portable, inert session data. Live PipeWire tokens never cross this boundary.
 pub mod layout;
+pub mod racks;
 pub mod resolve;
 pub mod store;
 use crate::workspace::Point;
@@ -21,6 +22,9 @@ pub fn text(s: &str) -> Result<()> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Selector {
+    Rack {
+        id: shoal::dsp::Id,
+    },
     Virtual {
         name: String,
         class: String,
@@ -40,6 +44,7 @@ pub enum Selector {
 impl Selector {
     pub fn validate(&self) -> Result<()> {
         match self {
+            Self::Rack { .. } => (),
             Self::Virtual { name, class } => {
                 text(name)?;
                 if !matches!(
@@ -131,6 +136,12 @@ pub struct Route {
 #[serde(deny_unknown_fields)]
 pub struct Session {
     pub schema: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "racks::collection"
+    )]
+    pub racks: Option<Vec<racks::Definition>>,
     pub uuid: String,
     pub revision: u64,
     pub nodes: Vec<Node>,
@@ -141,6 +152,7 @@ impl Session {
     pub fn new() -> Result<Self> {
         Ok(Self {
             schema: 1,
+            racks: None,
             uuid: uuid()?,
             revision: 0,
             nodes: vec![],
@@ -149,8 +161,11 @@ impl Session {
         })
     }
     pub fn validate(&self) -> Result<()> {
-        if self.schema != 1 {
-            return Err(format!("Unsupported session schema {}", self.schema));
+        if !matches!((self.schema, &self.racks), (1, None) | (2, Some(_))) {
+            return Err(format!(
+                "Unsupported session schema or invalid racks field for version {}",
+                self.schema
+            ));
         }
         if self.uuid == "00000000-0000-0000-0000-000000000000"
             || self.uuid.len() != 36
@@ -205,6 +220,7 @@ impl Session {
                 }
             }
         }
+        racks::validate(self)?;
         let mut names = HashSet::new();
         for b in &self.bookmarks {
             text(&b.name)?;
@@ -238,7 +254,11 @@ impl Session {
             .collect()
     }
     pub fn layout_only(&self, other: &Self) -> bool {
-        if self.uuid != other.uuid || self.routes != other.routes {
+        if self.uuid != other.uuid
+            || self.routes != other.routes
+            || self.schema != other.schema
+            || self.racks != other.racks
+        {
             return false;
         }
         let table = |s: &Self| {

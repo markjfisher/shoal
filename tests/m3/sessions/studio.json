@@ -1,0 +1,405 @@
+{
+  "schema": 2,
+  "uuid": "c1000000-0000-4000-8000-000000000000",
+  "revision": 1,
+  "nodes": [
+    {
+      "key": "games",
+      "selector": {
+        "virtual": {
+          "name": "games_sink",
+          "class": "Audio/Sink"
+        }
+      },
+      "position": [
+        790,
+        252
+      ]
+    },
+    {
+      "key": "record",
+      "selector": {
+        "virtual": {
+          "name": "recorder_sink",
+          "class": "Audio/Sink"
+        }
+      },
+      "position": [
+        1210,
+        252
+      ]
+    },
+    {
+      "key": "app",
+      "selector": {
+        "application": {
+          "id": "org.shoal.fixture",
+          "stream": "app0",
+          "class": "Stream/Output/Audio"
+        }
+      },
+      "position": [
+        -42,
+        252
+      ]
+    },
+    {
+      "key": "interface",
+      "selector": {
+        "hardware": {
+          "device": "SHOAL-FIXTURE-01",
+          "profile": "pro-audio",
+          "role": "capture",
+          "class": "Audio/Source/Virtual"
+        }
+      },
+      "position": [
+        -42,
+        4
+      ]
+    },
+    {
+      "key": "late",
+      "selector": {
+        "virtual": {
+          "name": "temporary",
+          "class": "Audio/Sink"
+        }
+      },
+      "position": [
+        -620,
+        560
+      ]
+    },
+    {
+      "key": "c1000000-0000-4000-8000-00000000000a",
+      "selector": {
+        "rack": {
+          "id": "c1000000-0000-4000-8000-00000000000a"
+        }
+      },
+      "position": null
+    },
+    {
+      "key": "c1000000-0000-4000-8000-000000000014",
+      "selector": {
+        "rack": {
+          "id": "c1000000-0000-4000-8000-000000000014"
+        }
+      },
+      "position": null
+    },
+    {
+      "key": "c1000000-0000-4000-8000-00000000001e",
+      "selector": {
+        "rack": {
+          "id": "c1000000-0000-4000-8000-00000000001e"
+        }
+      },
+      "position": null
+    }
+  ],
+  "routes": [
+    {
+      "key": "existing",
+      "output": {
+        "node": "app",
+        "port": "monitor_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "input": {
+        "node": "games",
+        "port": "playback_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "paused": null
+    },
+    {
+      "key": "record-left",
+      "output": {
+        "node": "games",
+        "port": "monitor_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "input": {
+        "node": "record",
+        "port": "playback_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "paused": null
+    },
+    {
+      "key": "record-right",
+      "output": {
+        "node": "games",
+        "port": "monitor_FR",
+        "channel": "FR",
+        "media": "audio"
+      },
+      "input": {
+        "node": "record",
+        "port": "playback_FR",
+        "channel": "FR",
+        "media": "audio"
+      },
+      "paused": "Owner paused"
+    },
+    {
+      "key": "late-arrival",
+      "output": {
+        "node": "games",
+        "port": "monitor_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "input": {
+        "node": "late",
+        "port": "playback_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "paused": null
+    },
+    {
+      "key": "feed",
+      "output": {
+        "node": "app",
+        "port": "monitor_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "input": {
+        "node": "c1000000-0000-4000-8000-00000000001e",
+        "port": "port-c1000000000040008000000000000021",
+        "channel": null,
+        "media": "audio"
+      },
+      "paused": null
+    },
+    {
+      "key": "mix",
+      "output": {
+        "node": "c1000000-0000-4000-8000-00000000001e",
+        "port": "port-c1000000000040008000000000000023",
+        "channel": null,
+        "media": "audio"
+      },
+      "input": {
+        "node": "record",
+        "port": "playback_FL",
+        "channel": "FL",
+        "media": "audio"
+      },
+      "paused": null
+    }
+  ],
+  "bookmarks": [
+    {
+      "name": "Game capture",
+      "view": {
+        "center": [
+          790,
+          300
+        ],
+        "zoom": 1.15
+      }
+    }
+  ],
+  "racks": [
+    {
+      "name": "Voice",
+      "plan": {
+        "id": "c1000000-0000-4000-8000-00000000000a",
+        "inputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000000b",
+              "label": "Channel 11",
+              "channel": null
+            },
+            "gain_db": -3
+          }
+        ],
+        "stages": [],
+        "outputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000000f",
+              "label": "Channel 15",
+              "channel": null
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-00000000000b",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": null,
+            "bypass": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "Stereo",
+      "plan": {
+        "id": "c1000000-0000-4000-8000-000000000014",
+        "inputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000015",
+              "label": "Channel 21",
+              "channel": "FL"
+            },
+            "gain_db": -3
+          },
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000016",
+              "label": "Channel 22",
+              "channel": "FR"
+            },
+            "gain_db": -3
+          }
+        ],
+        "stages": [],
+        "outputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000019",
+              "label": "Channel 25",
+              "channel": "FL"
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-000000000015",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": null,
+            "bypass": false
+          },
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000001a",
+              "label": "Channel 26",
+              "channel": "FR"
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-000000000016",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": null,
+            "bypass": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "Matrix",
+      "plan": {
+        "id": "c1000000-0000-4000-8000-00000000001e",
+        "inputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000001f",
+              "label": "Channel 31",
+              "channel": "AUX0"
+            },
+            "gain_db": -3
+          },
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000020",
+              "label": "Channel 32",
+              "channel": "AUX0"
+            },
+            "gain_db": -3
+          },
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000021",
+              "label": "Channel 33",
+              "channel": null
+            },
+            "gain_db": -3
+          }
+        ],
+        "stages": [
+          {
+            "id": "c1000000-0000-4000-8000-000000000026",
+            "stage": {
+              "gain": {
+                "source": "c1000000-0000-4000-8000-000000000021",
+                "db": 2
+              }
+            }
+          },
+          {
+            "id": "c1000000-0000-4000-8000-000000000027",
+            "stage": {
+              "mix": [
+                {
+                  "source": "c1000000-0000-4000-8000-000000000026",
+                  "coefficient": -0.5
+                },
+                {
+                  "source": "c1000000-0000-4000-8000-00000000001f",
+                  "coefficient": 0.25
+                }
+              ]
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000023",
+              "label": "Channel 35",
+              "channel": null
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-000000000027",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": "c1000000-0000-4000-8000-000000000020",
+            "bypass": false
+          },
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-000000000024",
+              "label": "Channel 36",
+              "channel": null
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-000000000020",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": null,
+            "bypass": false
+          }
+        ]
+      }
+    }
+  ]
+}

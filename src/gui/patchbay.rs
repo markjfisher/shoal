@@ -564,6 +564,7 @@ impl Navigation {
 fn identity(g: &Graph, end: End, out: bool) -> String {
     use crate::session::{Selector, resolve::candidate};
     match patch::endpoint(g, end, out).and_then(|(c, _)| candidate(g, c)) {
+        Ok(Selector::Rack { id }) => format!("Rack {id}"),
         Ok(Selector::Virtual { name, class }) => format!("{name} ({class})"),
         Ok(Selector::Hardware {
             device,

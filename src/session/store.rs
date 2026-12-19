@@ -258,6 +258,16 @@ impl Editor {
             uncertain: false,
         })
     }
+    pub fn upgrade(&mut self) -> Result<()> {
+        self.upgrade_checked(|_| Ok(()))
+    }
+    fn upgrade_checked(&mut self, check: impl FnMut(Stage) -> std::io::Result<()>) -> Result<()> {
+        if self.interrupted()? {
+            return Err("Unclean service exit · review recovery before upgrading".into());
+        }
+        let next = self.base.upgraded()?;
+        self.commit(&next, true, check)
+    }
     pub fn save(&mut self, draft: &Session) -> Result<()> {
         self.commit(draft, false, |_| Ok(()))
     }
@@ -271,7 +281,6 @@ impl Editor {
     pub fn stage(&mut self, next: &Session) -> Result<()> {
         self.commit(next, true, |_| Ok(()))
     }
-    #[cfg(feature = "service")]
     pub fn interrupted(&self) -> Result<bool> {
         self.path
             .with_extension("running")
@@ -423,6 +432,72 @@ mod tests {
             }
             assert_eq!(load(&previous(p)).unwrap(), old);
             assert_eq!(fs::read_dir(p.parent().unwrap()).unwrap().count(), 3);
+        }
+    }
+
+    #[test]
+    fn explicit_upgrade_failure_boundaries() {
+        for failure in [
+            Stage::Write,
+            Stage::Sync,
+            Stage::Backup,
+            Stage::Publish,
+            Stage::Directory,
+        ] {
+            let tmp = Temp::path();
+            let p = &tmp.0;
+            let old = session();
+            let mut editor = Editor::create(p.clone(), old.clone()).unwrap();
+            let mut next = old.upgraded().unwrap();
+            assert!(editor.save(&next).is_err());
+            let before = fs::read(p).unwrap();
+            let err = editor
+                .upgrade_checked(|at| {
+                    if failure == at {
+                        Err(std::io::Error::other("interrupted"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap_err();
+            if failure == Stage::Directory {
+                assert!(err.contains("Durability unknown"));
+                assert!(editor.upgrade().unwrap_err().contains("Reopen"));
+            } else {
+                assert_eq!(load(p).unwrap(), old);
+                editor.upgrade().unwrap();
+            }
+            next.revision += 1;
+            assert_eq!(load(p).unwrap(), next);
+            assert_eq!(fs::read(previous(p)).unwrap(), before);
+            drop(editor);
+            let mut editor = Editor::open(p.clone(), next).unwrap();
+            editor
+                .upgrade_checked(|_| panic!("unchanged migration wrote storage"))
+                .unwrap();
+            assert_eq!(fs::read(previous(p)).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn v2_layout_roundtrip_preserves_rack_state() {
+        let tmp = Temp::path();
+        let p = &tmp.0;
+        let mut s = Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap();
+        let mut editor = Editor::create(p.clone(), s.clone()).unwrap();
+        let mut bad = s.clone();
+        bad.racks.as_mut().unwrap()[0].plan.outputs[0].mute = false;
+        assert!(editor.save(&bad).is_err());
+        for i in 1..=10 {
+            let old = s.clone();
+            s.nodes.last_mut().unwrap().position = Some([i as f32, 20.]);
+            editor.save(&s).unwrap();
+            drop(editor);
+            s.revision += 1;
+            assert_eq!(load(&previous(p)).unwrap(), old);
+            assert_eq!(load(p).unwrap(), s);
+            editor = Editor::open(p.clone(), s.clone()).unwrap();
+            editor.commit(&s, false, |_| panic!("no-op save")).unwrap();
         }
     }
 }

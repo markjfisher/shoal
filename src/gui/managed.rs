@@ -536,6 +536,7 @@ impl Navigation {
 fn node_name(selector: &crate::session::Selector) -> &str {
     use crate::session::Selector;
     match selector {
+        Selector::Rack { .. } => "Rack",
         Selector::Virtual { name, .. } => name,
         Selector::Hardware { role, .. } => role,
         Selector::Application { stream, .. } => stream,

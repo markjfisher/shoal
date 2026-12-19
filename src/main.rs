@@ -24,10 +24,62 @@ mod service;
 use std::{env, path::Path, process::ExitCode, time::Duration};
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME [--attach]]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]";
+    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME [--attach]]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\n--preview-upgrade NAME | --upgrade NAME UUID REVISION | --preview-racks FILE [DRAFT]\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]";
     let args: Vec<_> = env::args().skip(1).collect();
     #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
+        [op, name] if op == "--preview-upgrade" => {
+            let s = session::store::load(&session::store::session_path(name)?)?;
+            s.upgraded()?;
+            if s.schema == 2 {
+                println!("Already schema 2 · no changes");
+            } else {
+                let revision = s.revision.checked_add(1).ok_or("Revision exhausted")?;
+                println!(
+                    "Schema 1 → 2 · revision {} → {revision} · add empty rack collection · preserve {} nodes, {} routes, {} bookmarks and previous document",
+                    s.revision,
+                    s.nodes.len(),
+                    s.routes.len(),
+                    s.bookmarks.len()
+                );
+                println!("--upgrade {name} {} {}", s.uuid, s.revision);
+            }
+            return Ok(());
+        }
+        [op, name, id, rev] if op == "--upgrade" => {
+            let path = session::store::session_path(name)?;
+            let base = session::store::load(&path)?;
+            if id != &base.uuid || rev != &base.revision.to_string() {
+                return Err("Stale upgrade · preview again".into());
+            }
+            if base.schema == 2 {
+                println!("Already schema 2 · no changes");
+                return Ok(());
+            }
+            let mut editor = session::store::Editor::open(path, base)?;
+            editor.upgrade()?;
+            println!("Upgraded to schema 2 · revision {}", editor.base.revision);
+            return Ok(());
+        }
+        [op, file, rest @ ..] if op == "--preview-racks" && rest.len() <= 1 => {
+            let base = session::store::load(Path::new(file))?;
+            let draft = rest
+                .first()
+                .map(|path| session::store::load(Path::new(path)))
+                .transpose()?;
+            let lines = match &draft {
+                Some(d) => session::racks::diff(&base, d)?,
+                None => session::racks::preview(&base),
+            };
+            for line in lines {
+                println!("{line}");
+            }
+            let blocked = session::racks::feedback(draft.as_ref().unwrap_or(&base), &[]);
+            if !blocked.is_empty() {
+                return Err(blocked.join("\n"));
+            }
+            return Ok(());
+        }
         [op, file] if op == "--validate" => {
             let s = session::store::load(Path::new(file))?;
             println!(

@@ -93,6 +93,9 @@ impl<'a> Index<'a> {
         index
     }
     pub fn unique(&self, s: &Selector) -> Result<&'a Card> {
+        if matches!(s, Selector::Rack { .. }) {
+            return Err("Blocked · planned rack has no verified worker".into());
+        }
         if let Selector::Hardware { device, .. } = s
             && let Some(ids) = self.devices.get(device.as_str())
             && ids.len() > 1
@@ -241,6 +244,26 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
             "Layout {matched}/{count} matched · {external} external links unchanged · 0 releases"
         ),
     );
+    if session.has_racks() {
+        lines.extend(racks::describe(session));
+        // Fold observed paths through unsaved intermediate nodes into
+        // the proposed graph. Control characters are illegal in saved keys.
+        let keys = session
+            .nodes
+            .iter()
+            .filter_map(|n| Some((index.unique(&n.selector).ok()?.node.key, &n.key)))
+            .collect::<HashMap<_, _>>();
+        let key = |k: Token| {
+            keys.get(&k)
+                .map_or_else(|| format!("\0{}", k.id), |s| (*s).clone())
+        };
+        let observed = g
+            .wires
+            .iter()
+            .map(|w| (key(w.from.0), key(w.to.0)))
+            .collect::<Vec<_>>();
+        lines.extend(racks::feedback(session, &observed));
+    }
     for (k, e) in &index.weak {
         lines.push(format!("Blocked · node #{} · {e}", k.id));
     }
@@ -251,10 +274,12 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
             if let Some(why) = &r.paused {
                 return Ok(format!("Paused · {why}"));
             }
-            let p = Pair(
-                index.endpoint(&nodes, &r.output, true)?,
-                index.endpoint(&nodes, &r.input, false)?,
-            );
+            let output = index.endpoint(&nodes, &r.output, true);
+            let input = index.endpoint(&nodes, &r.input, false);
+            if let (Err(a), Err(b)) = (&output, &input) {
+                return Err(format!("{a} / {b}"));
+            }
+            let p = Pair(output?, input?);
             let existing = g.wires.iter().filter(|w| p.matches(w)).collect::<Vec<_>>();
             match existing.as_slice() {
                 [] => {

@@ -225,3 +225,20 @@ fn hardware_profile_remap_preserves_routing_and_missing_positions() {
     l.remap("interface", None).unwrap();
     assert!(l.draft.validate().is_ok());
 }
+
+#[test]
+fn planned_rack_does_not_hide_ambiguous_or_missing_peer() {
+    let s = Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap();
+    let mut inv = Inventory::new(7);
+    let mix = |inv: &Inventory| {
+        preview(&s, &graph(inv), &HashSet::new())
+            .into_iter()
+            .find(|line| line.starts_with("mix "))
+            .unwrap()
+    };
+    assert!(mix(&inv).contains("Waiting"));
+    insert(&mut inv, 1, node("recorder_sink"));
+    insert(&mut inv, 2, node("recorder_sink"));
+    let line = mix(&inv);
+    assert!(line.contains("Ambiguous") && line.contains("no verified worker"));
+}

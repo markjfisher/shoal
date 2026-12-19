@@ -68,6 +68,9 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
+    if editor.base.has_racks() {
+        return Err("Rack activation unavailable · use offline preview".into());
+    }
     let unclean = editor.interrupted()?;
     if unclean {
         let mut routes = editor.base.routes.clone();

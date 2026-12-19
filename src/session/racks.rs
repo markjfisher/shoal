@@ -1,0 +1,458 @@
+//! Inert declarations. A rack selector can never resolve as an external node.
+use super::*;
+use shoal::dsp::{Id, Port, Rack};
+use std::collections::BTreeMap;
+
+const WORKERS: usize = 32;
+const PORTS: usize = 512;
+const PLAN_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub name: String,
+    pub plan: Rack,
+}
+
+// Absent on v1, a required array (never null) on v2.
+pub fn collection<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<Definition>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
+
+fn ports(r: &Rack) -> impl Iterator<Item = (bool, &Port)> {
+    r.inputs
+        .iter()
+        .map(|i| (false, &i.port))
+        .chain(r.outputs.iter().map(|o| (true, &o.port)))
+}
+
+#[derive(Default)]
+struct Budget {
+    ports: usize,
+    bytes: usize,
+}
+impl Budget {
+    fn charge(&mut self, ports: usize, bytes: usize) -> Result<()> {
+        self.ports = self.ports.checked_add(ports).ok_or("Port count overflow")?;
+        self.bytes = self.bytes.checked_add(bytes).ok_or("Plan size overflow")?;
+        if self.ports > PORTS {
+            return Err(format!("Session exceeds {PORTS} rack ports"));
+        }
+        if self.bytes > PLAN_BYTES {
+            return Err(format!("Compiled rack plans exceed {PLAN_BYTES} bytes"));
+        }
+        Ok(())
+    }
+}
+
+pub fn validate(s: &Session) -> Result<()> {
+    let defs = s.racks.as_deref().unwrap_or_default();
+    if defs.len() > WORKERS {
+        return Err(format!("Session exceeds {WORKERS} racks"));
+    }
+    let mut budget = Budget::default();
+    let mut plans = HashMap::new();
+    for d in defs {
+        text(&d.name)?;
+        let r = &d.plan;
+        if plans.insert(r.id, r).is_some() {
+            return Err(format!("Duplicate rack {}", r.id));
+        }
+        let bytes = r
+            .plan_bytes()
+            .map_err(|e| format!("Rack {} · {e:?}", r.id))?;
+        budget.charge(r.inputs.len() + r.outputs.len(), bytes)?;
+    }
+    let mut pins = HashMap::new();
+    for n in &s.nodes {
+        if let Selector::Rack { id } = n.selector {
+            let r = plans
+                .remove(&id)
+                .ok_or_else(|| format!("Unknown rack {id}"))?;
+            if n.key != id.to_string() {
+                return Err(format!("Rack key must match {id}"));
+            }
+            let map = ports(r)
+                .map(|(out, p)| (p.machine_name(), (out, &p.channel)))
+                .collect::<HashMap<_, _>>();
+            pins.insert(&n.key, map);
+        }
+    }
+    if !plans.is_empty() {
+        return Err("Rack missing its node declaration".into());
+    }
+    for r in &s.routes {
+        for (out, e) in [(true, &r.output), (false, &r.input)] {
+            if let Some(map) = pins.get(&e.node)
+                && map.get(&e.port) != Some(&(out, &e.channel))
+            {
+                return Err(format!(
+                    "{} · unknown rack port, wrong direction or channel {}",
+                    r.key, e.port
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Session {
+    pub fn has_racks(&self) -> bool {
+        self.racks.as_ref().is_some_and(|r| !r.is_empty())
+    }
+
+    pub fn upgraded(&self) -> Result<Self> {
+        let mut next = self.clone();
+        next.schema = 2;
+        next.racks.get_or_insert_default();
+        next.encode()?;
+        Ok(next)
+    }
+}
+
+// Conservative node reachability includes every wet and dry path, even
+// when a strip is currently muted. Paused routes remain outside the plan.
+pub fn feedback(s: &Session, observed: &[(String, String)]) -> Vec<String> {
+    let mut edges = HashMap::<&str, Vec<&str>>::new();
+    for r in s.routes.iter().filter(|r| r.paused.is_none()) {
+        edges.entry(&r.output.node).or_default().push(&r.input.node);
+    }
+    for (a, b) in observed {
+        edges.entry(a).or_default().push(b);
+    }
+    let mut blocked = vec![];
+    for n in &s.nodes {
+        if !matches!(n.selector, Selector::Rack { .. }) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![n.key.as_str()];
+        while let Some(at) = stack.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            if let Some(next) = edges.get(at) {
+                if next.contains(&n.key.as_str()) {
+                    blocked.push(format!(
+                        "Blocked · combined feedback risk through rack {}",
+                        n.key
+                    ));
+                    break;
+                }
+                stack.extend(next)
+            }
+        }
+    }
+    blocked
+}
+
+fn sends(sends: &[shoal::dsp::Send]) -> String {
+    if sends.is_empty() {
+        return "silence".into();
+    }
+    sends
+        .iter()
+        .map(|s| format!("{} × {}", s.source, s.coefficient))
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+pub fn describe(s: &Session) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Session {} revision {} · planned only · 0 workers started",
+        s.uuid, s.revision
+    )];
+    for d in s.racks.iter().flatten() {
+        let r = &d.plan;
+        let bytes = match r.plan_bytes() {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                lines.push(format!("Invalid plan {} · {e:?}", r.id));
+                continue;
+            }
+        };
+        lines.push(format!(
+            "Rack {} · {} · {}×{} audio · {bytes} plan bytes",
+            r.id,
+            d.name,
+            r.inputs.len(),
+            r.outputs.len()
+        ));
+        for (out, p) in ports(r) {
+            lines.push(format!(
+                "  {} {} · {} · {}",
+                if out { "output" } else { "input" },
+                p.machine_name(),
+                p.label,
+                p.channel.as_deref().unwrap_or("no channel label")
+            ))
+        }
+        for input in &r.inputs {
+            lines.push(format!("  {} · gain {} dB", input.port.id, input.gain_db));
+        }
+        for stage in &r.stages {
+            match &stage.stage {
+                shoal::dsp::Stage::Gain { source, db } => {
+                    lines.push(format!("  {} · {source} gain {db} dB", stage.id))
+                }
+                shoal::dsp::Stage::Mix(mix) => {
+                    lines.push(format!("  {} · mix {}", stage.id, sends(mix)))
+                }
+            }
+        }
+        for o in &r.outputs {
+            lines.push(format!(
+                "  {} · wet {} trim {} dB · mute {} bypass {} dry {}",
+                o.port.id,
+                sends(&o.sends),
+                o.trim_db,
+                o.mute,
+                o.bypass,
+                o.dry_input.map_or("silence".into(), |id| id.to_string())
+            ))
+        }
+    }
+    lines
+}
+
+pub fn preview(s: &Session) -> Vec<String> {
+    let mut lines = describe(s);
+    for r in &s.routes {
+        lines.push(format!(
+            "{} · {} / {} → {} / {} · {}",
+            r.key,
+            r.output.node,
+            r.output.port,
+            r.input.node,
+            r.input.port,
+            r.paused
+                .as_deref()
+                .map_or("availability unknown offline".into(), |why| format!(
+                    "Paused · {why}"
+                ))
+        ))
+    }
+    lines
+}
+
+fn boundary(r: &Rack) -> Vec<(Id, bool, &Option<String>)> {
+    ports(r).map(|(out, p)| (p.id, out, &p.channel)).collect()
+}
+
+pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
+    if old.schema != 2 || new.schema != 2 || old.uuid != new.uuid || old.revision != new.revision {
+        return Err("Expected two schema 2 documents with the same identity and revision".into());
+    }
+    let mut lines = preview(new);
+    let mut next = new
+        .racks
+        .iter()
+        .flatten()
+        .map(|d| (d.plan.id, d))
+        .collect::<BTreeMap<_, _>>();
+    for d in old.racks.iter().flatten() {
+        let id = d.plan.id;
+        let key = id.to_string();
+        let replacement = next.remove(&id);
+        if let Some(after) = replacement {
+            if boundary(&d.plan) == boundary(&after.plan) {
+                if d != after {
+                    lines.push(format!("Edit {id} · stable boundary"))
+                }
+                continue;
+            }
+            for (out, p) in ports(&d.plan) {
+                if let Some((dir, q)) = ports(&after.plan).find(|(_, q)| p.id == q.id)
+                    && (dir != out || q.channel != p.channel)
+                {
+                    return Err(format!(
+                        "Changed meaning of port {} · allocate a fresh UUID",
+                        p.id
+                    ));
+                }
+            }
+        }
+        let action = if replacement.is_none() {
+            "Remove"
+        } else {
+            "Reshape"
+        };
+        lines.push(format!("{action} {id} · blocked pending verified stop and live link review · external connections may be lost"));
+        for (_, p) in ports(&d.plan) {
+            if replacement.is_none_or(|r| !ports(&r.plan).any(|(_, q)| q.id == p.id)) {
+                lines.push(format!("Removed port {} · {}", p.machine_name(), p.label))
+            }
+        }
+        for r in &old.routes {
+            if r.output.node == key || r.input.node == key {
+                lines.push(format!("Affected route {} · review explicitly", r.key));
+                if replacement.is_none() {
+                    return Err(format!(
+                        "Remove route reference {} before rack removal",
+                        r.key
+                    ));
+                }
+            }
+        }
+    }
+    for (id, d) in next {
+        let key = id.to_string();
+        if d.plan.outputs.iter().any(|o| !o.mute)
+            || new
+                .routes
+                .iter()
+                .any(|r| r.output.node == key || r.input.node == key)
+        {
+            return Err(format!("New rack {id} must be muted and unrouted"));
+        }
+        lines.push(format!("Add {id} · muted and unrouted"))
+    }
+    Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn studio() -> Session {
+        Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap()
+    }
+
+    #[test]
+    fn aggregate_resources() {
+        let mut b = Budget::default();
+        b.charge(PORTS, PLAN_BYTES).unwrap();
+        assert!(b.charge(0, 1).is_err());
+        assert!(Budget::default().charge(PORTS + 1, 0).is_err());
+        let mut s = studio();
+        let mut d = s.racks.take().unwrap().remove(0);
+        s.nodes.clear();
+        s.routes.clear();
+        s.racks = Some(vec![]);
+        for i in 1..=WORKERS + 1 {
+            let id = Id(i as u128);
+            d.plan.id = id;
+            s.racks.as_mut().unwrap().push(d.clone());
+            s.nodes.push(Node {
+                key: id.to_string(),
+                selector: Selector::Rack { id },
+                position: None,
+            });
+            assert_eq!(s.validate().is_ok(), i <= WORKERS)
+        }
+        s.racks.as_mut().unwrap().pop();
+        s.nodes.pop();
+        for d in s.racks.as_mut().unwrap() {
+            let mut inlet = d.plan.inputs[0].clone();
+            for n in 1..15 {
+                inlet.port.id = Id(200 + n);
+                d.plan.inputs.push(inlet.clone());
+            }
+        }
+        s.validate().unwrap(); // 32 × (15 + 1)
+        let mut extra = d.plan.inputs[0].clone();
+        extra.port.id = Id(300);
+        s.racks.as_mut().unwrap()[0].plan.inputs.push(extra);
+        assert!(s.validate().unwrap_err().contains("512"));
+    }
+
+    #[test]
+    fn dense_plans_are_charged_before_publication() {
+        use shoal::dsp::{Processor, Send, Stage};
+        let mut s = studio();
+        let mut d = s.racks.take().unwrap().remove(0);
+        s.nodes.clear();
+        s.routes.clear();
+        s.racks = Some(vec![]);
+        let mut sources = vec![d.plan.inputs[0].port.id];
+        d.plan.outputs[0].sends.clear();
+        for n in 0..128 {
+            let id = Id(1000 + n);
+            let stage = Stage::Mix(
+                sources
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .map(|&source| Send {
+                        source,
+                        coefficient: 1.,
+                    })
+                    .collect(),
+            );
+            d.plan.stages.push(Processor { id, stage });
+            sources.push(id);
+        }
+        let bytes = d.plan.plan_bytes().unwrap();
+        assert!(bytes * WORKERS > PLAN_BYTES);
+        for i in 1..=PLAN_BYTES / bytes + 1 {
+            let id = Id(i as u128);
+            d.plan.id = id;
+            s.racks.as_mut().unwrap().push(d.clone());
+            s.nodes.push(Node {
+                key: id.to_string(),
+                selector: Selector::Rack { id },
+                position: None,
+            });
+            if i * bytes <= PLAN_BYTES {
+                s.validate().unwrap()
+            } else {
+                assert!(s.validate().unwrap_err().contains("Compiled rack plans"))
+            }
+        }
+    }
+
+    #[test]
+    fn stopped_boundary_and_route_guards() {
+        let s = studio();
+        let mut draft = s.clone();
+        let r = &mut draft.racks.as_mut().unwrap()[2].plan;
+        r.inputs[0].port.label = "Renamed".into();
+        assert!(!s.layout_only(&draft));
+        assert!(
+            diff(&s, &draft)
+                .unwrap()
+                .join(" ")
+                .contains("stable boundary")
+        );
+        draft.racks.as_mut().unwrap()[2].plan.inputs.swap(0, 1);
+        let lines = diff(&s, &draft).unwrap().join(" ");
+        assert!(lines.contains("Reshape") && lines.contains("Affected route mix"));
+        draft.racks.as_mut().unwrap()[2].plan.inputs[0].port.channel = None;
+        draft.validate().unwrap();
+        assert!(diff(&s, &draft).is_err());
+        draft.racks.as_mut().unwrap().pop();
+        draft.nodes.pop();
+        draft.routes.truncate(4);
+        draft.validate().unwrap();
+        assert!(diff(&s, &draft).is_err());
+        assert!(diff(&draft, &s).is_err());
+        let mut disconnected = s.clone();
+        disconnected.routes.truncate(4);
+        assert!(diff(&draft, &disconnected).is_ok());
+        disconnected.racks.as_mut().unwrap()[2].plan.outputs[0].mute = false;
+        assert!(diff(&draft, &disconnected).is_err());
+    }
+
+    #[test]
+    fn possible_dry_path_and_external_return() {
+        let mut s = studio();
+        let observed = [
+            ("record".into(), "other".into()),
+            ("other".into(), "app".into()),
+        ];
+        assert!(feedback(&s, &[]).is_empty());
+        assert_eq!(feedback(&s, &observed).len(), 1);
+        s.routes.last_mut().unwrap().paused = Some("review".into());
+        assert!(feedback(&s, &observed).is_empty());
+        let rack = &s.nodes.last().unwrap().selector;
+        let graph = crate::graph::Graph::default();
+        assert!(
+            resolve::Index::new(&graph)
+                .unique(rack)
+                .err()
+                .unwrap()
+                .contains("verified worker")
+        );
+    }
+}

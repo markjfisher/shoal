@@ -1,0 +1,56 @@
+{
+  "schema": 2,
+  "uuid": "c1000000-0000-4000-8000-000000000000",
+  "revision": 1,
+  "nodes": [
+    {
+      "key": "c1000000-0000-4000-8000-00000000000a",
+      "selector": {
+        "rack": {
+          "id": "c1000000-0000-4000-8000-00000000000a"
+        }
+      },
+      "position": null
+    }
+  ],
+  "routes": [],
+  "bookmarks": [],
+  "racks": [
+    {
+      "name": "Voice",
+      "plan": {
+        "id": "c1000000-0000-4000-8000-00000000000a",
+        "inputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000000b",
+              "label": "Channel 11",
+              "channel": null
+            },
+            "gain_db": -3
+          }
+        ],
+        "stages": [],
+        "outputs": [
+          {
+            "port": {
+              "id": "c1000000-0000-4000-8000-00000000000f",
+              "label": "Channel 15",
+              "channel": null
+            },
+            "sends": [
+              {
+                "source": "c1000000-0000-4000-8000-00000000000b",
+                "coefficient": 1
+              }
+            ],
+            "trim_db": -6,
+            "mute": true,
+            "dry_input": null,
+            "bypass": false
+          }
+        ]
+      }
+    }
+  ]
+}

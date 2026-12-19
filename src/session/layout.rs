@@ -198,11 +198,12 @@ impl Layout {
                 });
             }
         }
-        if self
-            .draft
-            .routes
-            .iter()
-            .any(|r| r.output.node == key || r.input.node == key)
+        if matches!(self.draft.nodes[i].selector, Selector::Rack { .. })
+            || self
+                .draft
+                .routes
+                .iter()
+                .any(|r| r.output.node == key || r.input.node == key)
         {
             self.draft.nodes[i].position = None;
         } else {
