@@ -91,6 +91,10 @@ impl State {
                 .unwrap_or("Service not ready · reconnect")
                 .into());
         }
+        let phase: Phase = serde_json::from_value(v["phase"].take()).map_err(|e| e.to_string())?;
+        if !matches!(phase, Phase::Live) {
+            return Err("Incomplete service snapshot · reconnect".into());
+        }
         let doc: Session =
             serde_json::from_value(v["document"].take()).map_err(|e| e.to_string())?;
         doc.validate()?;
@@ -98,7 +102,7 @@ impl State {
         let view = View {
             generation: v["generation"].as_u64().ok_or("Missing generation")?,
             revision: v["sequence"].as_u64().ok_or("Missing sequence")?,
-            phase: Phase::Live,
+            phase,
             graph: Some(Arc::new(graph)),
         };
         Ok(Update {
@@ -413,7 +417,22 @@ impl Navigation {
                 }
                 for (i, r) in s.doc.routes.iter().enumerate() {
                     let row = &s.data["routes"][i];
-                    route_status(ui, row);
+                    let pending = &s.data["pending"];
+                    if pending["keys"]
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().any(|key| key == &r.key))
+                    {
+                        if pending["unknown"] == true {
+                            ui.colored_label(
+                                Color32::LIGHT_YELLOW,
+                                "Awaiting confirmation · outcome unknown",
+                            );
+                        } else {
+                            ui.colored_label(MINT, "Pending · awaiting confirmation");
+                        }
+                    } else {
+                        route_status(ui, row);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         for (out, end) in [(true, &r.output), (false, &r.input)] {
                             if !out {
@@ -542,4 +561,23 @@ fn route_status(ui: &mut Ui, row: &Value) {
         ui.colored_label(color, RichText::new(status).strong());
         ui.label(reason.strip_prefix("Diverged · ").unwrap_or(reason));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn attachment_requires_a_complete_live_projection() {
+        let mut snapshot = serde_json::json!({
+            "generation":4,"sequence":12,"expect":"opaque","code":0,
+            "phase":Phase::Synchronizing,"document":Session::new().unwrap(),
+            "projection":protocol::projection(&crate::graph::Graph::default())
+        });
+        assert!(State::decode(snapshot.clone()).is_err());
+        snapshot["phase"] = serde_json::json!(Phase::Live);
+        let update = State::decode(snapshot.clone()).unwrap();
+        assert_eq!((update.view.generation, update.view.revision), (4, 12));
+        snapshot["projection"][1] = serde_json::json!([["unmatched"]]);
+        assert!(State::decode(snapshot).is_err());
+    }
 }
