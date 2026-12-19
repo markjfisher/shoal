@@ -1,0 +1,33 @@
+boundaries
+PASS boundaries
+faults
+PASS faults
+ownership
+PASS ownership
+latency
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m3/latency.py", line 97, in <module>
+    run(n, local)
+    ~~~^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/latency.py", line 88, in run
+    assert not skew and not any(map(any, delays))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+Commands from repository root at the time of the failure
+tests/m3/build.sh
+python -Bu tests/m3/boundaries.py
+python -Bu tests/m3/faults.py
+python -Bu tests/m3/ownership.py
+python -Bu tests/m3/latency.py
+
+The latency assertion above ran before the optional short trace probe was added.
+See latency.jsonl for the complete stdout including stamps and previous_block_matches.
+
+Independent follow-up checks
+PASS python -Bu tests/m3/isolation.py
+PASS python -Bu tests/m3/isolation.py --callback
+PASS python -Bu tests/m3/oracle.py
+PASS python -Bu tests/m3/generic.py (cargo build --locked --features gui-qa)
+PASS black --check tests/m3
+PASS clang-format --dry-run -Werror tests/m3/host.c tests/m3/trace.h

@@ -1,0 +1,1 @@
+{"group": "final-traced", "condition": "solo", "mode": "child", "cycles": 4, "failures": 0, "affinity": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23], "counts": {"planes": 2475, "sink_samples": 184320, "c_bad": 0, "oracle_disagreements": 0, "matched_dependencies": 540}, "exceptions": []}
