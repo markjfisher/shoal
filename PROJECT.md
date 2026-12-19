@@ -1,6 +1,6 @@
 # Shoal — project charter and development brief
 
-**Status:** M0, M1 and [M2](docs/milestones/M2.md) accepted. [Slice A](docs/reports/M2-slice-A.md) formally accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) accepted after 5/5 owner tasks on Hyprland. [M3 specification](docs/milestones/M3.md) approved. [Slice A](docs/reports/M3-slice-A.md) awaiting owner review. Stop before B.
+**Status:** M0, M1 and [M2](docs/milestones/M2.md) accepted. [Slice A](docs/reports/M2-slice-A.md) formally accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) accepted after 5/5 owner tasks on Hyprland. [M3 specification](docs/milestones/M3.md) approved. [Slice A](docs/reports/M3-slice-A.md) accepted after owner reproduction of all 14 tests. Slice B only authorised. Stop before C.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
