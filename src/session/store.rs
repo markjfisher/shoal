@@ -70,7 +70,7 @@ fn directory(path: &Path) -> Result<()> {
         .create(path)
         .map_err(|e| e.to_string())
 }
-fn read(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     if !fs::metadata(path)
         .map_err(|e| format!("{} · {e}", path.display()))?
@@ -279,7 +279,15 @@ impl Editor {
     }
     #[cfg(feature = "service")]
     pub fn stage(&mut self, next: &Session) -> Result<()> {
-        self.commit(next, true, |_| Ok(()))
+        self.commit(next, true, |_stage| {
+            #[cfg(feature = "service-qa")]
+            if _stage == Stage::Directory
+                && std::env::var("SHOAL_MODEL_FAILURE").as_deref() == Ok("durability")
+            {
+                return Err(std::io::Error::other("Injected directory sync failure"));
+            }
+            Ok(())
+        })
     }
     pub fn interrupted(&self) -> Result<bool> {
         self.path

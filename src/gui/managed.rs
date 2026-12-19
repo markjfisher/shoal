@@ -35,6 +35,7 @@ impl Authority {
         ipc::Message {
             remote: self.remote.clone(),
             session: self.name.clone(),
+            edit: false,
             version: 1,
             op: op.into(),
             argument,

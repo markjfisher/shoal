@@ -1,4 +1,5 @@
 use super::*;
+mod model;
 use ipc::{Listener, Message, Reply};
 use plan::{Bound, Row};
 
@@ -28,6 +29,7 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    model: Option<model::Model>,
     remote: PathBuf,
     name: String,
     instance: String,
@@ -64,11 +66,14 @@ fn connect(remote: &Path, generation: u64) -> (Feed, View, Arc<AtomicI32>) {
     (feed, view, pid)
 }
 
-pub fn run(remote: PathBuf, name: &str) -> Result<()> {
+pub fn run(remote: PathBuf, name: &str, model: Option<bool>) -> Result<()> {
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    if editor.base.has_racks() {
+    if model.is_some() && (editor.base.schema != 2 || editor.interrupted()?) {
+        return Err("Model requires a clean schema 2 session · review recovery first".into());
+    }
+    if model.is_none() && editor.base.has_racks() {
         return Err("Rack activation unavailable · use offline preview".into());
     }
     let unclean = editor.interrupted()?;
@@ -83,6 +88,7 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
     }
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        model: model.map(model::Model::new),
         remote,
         name: name.into(),
         instance: session::uuid()?,
@@ -127,7 +133,7 @@ pub fn run(remote: PathBuf, name: &str) -> Result<()> {
         };
         if let Ok((msg, reply)) = next {
             let watch = matches!(msg.op.as_str(), "watch" | "canvas");
-            let response = m.command(msg);
+            let response = m.command(msg, &reply);
             let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
             m.watchers.retain(|w| w.client.strong_count() != 0);
             if watch && valid && m.watchers.len() >= ipc::CLIENTS / 2 {
@@ -197,7 +203,12 @@ impl Manager {
         if let Some(e) = &self.fault {
             return Err(e.clone());
         }
-        if let Err(e) = self.editor.routing(routes) {
+        let mut draft = self.editor.base.clone();
+        draft.routes = routes.clone();
+        if let Err(e) = self
+            .preflight(&draft)
+            .and_then(|()| self.editor.routing(routes))
+        {
             self.fault = Some(e.clone());
             self.active = false;
             return Err(e);
@@ -229,6 +240,11 @@ impl Manager {
         }
     }
     fn poll(&mut self) {
+        if let Some(model) = &mut self.model
+            && model.expire()
+        {
+            self.dirty = true;
+        }
         self.receive();
         if matches!(self.view.phase, Phase::Disconnected(_)) && Instant::now() >= self.reconnect {
             (self.feed, self.view, self.peer) = connect(&self.remote, self.view.generation + 1);
@@ -638,7 +654,9 @@ impl Manager {
         v
     }
     fn snapshot(&self, only: Option<&str>) -> Value {
-        let s = &self.editor.base;
+        self.snapshot_for(only, &self.editor.base, &self.rows)
+    }
+    fn snapshot_for(&self, only: Option<&str>, s: &Session, rows: &[Row]) -> Value {
         let mut code = if self.live() && self.fault.is_none() {
             0
         } else {
@@ -654,7 +672,7 @@ impl Manager {
             if only.is_some_and(|key| r.key != key) {
                 continue;
             }
-            let mut out = if let Some(row) = self.rows.get(i) {
+            let mut out = if let Some(row) = rows.get(i) {
                 if code == 0 && r.paused.is_none() && !matches!(row.state, "ready" | "satisfied") {
                     code = 1;
                 }
@@ -692,17 +710,69 @@ impl Manager {
                 ports.push(json!({"node":c.node.key,"inputs":c.inputs.iter().map(|p|p.key).collect::<Vec<_>>(),"outputs":c.outputs.iter().map(|p|p.key).collect::<Vec<_>>()}));
             }
         }
-        json!({"version":1,"code":code,"session":self.name,"uuid":s.uuid,"instance":self.instance,
+        let mut status = json!({"version":1,"code":code,"session":self.name,"uuid":s.uuid,"instance":self.instance,
             "service":if self.active{"active"}else{"inactive"},"generation":self.view.generation,"observation":self.view.revision,
             "revision":s.revision,"sequence":self.sequence,"phase":self.view.phase,"expect":self.expect(),"routes":routes,
             "pending":pending,"submissions":self.writes,"fault":self.fault,"links":links,"nodes":ports,"explain":only.is_some(),
-            "limits":{"clients":ipc::CLIENTS,"peak_clients":self.peak,"queue_peak":self.queue_peak,"queue":ipc::QUEUE,"frame":ipc::FRAME,"history":HISTORY,"disconnected_watchers":self.dropped}})
+            "limits":{"clients":ipc::CLIENTS,"peak_clients":self.peak,"queue_peak":self.queue_peak,"queue":ipc::QUEUE,"frame":ipc::FRAME,"history":HISTORY,"disconnected_watchers":self.dropped}});
+        if let Some(m) = &self.model {
+            m.report(s, &mut status);
+        }
+        status
     }
-    fn command(&mut self, msg: Message) -> Value {
+    fn preflight(&self, s: &Session) -> Result<()> {
+        s.validate()?;
+        let g = self.view.graph.as_deref().ok_or("No topology")?;
+        let rows = plan::rows(s, g, &self.owned);
+        let mut canvas = self.canvas(self.snapshot_for(None, s, &rows));
+        canvas["document"] = json!(s);
+        // Allow any stopped model to start without growing beyond the
+        // budget, including a new target larger than the previous ack.
+        if let Some(racks) = canvas["racks"].as_array_mut() {
+            for r in racks {
+                let size = |v: &Value| serde_json::to_vec(v).unwrap().len();
+                if size(&r["committed"]) > size(&r["model_ack"]["target"]) {
+                    r["model_ack"] = json!({"target":r["committed"]});
+                }
+            }
+        }
+        // Reserve counters, result text, and bounded lease fields.
+        let reserve = 8192 + s.racks.as_ref().map_or(0, |r| r.len() * 1024);
+        if serde_json::to_vec(&canvas)
+            .map_err(|e| e.to_string())?
+            .len()
+            + reserve
+            >= ipc::FRAME
+        {
+            return Err("Proposed canvas exceeds IPC frame budget".into());
+        }
+        Ok(())
+    }
+    fn command(&mut self, msg: Message, reply: &Reply) -> Value {
         if msg.remote != self.remote || msg.session != self.name {
             return error(2, "Wrong remote or session");
         }
         let arg = msg.argument.as_deref();
+        let rack = msg.op.starts_with("rack-");
+        if rack && self.model.is_none() {
+            return error(2, "Requires serve-model");
+        }
+        if msg.op == "rack-preview" {
+            let Some(g) = self.view.graph.as_deref() else {
+                return error(4, "No topology");
+            };
+            let mut v = self.snapshot(None);
+            let plan = if let Some(input) = arg {
+                match self.preview_definition(input) {
+                    Ok(lines) => lines,
+                    Err(e) => return error(2, &e),
+                }
+            } else {
+                session::resolve::preview(&self.editor.base, g, &self.owned)
+            };
+            v["plan"] = json!(plan);
+            return v;
+        }
         match (msg.op.as_str(), arg) {
             ("canvas", None) => return self.canvas(self.snapshot(None)),
             ("status" | "watch", None) => return self.snapshot(None),
@@ -717,6 +787,7 @@ impl Manager {
                     None => error(1, "Unknown request · expired, restarted or never accepted"),
                 };
             }
+            (_, Some(_)) if rack => {}
             ("activate" | "stop", None)
             | ("layout" | "patch" | "manage" | "add" | "pause" | "resume" | "forget", Some(_)) => {}
             _ => {
@@ -724,6 +795,17 @@ impl Manager {
                     2,
                     "Expected status, watch, explain ID, result TOKEN or an edit with --expect TOKEN",
                 );
+            }
+        }
+        if let Some(model) = &self.model {
+            if !msg.edit || (!model.edit && msg.op != "stop") {
+                return error(
+                    2,
+                    "Read-only · require serve-model --edit and client --edit",
+                );
+            }
+            if !rack && !matches!(msg.op.as_str(), "layout" | "pause" | "forget" | "stop") {
+                return error(2, "Routing disabled in model mode");
             }
         }
         let ticket = self.expect();
@@ -756,7 +838,19 @@ impl Manager {
             Err(e) => return error(4, &e),
         }
         self.sequence += 1;
-        let result = self.edit(&msg, &ticket);
+        let result = if rack {
+            self.model_edit(&msg, reply, &ticket)
+        } else {
+            self.edit(&msg, &ticket)
+        };
+        if self.model.is_some()
+            && self.fault.is_none()
+            && let Err(e) = &result
+        {
+            // Refusal before any publication or model change.
+            self.sequence -= 1;
+            return error(2, e);
+        }
         self.refresh();
         // Pin satisfied matches at the instant of the reviewed edit. A loss
         // before the next poll must not turn into a new creation request.
@@ -770,7 +864,7 @@ impl Manager {
                 }
             }
         }
-        self.dirty = true;
+        self.dirty = self.model.is_none();
         match result {
             Ok(text) => {
                 if self.pending.is_none()
@@ -802,6 +896,7 @@ impl Manager {
             if !s.layout_only(&draft) || draft.revision != s.revision {
                 return Err("Stale layout · review changes".into());
             }
+            self.preflight(&draft)?;
             if let Err(e) = self.editor.save(&draft) {
                 self.fault = Some(e.clone());
                 self.active = false;
@@ -848,6 +943,7 @@ impl Manager {
                     keys.push(r.key.clone())
                 }
             }
+            self.preflight(&next)?;
             if let Err(e) = self.editor.stage(&next) {
                 self.fault = Some(e.clone());
                 self.active = false;

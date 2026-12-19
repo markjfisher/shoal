@@ -43,6 +43,8 @@ pub struct Message {
     pub argument: Option<String>,
     pub expect: Option<String>,
     pub release: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edit: bool,
 }
 
 fn path(remote: &Path) -> Result<PathBuf> {
@@ -229,7 +231,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
     let mut stream = UnixStream::connect(path(&msg.remote)?)
         .map_err(|e| format!("Service unavailable · {e}"))?;
     peer(&stream)?;
-    let watch = matches!(msg.op.as_str(), "watch" | "canvas");
+    let watch = matches!(msg.op.as_str(), "watch" | "canvas" | "rack-adjust");
     if !watch {
         stream
             .set_read_timeout(Some(Duration::from_secs(6)))
@@ -265,6 +267,15 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
             last = Some(seq);
         }
         receive(value)?;
+        if msg.op == "rack-adjust" && code == 0 {
+            // One request per socket. Keep the adjustment lease until the
+            // manager releases it, the caller disconnects or the service exits.
+            use std::io::Write;
+            std::io::stdout().flush().map_err(|e| e.to_string())?;
+            let mut byte = [0];
+            reader.read(&mut byte).map_err(|e| e.to_string())?;
+            return Ok(code);
+        }
         if !watch || code > 1 {
             return Ok(code);
         }

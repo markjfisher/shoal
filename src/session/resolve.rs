@@ -246,23 +246,7 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
     );
     if session.has_racks() {
         lines.extend(racks::describe(session));
-        // Fold observed paths through unsaved intermediate nodes into
-        // the proposed graph. Control characters are illegal in saved keys.
-        let keys = session
-            .nodes
-            .iter()
-            .filter_map(|n| Some((index.unique(&n.selector).ok()?.node.key, &n.key)))
-            .collect::<HashMap<_, _>>();
-        let key = |k: Token| {
-            keys.get(&k)
-                .map_or_else(|| format!("\0{}", k.id), |s| (*s).clone())
-        };
-        let observed = g
-            .wires
-            .iter()
-            .map(|w| (key(w.from.0), key(w.to.0)))
-            .collect::<Vec<_>>();
-        lines.extend(racks::feedback(session, &observed));
+        lines.extend(rack_feedback(session, g, &index));
     }
     for (k, e) in &index.weak {
         lines.push(format!("Blocked · node #{} · {e}", k.id));
@@ -331,4 +315,24 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
         }
     }
     lines
+}
+
+pub fn rack_feedback(session: &Session, g: &Graph, index: &Index<'_>) -> Vec<String> {
+    // Fold observed paths through unsaved intermediate nodes into
+    // the proposed graph. Control characters are illegal in saved keys.
+    let keys = session
+        .nodes
+        .iter()
+        .filter_map(|n| Some((index.unique(&n.selector).ok()?.node.key, &n.key)))
+        .collect::<HashMap<_, _>>();
+    let key = |k: Token| {
+        keys.get(&k)
+            .map_or_else(|| format!("\0{}", k.id), |s| (*s).clone())
+    };
+    let observed = g
+        .wires
+        .iter()
+        .map(|w| (key(w.from.0), key(w.to.0)))
+        .collect::<Vec<_>>();
+    racks::feedback(session, &observed)
 }

@@ -52,6 +52,35 @@ fn print(value: &Value, machine: bool) -> u8 {
                 println!("{key} · {}", value[key]);
             }
         }
+        if let Some(racks) = value["racks"].as_array() {
+            println!(
+                "Model only · routing disabled · safety muted · edits enabled: {}",
+                value["model_edit"]
+            );
+            for r in racks {
+                println!(
+                    "{} · {} · {} · generation {} · next {}",
+                    r["id"], r["committed"]["name"], r["state"], r["generation"], r["next"]
+                );
+                let ack = &r["model_ack"];
+                println!(
+                    "  committed {}\n  transient {} · fault {}",
+                    r["committed"]["plan"], r["transient"], r["fault"]
+                );
+                if ack.is_null() {
+                    println!("  no confirmed model target");
+                } else {
+                    println!(
+                        "  model acknowledgement · sequence {} revision {}",
+                        ack["sequence"], ack["revision"]
+                    );
+                    if ack["target"] != r["committed"] {
+                        println!("  previous target {}", ack["target"])
+                    }
+                }
+                println!("  binding absent · audio applied unknown · no audio ramp");
+            }
+        }
         for row in value["routes"].as_array().into_iter().flatten() {
             println!(
                 "{} · {} · {} · {}\n  {} to {}\n  matches {} · links {} · last {}",
@@ -129,13 +158,17 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let remote = Path::new(path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
-    if op == "serve" && rest.is_empty() {
-        return Some(match manager::run(remote, name) {
-            Ok(()) => 0,
-            Err(e) => print(&error(4, &e), machine),
-        });
+    let model = op == "serve-model";
+    if (op == "serve" || model) && (rest.is_empty() || (model && rest == ["--edit"])) {
+        return Some(
+            match manager::run(remote, name, model.then_some(!rest.is_empty())) {
+                Ok(()) => 0,
+                Err(e) => print(&error(4, &e), machine),
+            },
+        );
     }
     let mut msg = ipc::Message {
+        edit: false,
         version: 1,
         remote,
         session: name.clone(),
@@ -147,10 +180,27 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let mut iter = rest.iter();
     while let Some(word) = iter.next() {
         match word.as_str() {
+            "--edit" if !msg.edit => msg.edit = true,
             "--expect" if msg.expect.is_none() => msg.expect = iter.next().cloned(),
             "--release" if op == "forget" => msg.release = true,
             _ if msg.argument.is_none() && !word.starts_with("--") => {
-                msg.argument = Some(word.clone())
+                msg.argument = Some(
+                    if let Some(path) = word.strip_prefix('@')
+                        && matches!(
+                            op.as_str(),
+                            "rack-create" | "rack-edit" | "rack-preview" | "layout"
+                        )
+                    {
+                        match store::read(Path::new(path))
+                            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string()))
+                        {
+                            Ok(data) => data,
+                            Err(e) => return bad(&e),
+                        }
+                    } else {
+                        word.clone()
+                    },
+                )
             }
             _ => return bad("Invalid arguments"),
         }
