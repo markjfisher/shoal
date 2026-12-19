@@ -1,6 +1,6 @@
 # Draft issue · Synchronous pw_filter can retain a one-block backlog when an output becomes usable during processing
 
-**Status** Local draft for review. No submission made.
+**Status** Original draft preserved for reference. The owner submitted [PipeWire issue #5667](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5667).
 
 ## Environment
 
