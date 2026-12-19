@@ -25,6 +25,7 @@ struct Batch {
 struct Job {
     plan: Plan,
     replanned: bool,
+    observation: u64,
     keys: Vec<String>,
     remove: bool,
     ticket: String,
@@ -53,6 +54,7 @@ struct Manager {
     results: VecDeque<(String, String, Outcome)>,
     rows: Vec<Row>,
     dirty: bool,
+    history_gap: bool,
     writes: u64,
     watchers: Vec<Reply>,
     batch: Option<Batch>,
@@ -68,14 +70,22 @@ fn connect(remote: &Path, generation: u64) -> (Feed, View, Arc<AtomicI32>) {
     (feed, view, pid)
 }
 
-pub fn run(remote: PathBuf, name: &str, model: Option<bool>, fixture: Option<i32>) -> Result<()> {
-    let muted = fixture
-        .map(|pid| muted::Supervisor::new(&remote, pid))
+pub fn run(
+    remote: PathBuf,
+    name: &str,
+    model: Option<bool>,
+    fixture: Option<(i32, bool)>,
+) -> Result<()> {
+    let mut muted = fixture
+        .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing))
         .transpose()?;
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    if (model.is_some() || muted.is_some()) && (editor.base.schema != 2 || editor.interrupted()?) {
+    if (model.is_some() || muted.is_some())
+        && (editor.base.schema != 2
+            || (!muted.as_ref().is_some_and(|s| s.routing) && editor.interrupted()?))
+    {
         return Err(
             "Fixture or model requires a clean schema 2 session · review recovery first".into(),
         );
@@ -84,6 +94,9 @@ pub fn run(remote: PathBuf, name: &str, model: Option<bool>, fixture: Option<i32
         return Err("Rack activation unavailable · use offline preview".into());
     }
     let unclean = editor.interrupted()?;
+    if let Some(s) = &mut muted {
+        s.recover(&editor, unclean)?;
+    }
     if unclean {
         let mut routes = editor.base.routes.clone();
         for r in &mut routes {
@@ -118,6 +131,7 @@ pub fn run(remote: PathBuf, name: &str, model: Option<bool>, fixture: Option<i32
         results: VecDeque::new(),
         rows: vec![],
         dirty: true,
+        history_gap: false,
         writes: 0,
         watchers: vec![],
         batch: None,
@@ -130,7 +144,10 @@ pub fn run(remote: PathBuf, name: &str, model: Option<bool>, fixture: Option<i32
         listener.accept();
         m.peak = listener.peak;
         m.poll();
-        if m.muted.is_some() && matches!(m.view.phase, Phase::Disconnected(_)) {
+        if m.muted.is_some()
+            && !m.fixture_routing()
+            && matches!(m.view.phase, Phase::Disconnected(_))
+        {
             return Err("Fixture lost · children retired · restart with a verified server".into());
         }
         m.publish(&mut sent);
@@ -229,13 +246,20 @@ impl Manager {
     }
     fn refresh(&mut self) {
         self.rows = if let Some(g) = &self.view.graph {
-            plan::rows(&self.editor.base, g, &self.owned)
+            self.planned(&self.editor.base, g)
         } else {
             vec![]
         };
     }
     fn receive(&mut self) {
         if let Some(view) = self.feed.take() {
+            // The mailbox is latest-only. If an intermediate publication
+            // could have shown a missing link before endpoint retirement,
+            // a later empty snapshot cannot prove the order of loss.
+            self.history_gap |= self.fixture_routing()
+                && self.live()
+                && view.generation == self.view.generation
+                && view.revision > self.view.revision + 1;
             self.view = view;
             self.dirty = true;
             if matches!(self.view.phase, Phase::Disconnected(_)) {
@@ -257,15 +281,25 @@ impl Manager {
             self.dirty = true;
         }
         self.receive();
-        if self.muted.is_none()
+        if (self.muted.is_none() || self.fixture_routing())
             && matches!(self.view.phase, Phase::Disconnected(_))
             && Instant::now() >= self.reconnect
         {
+            if let Some(s) = &mut self.muted
+                && !s.replacement(&self.remote)
+            {
+                self.reconnect = Instant::now() + Duration::from_millis(200);
+                return;
+            }
             (self.feed, self.view, self.peer) = connect(&self.remote, self.view.generation + 1);
             self.dirty = true;
         }
         if self.live() {
             let pid = self.peer.load(Ordering::Acquire);
+            if self.muted.as_ref().is_some_and(|s| s.pid != pid) {
+                self.active = false;
+                self.fault = Some("Fixture peer mismatch".into());
+            }
             if pid != self.verified || self.view.generation != self.connected {
                 self.on_connection(pid);
             }
@@ -311,6 +345,7 @@ impl Manager {
             self.refresh();
             if self.active && self.live() && self.fault.is_none() {
                 self.reconcile();
+                self.history_gap = false;
                 self.refresh();
             }
             // One published revision per main loop. Commands can also
@@ -338,6 +373,7 @@ impl Manager {
             let _ = self.save(routes);
             self.active = false;
         }
+        self.history_gap = false;
         self.bindings.clear();
         self.verified = pid;
         self.connected = self.view.generation;
@@ -350,10 +386,23 @@ impl Manager {
             if r.paused.is_some() {
                 continue;
             }
+            if self.fixture_routing() && row.feedback {
+                r.paused = Some(format!("Unsafe · {}", row.reason));
+                continue;
+            }
             if let Some(old) = self.bindings.get(&r.key).copied() {
                 let endpoints = patch::endpoint(&g, old.pair.0, true).is_ok()
                     && patch::endpoint(&g, old.pair.1, false).is_ok();
-                if !endpoints {
+                // Retirement may lead the registry. An intact old wire on an
+                // invalidated rack is not evidence of an external disconnect.
+                let retiring = self.fixture_routing()
+                    && row.state == "waiting"
+                    && g.wires.iter().any(|w| w.link.key == old.link);
+                if self.history_gap && !endpoints {
+                    r.paused = Some("Uncertain link loss across observation gap · review".into());
+                    continue;
+                }
+                if !endpoints || retiring {
                     self.bindings.remove(&r.key);
                 } else if row.pair != Some(old.pair)
                     || row.link != Some(old.link)
@@ -424,7 +473,7 @@ impl Manager {
                 }
             }
             let graph = self.view.graph.as_deref().unwrap();
-            let rows = plan::rows(&preview, graph, &self.owned);
+            let rows = self.planned(&preview, graph);
             for leg in plan.legs.iter().filter(|l| remove || l.existing.is_none()) {
                 if let Some(i) = rows.iter().position(|r| r.pair == Some(leg.pair)) {
                     targets.push((i, leg.pair));
@@ -436,12 +485,22 @@ impl Manager {
             .iter()
             .filter(|l| remove || l.existing.is_none())
             .count();
+        let proofs = self.proofs();
+        let fixture = self.fixture_routing();
         let check = move |g: &Graph| {
-            let rows = plan::rows(&preview, g, &HashSet::new());
+            let rows = plan::indexed(
+                &preview,
+                g,
+                &HashSet::new(),
+                &proofs.index(&preview, g),
+                fixture,
+            );
             if targets.len() != count
-                || targets
-                    .iter()
-                    .any(|(i, p)| rows[*i].pair != Some(*p) || rows[*i].state == "blocked")
+                || targets.iter().any(|(i, p)| {
+                    rows[*i].pair != Some(*p)
+                        || (rows[*i].state == "blocked"
+                            && !(remove && fixture && rows[*i].feedback))
+                })
             {
                 return Err("Selector membership or safety changed".into());
             }
@@ -458,6 +517,7 @@ impl Manager {
                 self.pending = Some(Job {
                     plan,
                     replanned: false,
+                    observation: self.view.revision,
                     keys: keys.clone(),
                     remove,
                     ticket: ticket.clone(),
@@ -480,10 +540,42 @@ impl Manager {
         let job = self.pending.take().unwrap();
         self.feed.1.acknowledge(false);
         self.refresh();
-        // A stale refusal happens before the factory is called. Permit one
-        // fresh plan for automatic creates only, with the same incarnations.
+        // Policy can replace the source port while the first automatic
+        // request is queued. Only a proven pre-factory refusal and loss of
+        // the original endpoint permit a return to ordinary resolution.
+        // Never substitute a new token into the stale operation.
+        if self.fixture_routing()
+            && self.active
+            && status.stale_before_dispatch
+            && job.ticket.starts_with("auto-")
+            && !job.remove
+            && let Some(g) = self.view.graph.as_deref()
+            && let Some(leg) = job.plan.legs.first()
+            && (patch::endpoint(g, leg.pair.0, true).is_err()
+                || patch::endpoint(g, leg.pair.1, false).is_err())
+        {
+            let mut routes = self.editor.base.routes.clone();
+            if let Some(r) = routes
+                .iter_mut()
+                .find(|r| r.key == job.keys[0] && r.paused.as_deref() == Some(REVIEW))
+            {
+                r.paused = None;
+                let reason = match self.save(routes) {
+                    Ok(()) => "Not dispatched · endpoint retired before creation".to_owned(),
+                    Err(e) => e,
+                };
+                self.last.insert(job.keys[0].clone(), reason.clone());
+                self.remember(job.ticket, reason, Outcome::Failed);
+                return;
+            }
+        }
+        // Never replay a client request. M2 allows one fresh automatic
+        // plan. In the managed fixture, policy can publish several newer
+        // snapshots during negotiation. Replan at most once per advancing
+        // observation, only before any factory call, for an identical plan
+        // with unchanged tokens, companions and contributors.
         if status.stale_before_dispatch
-            && !job.replanned
+            && (!job.replanned || (self.fixture_routing() && self.view.revision > job.observation))
             && job.ticket.starts_with("auto-")
             && self.active
             && let Some(i) = self
@@ -736,7 +828,7 @@ impl Manager {
             "limits":{"clients":ipc::CLIENTS,"peak_clients":self.peak,"queue_peak":self.queue_peak,"queue":ipc::QUEUE,"frame":ipc::FRAME,"history":HISTORY,"disconnected_watchers":self.dropped}});
         if let Some(sup) = &self.muted {
             for route in status["routes"].as_array_mut().unwrap() {
-                if route["state"] != "paused" {
+                if !sup.routing && route["state"] != "paused" {
                     route["next"] = json!("Routing inhibited in muted fixture");
                 }
             }
@@ -750,7 +842,7 @@ impl Manager {
     fn preflight(&self, s: &Session) -> Result<()> {
         s.validate()?;
         let g = self.view.graph.as_deref().ok_or("No topology")?;
-        let rows = plan::rows(s, g, &self.owned);
+        let rows = self.planned(s, g);
         let mut canvas = self.canvas(self.snapshot_for(None, s, &rows));
         canvas["document"] = json!(s);
         // Allow any stopped model to start without growing beyond the
@@ -799,11 +891,15 @@ impl Manager {
                 }
             } else if self.muted.is_some() {
                 let mut lines = session::racks::describe(&self.editor.base);
-                lines[0]="Muted fixture · links are never created or restored · stopping removes any incident links".into();
+                lines[0] = if self.fixture_routing() {
+                    "Safety mute enforced · activation restores eligible routes · stopping removes incident links"
+                } else {
+                    "Muted fixture · links are never created or restored · stopping removes any incident links"
+                }.into();
                 lines.extend(session::resolve::rack_feedback(
                     &self.editor.base,
                     g,
-                    &session::resolve::Index::new(g),
+                    &self.proofs().index(&self.editor.base, g),
                 ));
                 lines
             } else {
@@ -843,14 +939,15 @@ impl Manager {
         }
         if self.muted.is_some()
             && (!msg.edit
-                || !matches!(
-                    (msg.op.as_str(), arg),
-                    ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
-                ))
+                || (!self.fixture_routing() || rack)
+                    && !matches!(
+                        (msg.op.as_str(), arg),
+                        ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
+                    ))
         {
             return error(
                 2,
-                "Muted fixture · explicit control only, routing and edits disabled",
+                "Require --edit and a permitted command · routing requires serve-muted PID --edit",
             );
         }
         if let Some(model) = &self.model {
@@ -875,6 +972,7 @@ impl Manager {
             return error(3, "Operation pending · inspect result and resync");
         }
         if let Some(s) = &self.muted
+            && (rack || matches!(msg.op.as_str(), "activate" | "stop"))
             && !s.reviewed(&ticket)
         {
             return error(3, "Run rack-preview before authorising");
@@ -888,6 +986,11 @@ impl Manager {
                     2,
                     "Stopping will remove rack ports and any external links · review and pass --release",
                 );
+            }
+            if let Some(s) = &self.muted
+                && let Err(e) = s.save_holds(&self.editor)
+            {
+                return error(4, &e);
             }
             if self.live()
                 && self.editor.interrupted().unwrap_or(false)
@@ -908,7 +1011,7 @@ impl Manager {
             Err(e) => return error(4, &e),
         }
         self.sequence += 1;
-        let result = if self.muted.is_some() {
+        let result = if self.muted.is_some() && (rack || msg.op == "activate") {
             self.muted_edit(&msg)
         } else if rack {
             self.model_edit(&msg, reply, &ticket)
@@ -936,7 +1039,7 @@ impl Manager {
                 }
             }
         }
-        self.dirty = self.model.is_none() && self.muted.is_none();
+        self.dirty = self.model.is_none() && (self.muted.is_none() || self.fixture_routing());
         match result {
             Ok(text) => {
                 if self.pending.is_none()
@@ -989,8 +1092,8 @@ impl Manager {
                 return self.start_batch(plan, ticket);
             }
             let claim = msg.op == "manage";
-            let mut next = canvas::addition(&s, g, &plan, claim)?;
-            let rows = plan::rows(&next, g, &self.owned);
+            let mut next = canvas::addition(&s, g, &plan, claim, &self.proofs().index(&s, g))?;
+            let rows = self.planned(&next, g);
             let mut keys = vec![];
             for ((r, row), leg) in next
                 .routes
@@ -1037,7 +1140,7 @@ impl Manager {
             let mut next = s.clone();
             next.routes.extend(added.clone());
             next.validate()?;
-            let rows = plan::rows(&next, g, &self.owned);
+            let rows = self.planned(&next, g);
             let new = &rows[s.routes.len()..];
             if new
                 .iter()
@@ -1046,11 +1149,12 @@ impl Manager {
                 return Err("Missing, conflicting or unsafe route".into());
             }
             let plan = patch::plan(g, new[0].pair.unwrap(), new.len() == 2, None, &self.owned)?;
-            if !plan
-                .legs
-                .iter()
-                .zip(new)
-                .all(|(leg, row)| Some(leg.pair) == row.pair)
+            if plan.legs.len() != new.len()
+                || !plan
+                    .legs
+                    .iter()
+                    .zip(new)
+                    .all(|(leg, row)| Some(leg.pair) == row.pair)
             {
                 return Err("Require exact FL then FR".into());
             }

@@ -1,5 +1,4 @@
-//! C3 only. A private manager owns children and observes registry bindings.
-//! It cannot submit routes, edit the document or enable audio.
+//! Verified private workers. Managed routing is separately opted in at launch.
 use super::*;
 use crate::model::{Direction, Media};
 use session::racks::Definition;
@@ -19,7 +18,9 @@ const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);
 
 pub(super) struct Supervisor {
-    pid: i32,
+    pub(super) routing: bool,
+    pub(super) pid: i32,
+    held: HashSet<Id>,
     next: u64,
     workers: HashMap<Id, Worker>,
     failures: HashMap<Id, String>,
@@ -40,6 +41,39 @@ fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
 }
 
 impl Supervisor {
+    pub fn recover(&mut self, editor: &Editor, unclean: bool) -> Result<()> {
+        if self.routing {
+            self.held = editor.holds()?;
+            if unclean {
+                self.held
+                    .extend(editor.base.racks.iter().flatten().map(|d| d.plan.id));
+                self.save_holds(editor)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn save_holds(&self, editor: &Editor) -> Result<()> {
+        if self.routing {
+            let mut held = self.held.clone();
+            held.extend(self.failures.keys().copied());
+            editor.save_holds(&held)?;
+        }
+        Ok(())
+    }
+    pub fn replacement(&mut self, remote: &Path) -> bool {
+        let Ok(stream) = UnixStream::connect(remote) else {
+            return false;
+        };
+        let Ok(peer) = rustix::net::sockopt::socket_peercred(&stream) else {
+            return false;
+        };
+        let pid = peer.pid.as_raw_pid();
+        if Self::new(remote, pid, true).is_err() {
+            return false;
+        }
+        self.pid = pid;
+        true
+    }
     pub fn review(&mut self, ticket: &str) {
         self.reviewed = Some(ticket.to_owned())
     }
@@ -49,7 +83,7 @@ impl Supervisor {
     pub fn has_workers(&self) -> bool {
         !self.workers.is_empty()
     }
-    pub fn new(remote: &Path, pid: i32) -> Result<Self> {
+    pub fn new(remote: &Path, pid: i32, routing: bool) -> Result<Self> {
         let root = remote.parent().ok_or("Missing private root")?;
         let meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
         if pid <= 1
@@ -76,6 +110,8 @@ impl Supervisor {
         socket(remote, pid)?;
         Ok(Self {
             pid,
+            routing,
+            held: HashSet::new(),
             next: 0,
             workers: HashMap::new(),
             failures: HashMap::new(),
@@ -109,10 +145,11 @@ impl Supervisor {
             rows.push(json!({"id":id,"name":d.name,"state":state,"fault":fault,
               "pid":w.map(|w|w.child.id()),"generation":w.map(|w|w.generation),
               "binding":binding,"links":links,"callbacks":w.map(|w|w.beats),
-              "control":w.map(|w|w.messages),"safety_mute":true,"render_permitted":false,
+              "control":w.map(|w|w.messages),"restart_required":self.held.contains(&id)||fault.is_some(),"safety_mute":true,"render_permitted":false,
               "next":if w.is_some(){"rack-stop"}else{"rack-restart"}}))
         }
         v["muted_workers"] = json!(rows);
+        v["fixture_routing"] = json!(self.routing);
         v["fixture_pid"] = json!(self.pid);
     }
     pub fn poll(&mut self, view: &View, peer: i32, s: &Session) -> bool {
@@ -140,7 +177,7 @@ impl Supervisor {
     }
 }
 
-#[derive(serde::Serialize, PartialEq)]
+#[derive(Clone, serde::Serialize, PartialEq)]
 struct Binding {
     node: Token,
     serial: u64,
@@ -335,83 +372,8 @@ impl Worker {
         if hits.is_empty() && self.binding.is_none() {
             return Ok(());
         }
-        let c = &g.cards[*hits.first().ok_or("Rack disappeared")?];
-        let Facts::Node {
-            class,
-            stream,
-            state,
-            ..
-        } = &c.node.record.facts
-        else {
-            unreachable!()
-        };
-        if node != c.node.key.id
-            || class.as_deref() != Some("Filter")
-            || stream.as_ref() != Some(&self.launch)
-        {
-            return Err("Worker identity mismatch".into());
-        }
-        self.running = match state.as_deref() {
-            Some("running") => true,
-            Some("idle" | "suspended") => false,
-            _ => return Err("Invalid worker node state".into()),
-        };
-        let mut binding = Binding {
-            node: c.node.key,
-            serial: c.node.record.serial.ok_or("Missing node serial")?,
-            ports: vec![],
-        };
-        for (dir, items, ports) in [
-            (
-                Direction::Input,
-                &c.inputs,
-                d.plan.inputs.iter().map(|i| &i.port).collect::<Vec<_>>(),
-            ),
-            (
-                Direction::Output,
-                &c.outputs,
-                d.plan.outputs.iter().map(|o| &o.port).collect::<Vec<_>>(),
-            ),
-        ] {
-            if items.len() != ports.len() {
-                return Err("Incomplete rack boundary".into());
-            }
-            for (number, p) in ports.into_iter().enumerate() {
-                let pin = items
-                    .iter()
-                    .find(|x| {
-                        matches!(&x.record.facts,
-                            Facts::Port{local_id:Some(i),..} if *i==number as u32
-                        )
-                    })
-                    .ok_or("Missing port index")?;
-                let Facts::Port {
-                    node: Some(n),
-                    direction,
-                    media: Some(Media::Audio),
-                    format: Some(f),
-                    channel,
-                    name: Some(key),
-                    ..
-                } = &pin.record.facts
-                else {
-                    return Err("Incomplete audio port".into());
-                };
-                if *n != node
-                    || *direction != dir
-                    || f != "32 bit float mono audio"
-                    || channel != &p.channel
-                    || key != &p.machine_name()
-                {
-                    return Err("Port declaration mismatch".into());
-                }
-                binding.ports.push((
-                    p.id,
-                    pin.key,
-                    pin.record.serial.ok_or("Missing port serial")?,
-                ));
-            }
-        }
+        let (binding, running) = inspect(g, &hits, node, &self.launch, d)?;
+        self.running = running;
         if self.binding.as_ref().is_some_and(|b| b != &binding) {
             return Err("Binding incarnation changed".into());
         }
@@ -430,7 +392,7 @@ impl Manager {
             .transpose()?;
         let sup = self.muted.as_ref().unwrap();
         let pid = sup.pid;
-        if self.verified != pid || self.view.generation != 1 {
+        if self.verified != pid || self.view.generation != self.connected {
             return Err("Fixture generation changed".into());
         }
         socket(&self.remote, pid)?;
@@ -456,7 +418,9 @@ impl Manager {
                 {
                     return Err("External links will disappear · review and pass --release".into());
                 }
-                self.muted.as_mut().unwrap().workers.remove(&key);
+                let sup = self.muted.as_mut().unwrap();
+                sup.held.insert(key);
+                sup.workers.remove(&key);
                 return Ok("Stopped and reaped".into());
             }
             if sup.workers.contains_key(&key) {
@@ -465,7 +429,7 @@ impl Manager {
                 }
                 continue;
             }
-            if sup.failures.contains_key(&key) && id.is_none() {
+            if (sup.held.contains(&key) || sup.failures.contains_key(&key)) && id.is_none() {
                 continue;
             }
             if !named(graph, &name(&session.uuid, key)).is_empty() {
@@ -476,21 +440,173 @@ impl Manager {
         if id.is_some() && requested.is_empty() {
             return Err("Unknown rack".into());
         }
-        self.check_model(session)?;
+        if sup.routing {
+            // The shared planner evaluates combined live paths per route.
+            // Unrelated safe intent remains eligible during a conflict.
+            self.preflight(session)?;
+        } else {
+            self.check_model(session)?;
+        }
+        if sup.routing && !self.active && msg.op != "activate" {
+            return Err("Activate before explicit restart".into());
+        }
         let mut children = vec![];
         for d in requested {
             let generation = sup.next + children.len() as u64 + 1;
             children.push((d.plan.id, Worker::spawn(self, d, generation, pid)?));
         }
+        if sup.routing && !self.active {
+            if !self.editor.interrupted()? {
+                self.editor.running(true)?;
+            }
+            self.active = true;
+        }
         let sup = self.muted.as_mut().unwrap();
         let count = children.len();
         for (key, w) in children {
             sup.next = w.generation;
+            sup.held.remove(&key);
             sup.failures.remove(&key);
             sup.workers.insert(key, w);
         }
         Ok(format!(
             "Started {count} muted children · inspect binding status"
         ))
+    }
+}
+
+fn inspect(
+    g: &Graph,
+    hits: &[usize],
+    node: u32,
+    launch: &String,
+    d: &Definition,
+) -> Result<(Binding, bool)> {
+    let c = &g.cards[*hits.first().ok_or("Rack disappeared")?];
+    let Facts::Node {
+        class,
+        stream,
+        state,
+        ..
+    } = &c.node.record.facts
+    else {
+        unreachable!()
+    };
+    if node != c.node.key.id
+        || class.as_deref() != Some("Filter")
+        || stream.as_ref() != Some(launch)
+    {
+        return Err("Worker identity mismatch".into());
+    }
+    let running = match state.as_deref() {
+        Some("running") => true,
+        Some("idle" | "suspended") => false,
+        _ => return Err("Invalid worker node state".into()),
+    };
+    let mut binding = Binding {
+        node: c.node.key,
+        serial: c.node.record.serial.ok_or("Missing node serial")?,
+        ports: vec![],
+    };
+    for (dir, items, ports) in [
+        (
+            Direction::Input,
+            &c.inputs,
+            d.plan.inputs.iter().map(|i| &i.port).collect::<Vec<_>>(),
+        ),
+        (
+            Direction::Output,
+            &c.outputs,
+            d.plan.outputs.iter().map(|o| &o.port).collect::<Vec<_>>(),
+        ),
+    ] {
+        if items.len() != ports.len() {
+            return Err("Incomplete rack boundary".into());
+        }
+        for (number, p) in ports.into_iter().enumerate() {
+            let pin = items
+                .iter()
+                .find(|x| {
+                    matches!(&x.record.facts,
+                        Facts::Port{local_id:Some(i),..} if *i==number as u32
+                    )
+                })
+                .ok_or("Missing port index")?;
+            let Facts::Port {
+                node: Some(n),
+                direction,
+                media: Some(Media::Audio),
+                format: Some(f),
+                channel,
+                name: Some(key),
+                ..
+            } = &pin.record.facts
+            else {
+                return Err("Incomplete audio port".into());
+            };
+            if *n != node
+                || *direction != dir
+                || f != "32 bit float mono audio"
+                || channel != &p.channel
+                || key != &p.machine_name()
+            {
+                return Err("Port declaration mismatch".into());
+            }
+            binding.ports.push((
+                p.id,
+                pin.key,
+                pin.record.serial.ok_or("Missing port serial")?,
+            ));
+        }
+    }
+
+    Ok((binding, running))
+}
+
+// Capture only already verified launches. Recheck every declared port and
+// incarnation against the dispatcher snapshot before each factory call.
+#[derive(Default)]
+pub(super) struct Proofs(HashMap<Id, (String, Binding)>);
+impl Proofs {
+    pub fn index<'a>(&self, s: &Session, g: &'a Graph) -> session::resolve::Index<'a> {
+        let mut index = session::resolve::Index::new(g);
+        for d in s.racks.iter().flatten() {
+            let id = d.plan.id;
+            if let Some((launch, expected)) = self.0.get(&id) {
+                let hits = named(g, &name(&s.uuid, id));
+                if let [i] = hits.as_slice()
+                    && let Ok((actual, _)) = inspect(g, &hits, expected.node.id, launch, d)
+                    && &actual == expected
+                {
+                    index.bind(id, &g.cards[*i]);
+                }
+            }
+        }
+        index
+    }
+}
+impl Manager {
+    pub(super) fn fixture_routing(&self) -> bool {
+        self.muted.as_ref().is_some_and(|s| s.routing)
+    }
+    pub(super) fn proofs(&self) -> Proofs {
+        let mut proofs = Proofs::default();
+        if let Some(s) = &self.muted
+            && s.routing
+        {
+            for (&id, w) in &s.workers {
+                if let Some(b) = &w.binding {
+                    proofs.0.insert(id, (w.launch.clone(), b.clone()));
+                }
+            }
+        }
+        proofs
+    }
+    pub(super) fn planned(&self, s: &Session, g: &Graph) -> Vec<Row> {
+        if self.fixture_routing() {
+            plan::indexed(s, g, &self.owned, &self.proofs().index(s, g), true)
+        } else {
+            plan::rows(s, g, &self.owned)
+        }
     }
 }

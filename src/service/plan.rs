@@ -10,6 +10,7 @@ pub struct Row {
     pub link: Option<Token>,
     pub state: &'static str,
     pub reason: String,
+    pub feedback: bool,
     pub links: Vec<Value>,
 }
 impl Row {
@@ -26,8 +27,16 @@ impl Row {
     }
 }
 pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
-    let index = Index::new(g);
-    let table = s
+    indexed(s, g, owned, &Index::new(g), false)
+}
+pub fn indexed(
+    s: &Session,
+    g: &Graph,
+    owned: &HashSet<Token>,
+    index: &Index,
+    fixture: bool,
+) -> Vec<Row> {
+    let table: HashMap<_, _> = s
         .nodes
         .iter()
         .map(|n| (n.key.as_str(), &n.selector))
@@ -40,10 +49,23 @@ pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
             link: None,
             state: "blocked",
             reason: String::new(),
+            feedback: false,
             links: vec![],
         };
-        let a = index.endpoint(&table, &r.output, true);
-        let b = index.endpoint(&table, &r.input, false);
+        let resolve = |e: &session::Endpoint, out| {
+            if fixture
+                && matches!(table[e.node.as_str()], session::Selector::Rack { .. })
+                && index.unique(table[e.node.as_str()]).is_err()
+            {
+                return Err(format!(
+                    "{} · Waiting · verified rack binding required",
+                    e.node
+                ));
+            }
+            index.endpoint(&table, e, out)
+        };
+        let a = resolve(&r.output, true);
+        let b = resolve(&r.input, false);
         if let (Ok(a), Ok(b)) = (&a, &b) {
             let p = Pair(*a, *b);
             row.pair = Some(p);
@@ -100,6 +122,19 @@ pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
         }
         rows.push(row);
     }
+    if fixture {
+        // Re-evaluate observed paths too. A foreign return through a monitor
+        // can close a loop after a perfectly safe activation.
+        for row in &mut rows {
+            if let Some(p) = row.pair
+                && patch::feedback_for(g, &[], &p)
+            {
+                row.state = "blocked";
+                row.feedback = true;
+                row.reason = "Observed feedback risk".into();
+            }
+        }
+    }
     if patch::feedback(g, &proposed) {
         for row in &mut rows {
             if let Some(p) = row.pair
@@ -108,6 +143,7 @@ pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
                 && patch::feedback_for(g, &proposed, &p)
             {
                 row.state = "blocked";
+                row.feedback = true;
                 row.reason = "Combined feedback risk".into();
             }
         }

@@ -65,7 +65,13 @@ fn endpoint(
     key: &mut impl FnMut() -> Result<String>,
 ) -> Result<Endpoint> {
     let (card, p) = patch::endpoint(g, e, out)?;
-    let selector = candidate(g, card)?;
+    let selector = match index
+        .eligible()
+        .find(|(s, t)| matches!(s, session::Selector::Rack { .. }) && *t == card.node.key)
+    {
+        Some((s, _)) => s.clone(),
+        None => candidate(g, card)?,
+    };
     index.unique(&selector)?;
     let node = if let Some(n) = s.nodes.iter().find(|n| n.selector == selector) {
         n.key.clone()
@@ -105,15 +111,21 @@ fn endpoint(
 
 // Called both during hover and again inside the authority. Existing companions
 // may complete a stereo preview, but only an explicit claim can save a match.
-pub fn addition(s: &Session, g: &Graph, plan: &Plan, claim: bool) -> Result<Session> {
-    prepare(s, g, plan, claim, session::uuid)
+pub fn addition(
+    s: &Session,
+    g: &Graph,
+    plan: &Plan,
+    claim: bool,
+    index: &Index,
+) -> Result<Session> {
+    prepare(s, g, plan, claim, index, session::uuid)
 }
 
 // Hover validation must never read /proc or allocate permanent identities.
 #[cfg(feature = "gui")]
 pub fn preview(s: &Session, g: &Graph, plan: &Plan, claim: bool) -> Result<()> {
     let mut id = 0;
-    prepare(s, g, plan, claim, || {
+    prepare(s, g, plan, claim, &Index::new(g), || {
         loop {
             id += 1;
             let key = format!("preview-{id}");
@@ -130,10 +142,11 @@ fn prepare(
     g: &Graph,
     plan: &Plan,
     claim: bool,
+    index: &Index,
     mut key: impl FnMut() -> Result<String>,
 ) -> Result<Session> {
     let mut next = s.clone();
-    let index = Index::new(g);
+
     if plan.remove || plan.legs.len() != if plan.stereo { 2 } else { 1 } || (claim && plan.stereo) {
         return Err("Invalid managed gesture".into());
     }
@@ -141,8 +154,8 @@ fn prepare(
         if leg.existing.is_some() != claim {
             continue;
         }
-        let output = endpoint(&mut next, g, &index, leg.pair.0, true, &mut key)?;
-        let input = endpoint(&mut next, g, &index, leg.pair.1, false, &mut key)?;
+        let output = endpoint(&mut next, g, index, leg.pair.0, true, &mut key)?;
+        let input = endpoint(&mut next, g, index, leg.pair.1, false, &mut key)?;
         if s.routes
             .iter()
             .any(|r| r.output == output && r.input == input)

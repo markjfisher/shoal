@@ -53,7 +53,10 @@ fn print(value: &Value, machine: bool) -> u8 {
             }
         }
         if let Some(rows) = value["muted_workers"].as_array() {
-            println!("Private fixture · safety mute forced · no managed routing");
+            println!(
+                "Private fixture · safety mute forced · managed routing enabled {}",
+                value["fixture_routing"]
+            );
             for r in rows {
                 println!(
                     "{} {} · {} · PID {} · callbacks {} · links {} · fault {} · next {}",
@@ -175,16 +178,21 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
     if op == "serve-muted" {
-        let [pid] = rest else {
+        let [pid, options @ ..] = rest else {
             return bad("Expected private M0 server PID");
         };
+        if !options.is_empty() && options != ["--edit"] {
+            return bad("Expected private server PID and optional --edit");
+        }
         let Ok(pid) = pid.parse() else {
             return bad("Invalid PID");
         };
-        return Some(match manager::run(remote, name, None, Some(pid)) {
-            Ok(()) => 0,
-            Err(e) => print(&error(4, &e), machine),
-        });
+        return Some(
+            match manager::run(remote, name, None, Some((pid, !options.is_empty()))) {
+                Ok(()) => 0,
+                Err(e) => print(&error(4, &e), machine),
+            },
+        );
     }
     let model = op == "serve-model";
     if (op == "serve" || model) && (rest.is_empty() || (model && rest == ["--edit"])) {

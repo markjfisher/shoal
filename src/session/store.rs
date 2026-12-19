@@ -296,6 +296,31 @@ impl Editor {
             .map_err(|e| e.to_string())
     }
     #[cfg(feature = "service")]
+    pub fn save_holds(&self, held: &HashSet<shoal::dsp::Id>) -> Result<()> {
+        let bytes = serde_json::to_vec(&(&self.base.uuid, held)).map_err(|e| e.to_string())?;
+        publish(
+            &self.path.with_extension("holds"),
+            &bytes,
+            false,
+            false,
+            |_| Ok(()),
+        )
+        .map_err(String::from)
+    }
+    #[cfg(feature = "service")]
+    pub fn holds(&self) -> Result<HashSet<shoal::dsp::Id>> {
+        let path = self.path.with_extension("holds");
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            return Ok(HashSet::new());
+        }
+        let (uuid, held): (String, HashSet<shoal::dsp::Id>) =
+            serde_json::from_slice(&read(&path)?).map_err(|e| e.to_string())?;
+        if uuid != self.base.uuid {
+            return Err("Rack recovery belongs to another session".into());
+        }
+        Ok(held)
+    }
+    #[cfg(feature = "service")]
     pub fn running(&self, active: bool) -> Result<()> {
         let path = self.path.with_extension("running");
         if active {

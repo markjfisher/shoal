@@ -92,8 +92,12 @@ impl<'a> Index<'a> {
         }
         index
     }
+    #[cfg(feature = "service")]
+    pub(crate) fn bind(&mut self, id: shoal::dsp::Id, card: &'a Card) {
+        self.map.insert(Selector::Rack { id }, vec![card]);
+    }
     pub fn unique(&self, s: &Selector) -> Result<&'a Card> {
-        if matches!(s, Selector::Rack { .. }) {
+        if matches!(s, Selector::Rack { .. }) && !self.map.contains_key(s) {
             return Err("Blocked · planned rack has no verified worker".into());
         }
         if let Selector::Hardware { device, .. } = s
