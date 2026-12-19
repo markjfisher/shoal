@@ -459,6 +459,12 @@ impl<H: Creation> Job<H> {
                         std::process::exit(72);
                     }
                     for k in &self.created {
+                        // QA keeps the real proxy until an observer removes
+                        // the residual, exercising unknown cleanup over IPC.
+                        #[cfg(feature = "service-qa")]
+                        if std::env::var_os("SHOAL_TEST_HOLD_ROLLBACK").is_some() {
+                            continue;
+                        }
                         owned.remove(k);
                     }
                     self.step = Step::Rollback(self.created.clone());
