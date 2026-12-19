@@ -11,9 +11,13 @@ serde_json = "1"
 eframe = { version = "=0.38.1", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland"] }
 
 rustix = { version = "1.1", features = ["net", "process"], optional = true }
+rtrb = "=0.4.1"
 
 [features]
 service = ["dep:rustix"]
 service-qa = ["service"]
 gui = ["dep:eframe", "service"]
 gui-qa = ["gui"]
+
+[dev-dependencies]
+stats_alloc = "=0.1.10"
