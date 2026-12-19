@@ -1,0 +1,6 @@
+{"group": "min-run", "starts": 48, "bad_samples": 0, "first_frame_delta": {"0": 48}}
+{"group": "warm", "starts": 48, "bad_samples": 0, "first_frame_delta": {"0": 47, "256": 1}}
+{"group": "fan", "starts": 24, "bad_samples": 0, "first_frame_delta": {"0": 96}}
+{"group": "reverse", "starts": 24, "bad_samples": 0, "first_frame_delta": {"0": 94, "256": 2}}
+{"group": "dual", "starts": 24, "bad_samples": 0, "first_frame_delta": {"0": 96}}
+{"group": "overlap", "starts": 16, "bad_samples": 0, "first_frame_delta": {"0": 63, "256": 1}}
