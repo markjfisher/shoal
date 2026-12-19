@@ -4,7 +4,7 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).
 
-[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) ready for owner review.
+[M1 is accepted](docs/reports/M1-refinement.md). The [M2 specification](docs/milestones/M2.md) is approved. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. Slice D authorised.
 
 ## Headless routing service
 

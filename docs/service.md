@@ -76,3 +76,7 @@ Protocol v1 uses newline-delimited UTF-8 JSON over a Unix stream, one request pe
 ```
 
 Replies carry `version` and `code`. Status includes the service instance, session UUID and revision, generation, observation, sequence, expectation token, phase, pending work, fault, submissions, limits, nodes, links and route diagnostics. Use `explain` for selectors and compare endpoint tokens, link serials and ownership with observed state. Runtime IDs alone are insufficient. Frames are capped at 4 MiB with 2 s socket I/O timeouts, 12 clients, six watchers, eight queued requests, one outstanding worker operation and 128 recent results. Results expire on restart. Never replay an unknown operation automatically.
+
+## CLI usability backlog
+
+Recorded at Slice C acceptance, 19 December 2026. A build without the service feature returns generic usage for service commands. In a future CLI pass detect these commands and explicitly recommend rebuilding with `cargo build --locked --release --features service`. Verify both feature configurations.
