@@ -19,7 +19,7 @@ REMOTE = "shoal-m0"
 CLI = (Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug" / "shoal").resolve()
 
 
-def fixture(stack, *, audio=False):
+def fixture(stack, *, audio=False, private_build=None):
     root = Path(
         stack.enter_context(tempfile.TemporaryDirectory(prefix="shoal-", dir="/tmp"))
     )
@@ -74,9 +74,24 @@ context.objects = [
     if audio:
         env["SHOAL_AUDIO_TEST"] = "1"
 
+    if private_build is not None:
+        assert audio
+        env.update(
+            LD_LIBRARY_PATH=private_build / "src/pipewire",
+            SPA_PLUGIN_DIR=private_build / "spa/plugins",
+            PIPEWIRE_MODULE_DIR=private_build / "src/modules",
+        )
+
     def start(*args, **kwargs):
+        child_env = env
+        if private_build is not None and Path(args[0]).name in (
+            "server",
+            "age-dsp",
+            "age-c",
+        ):
+            child_env = dict(env, EDGE_LOG="1")
         proc = stack.enter_context(
-            sp.Popen(args, env=env, stdin=sp.PIPE, stdout=sp.PIPE, **kwargs)
+            sp.Popen(args, env=child_env, stdin=sp.PIPE, stdout=sp.PIPE, **kwargs)
         )
         stack.callback(proc.kill)
         return proc

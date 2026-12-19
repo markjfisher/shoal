@@ -20,12 +20,12 @@ def system():
     )
 
 
-def capture(folder, mode):
+def capture(folder, mode, *, private_build=None, collect=None):
     assert mode in ("rust", "c", "dsp")
     folder.mkdir()
     start = system()
     with ExitStack() as stack:
-        f = Lab(stack, 256)
+        f = Lab(stack, 256, private_build=private_build)
         f.host = Path("target/m3b/age-" + mode).resolve()
         for i in [0, 1, 6, 7, 8, 2, 3, 4, 5]:
             f.spawn((i, int(i != 0), int(i in (0, 2, 3, 4, 5))))
@@ -75,6 +75,8 @@ def capture(folder, mode):
             xruns=f.xruns(),
         )
         (folder / "graph.json").write_text(json.dumps(doc))
+        if collect:
+            collect(f, folder)
         for p in list(f.groups):
             f.close(p)
 
