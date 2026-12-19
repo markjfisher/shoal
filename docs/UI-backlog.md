@@ -21,3 +21,4 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 | Unsaved changes | Use familiar desktop presentation and action placement for Save, Discard and Cancel. Verify keyboard focus, Escape and safe cancellation on close. |
 | Connection status | Make the live owner and the presence or absence of saved routing intent readily discoverable. Include external matches satisfying saved routes and protected links. |
 | Saved routing panel | Review presentation, grouping, terminology and action labels for preview, active management, edit access, paused, missing and divergent routes. Check that the effects of Resume, Forget and disconnect are clear. |
+| Rack UI | Show friendly port labels and allow editable display names without changing durable endpoint keys. Keep the full machine identifiers visible in the inspector, including when canvas labels are clipped. |

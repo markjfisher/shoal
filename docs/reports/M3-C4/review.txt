@@ -1,0 +1,66 @@
+inactive nodes 22 links 16
+Voice stopped PID None incident [] fault None
+Stereo stopped PID None incident [] fault None
+Matrix stopped PID None incident [] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left ready Would create []
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed waiting c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required []
+mix waiting c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required []
+Started 3 muted children · inspect binding status · result 4ec34e46-f811-49b3-914a-b7631250e4f8.1.2.0.2
+active nodes 25 links 19
+Voice bound PID 1712134 incident [] fault None
+Stereo bound PID 1712135 incident [] fault None
+Matrix bound PID 1712136 incident [{'binding': 142, 'generation': 1, 'id': 159}, {'binding': 143, 'generation': 1, 'id': 160}] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left satisfied service #158 · active [{'owner': 'service', 'serial': 179, 'state': 'active', 'token': {'binding': 141, 'generation': 1, 'id': 158}}]
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed satisfied service #159 · active [{'owner': 'service', 'serial': 180, 'state': 'active', 'token': {'binding': 142, 'generation': 1, 'id': 159}}]
+mix satisfied service #160 · active [{'owner': 'service', 'serial': 181, 'state': 'active', 'token': {'binding': 143, 'generation': 1, 'id': 160}}]
+pause committed · result 4ec34e46-f811-49b3-914a-b7631250e4f8.1.8.6.10
+active nodes 25 links 19
+Voice bound PID 1712134 incident [] fault None
+Stereo bound PID 1712135 incident [] fault None
+Matrix bound PID 1712136 incident [{'binding': 142, 'generation': 1, 'id': 159}, {'binding': 143, 'generation': 1, 'id': 160}] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left satisfied service #158 · active [{'owner': 'service', 'serial': 179, 'state': 'active', 'token': {'binding': 141, 'generation': 1, 'id': 158}}]
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed satisfied service #159 · active [{'owner': 'service', 'serial': 180, 'state': 'active', 'token': {'binding': 142, 'generation': 1, 'id': 159}}]
+mix paused Owner paused [{'owner': 'service', 'serial': 181, 'state': 'active', 'token': {'binding': 143, 'generation': 1, 'id': 160}}]
+Stopped and reaped · result 4ec34e46-f811-49b3-914a-b7631250e4f8.1.8.7.12
+active nodes 24 links 17
+Voice bound PID 1712134 incident [] fault None
+Stereo bound PID 1712135 incident [] fault None
+Matrix stopped PID None incident [] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left satisfied service #158 · active [{'owner': 'service', 'serial': 179, 'state': 'active', 'token': {'binding': 141, 'generation': 1, 'id': 158}}]
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed waiting c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required []
+mix paused Owner paused []
+Started 1 muted children · inspect binding status · result 4ec34e46-f811-49b3-914a-b7631250e4f8.1.9.7.14
+active nodes 25 links 18
+Voice bound PID 1712134 incident [] fault None
+Stereo bound PID 1712135 incident [] fault None
+Matrix bound PID 1712176 incident [{'binding': 150, 'generation': 1, 'id': 154}] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left satisfied service #158 · active [{'owner': 'service', 'serial': 179, 'state': 'active', 'token': {'binding': 141, 'generation': 1, 'id': 158}}]
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed satisfied service #154 · active [{'owner': 'service', 'serial': 191, 'state': 'active', 'token': {'binding': 150, 'generation': 1, 'id': 154}}]
+mix paused Owner paused []
+resume committed · result 4ec34e46-f811-49b3-914a-b7631250e4f8.1.12.9.19
+active nodes 25 links 19
+Voice bound PID 1712134 incident [] fault None
+Stereo bound PID 1712135 incident [] fault None
+Matrix bound PID 1712176 incident [{'binding': 151, 'generation': 1, 'id': 153}, {'binding': 150, 'generation': 1, 'id': 154}] fault None
+existing satisfied external #125 · active [{'owner': 'external', 'serial': 127, 'state': 'active', 'token': {'binding': 111, 'generation': 1, 'id': 125}}]
+record-left satisfied service #158 · active [{'owner': 'service', 'serial': 179, 'state': 'active', 'token': {'binding': 141, 'generation': 1, 'id': 158}}]
+record-right paused Owner paused []
+late-arrival waiting late · Waiting · no matching node []
+feed satisfied service #154 · active [{'owner': 'service', 'serial': 191, 'state': 'active', 'token': {'binding': 150, 'generation': 1, 'id': 154}}]
+mix satisfied service #153 · active [{'owner': 'service', 'serial': 192, 'state': 'active', 'token': {'binding': 151, 'generation': 1, 'id': 153}}]
+Stopping · service links will expire

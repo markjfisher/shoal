@@ -1,0 +1,21 @@
+['ready', 'ready']
+managed [({'binding': 134, 'generation': 1, 'id': 152}, 170), ({'binding': 135, 'generation': 1, 'id': 153}, 171)]
+{'Private-Driver': 14, 'capture': 17, 'null_sink': 24, 'games_sink': 29, 'music_sink': 34, 'desktop_sink': 39, 'chrome_sink': 44, 'discord_sink': 49, 'slack_sink': 54, 'master_sink': 59, 'recorder_sink': 64, 'master_gain_input': 69, 'mic_sink': 74, 'discord_mic_sink': 79, 'transcribe_sink': 84, 'master_gain_output': 89, 'app0': 94, 'app1': 99, 'app2': 104, 'app3': 109, 'app4': 114, 'app5': 119, 'midi-dump': 126, 'test-tones': 145, 'test-probe': 148}
+control [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.166 RSS kB 9812
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+0 attached at 0.347 GUI CPU seconds 2.39 RSS kB 188920
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+1 attached at 7.671 GUI CPU seconds 2.05 RSS kB 177864
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+audio-recall 0.752 10 [] None None [0.778181791305542, 20.531005859375, 116.0]
+audio-routes 1.099 10 [] None None [0.778181791305542, 20.531005859375, 116.0]
+2 attached at 14.638 GUI CPU seconds 2.04 RSS kB 177828
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+3 attached at 22.113 GUI CPU seconds 2.05 RSS kB 177736
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+4 attached at 29.081 GUI CPU seconds 2.05 RSS kB 177660
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+5 attached at 36.062 GUI CPU seconds 1.96 RSS kB 177864
+scene 25 91 18 [0.778181791305542, 20.531005859375, 116.0] [1852.0, 856.0]
+6 attached at 43.031 GUI CPU seconds 2.0 RSS kB 177784
+churn [48000, 1024, 2818, 2885632, 0, 0, 0] xruns 0 [] elapsed 60.117 service CPU % 0.15 RSS kB 9992

@@ -1,0 +1,8 @@
+PASS lost ordering persisted for review, no replay of stale client addition
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+BLOCKED original App0 monitor under policy Waiting · app output port monitor_FL
+scene 22 87 16 [0.8770492076873779, 54.50396728515625, 116.0] [1852.0, 856.0]
+managed 1.09 15 [148] None None [0.7133333086967468, 137.32830810546875, 116.0]
+stopped 1.416 16 [] None None [0.7133333086967468, 137.32830810546875, 116.0]
+restored 1.902 21 [148] None None [0.7133333086967468, 137.32830810546875, 116.0]
+PASS visual review and explicit resume
