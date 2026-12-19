@@ -26,9 +26,16 @@ enum Page {
     Recovery,
 }
 
+use super::managed::{Authority, State};
+struct Writer {
+    base: Session,
+    local: Option<Editor>,
+    remote: Option<(Authority, String)>,
+    conflict: bool,
+}
 struct Document {
     name: String,
-    editor: Editor,
+    editor: Writer,
     layout: Layout,
     synced: Option<(u64, u64)>,
     edit: u64,
@@ -38,6 +45,18 @@ struct Document {
 }
 impl Document {
     fn new(name: String, editor: Editor, restore: bool) -> Self {
+        Self::from_writer(
+            name,
+            Writer {
+                base: editor.base.clone(),
+                local: Some(editor),
+                remote: None,
+                conflict: false,
+            },
+            restore,
+        )
+    }
+    fn from_writer(name: String, editor: Writer, restore: bool) -> Self {
         let layout = Layout::new(editor.base.clone());
         Self {
             name,
@@ -58,7 +77,20 @@ impl Document {
             return Ok(());
         }
         self.layout.capture(&nav.ws)?;
-        self.editor.save(&self.layout.draft)?;
+        if let Some(local) = &mut self.editor.local {
+            local.save(&self.layout.draft)?;
+            self.editor.base = local.base.clone();
+        } else {
+            if self.editor.conflict {
+                return Err("Layout changed elsewhere · discard local changes to reload".into());
+            }
+            let (authority, token) = self.editor.remote.as_ref().ok_or(
+                "Layout changed elsewhere or disconnected · review and discard or reconnect",
+            )?;
+            let rev = authority.save(&self.layout.draft, token.clone())?;
+            self.editor.base = self.layout.draft.clone();
+            self.editor.base.revision = rev;
+        }
         self.layout.draft = self.editor.base.clone();
         Ok(())
     }
@@ -79,6 +111,7 @@ struct Preview {
 #[derive(Default)]
 pub struct Library {
     active: Option<Document>,
+    attached: bool,
     page: Option<Page>,
     browser: Option<files::Browser>,
     closing: bool,
@@ -92,6 +125,76 @@ pub struct Library {
     old_size: Option<[f32; 2]>,
 }
 impl Library {
+    pub fn reconnect(&mut self) {
+        if let Some(d) = &mut self.active {
+            d.synced = None;
+        }
+    }
+    pub fn offline(&mut self) {
+        if let Some(d) = &mut self.active {
+            d.editor.remote = None;
+        }
+    }
+    pub fn observe(&mut self, a: &Authority, state: &State, ws: &mut crate::workspace::Workspace) {
+        self.attached = true;
+        let remote = Some((a.clone(), state.token()));
+        let next = &state.doc;
+        if let Some(d) = &mut self.active {
+            let old = &d.editor.base;
+            if old.uuid == next.uuid && old.revision > next.revision {
+                return;
+            }
+            if d.editor.conflict
+                || old.uuid != next.uuid
+                || old.layouts() != next.layouts()
+                || old.bookmarks != next.bookmarks
+            {
+                if d.dirty() {
+                    d.editor.conflict = true;
+                    d.editor.remote = remote;
+                    self.message="Layout changed in another client. Save blocked. Discard local edits to reload.".into();
+                    d.editor.base = next.clone();
+                    self.page = Some(Page::Session);
+                    return;
+                }
+                d.editor.conflict = false;
+                d.layout.discard(next, ws);
+                d.synced = None;
+            } else {
+                // A routing edit can introduce a selector already positioned
+                // in the unsaved local layout. Adopt its durable key only.
+                let draft = &mut d.layout.draft;
+                draft.revision = next.revision;
+                draft.routes = next.routes.clone();
+                for n in &next.nodes {
+                    if let Some(local) = draft.nodes.iter_mut().find(|m| m.selector == n.selector) {
+                        local.key.clone_from(&n.key)
+                    } else if next
+                        .routes
+                        .iter()
+                        .any(|r| r.output.node == n.key || r.input.node == n.key)
+                    {
+                        let mut n = n.clone();
+                        n.position = None;
+                        draft.nodes.push(n);
+                    }
+                }
+            }
+            d.editor.base = next.clone();
+            d.editor.remote = remote;
+        } else {
+            self.active = Some(Document::from_writer(
+                a.name.clone(),
+                Writer {
+                    base: next.clone(),
+                    local: None,
+                    remote,
+                    conflict: false,
+                },
+                true,
+            ));
+        }
+    }
     pub fn start(name: Option<String>) -> Result<Self> {
         let mut lib = Self::default();
         if let Some(name) = name {
@@ -380,7 +483,8 @@ impl Library {
             let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
             if key(Key::S) {
                 self.save(nav);
-            } else if self.dirty() && (key(Key::N) || key(Key::O) || key(Key::I)) {
+            } else if (self.attached || self.dirty()) && (key(Key::N) || key(Key::O) || key(Key::I))
+            {
                 self.sessions();
             } else if key(Key::N) {
                 self.begin(Page::New);
@@ -538,7 +642,7 @@ impl Library {
                     "Camera save failed. Closing now will lose this camera change.",
                 );
             }
-            ui.label("Save node positions and bookmarks before closing? Temporary links are handled separately.");
+            ui.label(if self.attached{"Save layout before closing? Managed audio continues."}else{"Save node positions and bookmarks before closing? Temporary links are handled separately."});
             if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
                 doc.save(nav)?;
             } else if nav
@@ -589,6 +693,7 @@ impl Library {
                 }
                 if action(ui, nav, "Discard layout changes", "discard", dirty) {
                     let d = self.active.as_mut().unwrap();
+                    d.editor.conflict = false;
                     d.layout.discard(&d.editor.base, &mut nav.ws);
                     d.layout.reconcile(g, &mut nav.ws, nav.size);
                     ui.ctx().request_repaint();
@@ -622,7 +727,7 @@ impl Library {
                 let enabled = match page {
                     Page::Export => self.active.is_some(),
                     Page::Diagnostics => true,
-                    _ => !dirty,
+                    _ => !dirty && !self.attached,
                 };
                 if action(ui, nav, label, id, enabled) {
                     self.begin(page);

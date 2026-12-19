@@ -1,4 +1,5 @@
 mod canvas;
+mod managed;
 mod navigation;
 mod patchbay;
 #[cfg(feature = "gui-qa")]
@@ -8,8 +9,16 @@ use crate::feed::{Feed, Phase, View};
 use eframe::egui::{self, Key};
 use std::path::PathBuf;
 
-pub fn run(path: PathBuf, name: Option<String>) -> Result<(), String> {
-    let library = sessions::Library::start(name)?;
+pub fn run(path: PathBuf, name: Option<String>, attach: bool) -> Result<(), String> {
+    let authority = if attach {
+        Some(managed::Authority {
+            remote: path.canonicalize().unwrap_or_else(|_| path.clone()),
+            name: name.clone().ok_or("Session required")?,
+        })
+    } else {
+        None
+    };
+    let library = sessions::Library::start(name.filter(|_| !attach))?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1600., 960.])
@@ -25,6 +34,7 @@ pub fn run(path: PathBuf, name: Option<String>) -> Result<(), String> {
                 1,
                 cc.egui_ctx.clone(),
                 library,
+                authority,
             )))
         }),
     )
@@ -34,7 +44,7 @@ pub fn run(path: PathBuf, name: Option<String>) -> Result<(), String> {
 struct App {
     path: PathBuf,
     view: View,
-    feed: Feed,
+    feed: Option<Feed>,
     nav: navigation::Navigation,
     library: sessions::Library,
     #[cfg(feature = "gui-qa")]
@@ -47,16 +57,25 @@ impl App {
         generation: u64,
         ctx: egui::Context,
         library: sessions::Library,
+        authority: Option<managed::Authority>,
     ) -> Self {
         #[cfg(feature = "gui-qa")]
         let driver = qa::Driver::new(ctx.clone());
         let view = View::initial(generation);
-        let feed = Feed::connect(path.clone(), view.clone(), move || ctx.request_repaint());
+        let mut nav = navigation::Navigation::default();
+        let feed = if let Some(a) = authority {
+            nav.patch.managed = Some(managed::Attachment::new(a, ctx));
+            None
+        } else {
+            Some(Feed::connect(path.clone(), view.clone(), move || {
+                ctx.request_repaint()
+            }))
+        };
         Self {
             path,
             view,
             feed,
-            nav: Default::default(),
+            nav,
             library,
             #[cfg(feature = "gui-qa")]
             driver,
@@ -76,7 +95,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         #[cfg(feature = "gui-qa")]
         qa::pause(ui);
-        if let Some(view) = self.feed.take() {
+        self.receive(ui.ctx());
+        if let Some(view) = self.feed.as_ref().and_then(Feed::take) {
             self.view = view;
             #[cfg(feature = "gui-qa")]
             if let Some(d) = &self.driver {
@@ -86,12 +106,13 @@ impl eframe::App for App {
         let veto = self.library.before_close(ui.ctx());
         self.nav
             .patch
-            .begin(&self.view, &self.feed.1, ui.ctx(), veto);
+            .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
         let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav, &mut self.library);
+        self.nav.routes(ui.ctx(), &self.view);
         self.library.show(ui.ctx(), &mut self.nav, &self.view);
         self.nav
             .patch
-            .finish_frame(ui.ctx(), &self.view, &self.feed.1);
+            .finish_frame(ui.ctx(), &self.view, self.feed.as_ref().map(|f| &f.1));
         #[cfg(feature = "gui-qa")]
         if let Some(d) = &self.driver {
             d.painted(ui, &self.view, &self.nav, &self.library);
@@ -104,11 +125,20 @@ impl eframe::App for App {
             // Replace only the PipeWire generation and transient interaction
             // state. The editor and camera belong to the window.
             self.view = View::initial(self.view.generation + 1);
+            let attached = self.nav.patch.managed.take();
             self.nav = Default::default();
+            if let Some(a) = attached {
+                self.nav.patch.managed =
+                    Some(managed::Attachment::new(a.authority, ui.ctx().clone()));
+                ui.ctx().request_repaint();
+                return;
+            }
             let ctx = ui.ctx().clone();
-            self.feed = Feed::connect(self.path.clone(), self.view.clone(), move || {
-                ctx.request_repaint()
-            });
+            self.feed = Some(Feed::connect(
+                self.path.clone(),
+                self.view.clone(),
+                move || ctx.request_repaint(),
+            ));
             ui.ctx().request_repaint();
         }
     }

@@ -15,5 +15,5 @@ rustix = { version = "1.1", features = ["net", "process"], optional = true }
 [features]
 service = ["dep:rustix"]
 service-qa = ["service"]
-gui = ["dep:eframe"]
+gui = ["dep:eframe", "service"]
 gui-qa = ["gui"]

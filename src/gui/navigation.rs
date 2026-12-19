@@ -95,7 +95,7 @@ impl Navigation {
             body
         }
     }
-    fn focus(&mut self, graph: &Graph, target: Target) {
+    pub(super) fn focus(&mut self, graph: &Graph, target: Target) {
         if let Some(card) = graph.cards.iter().find(|c| c.node.key == target.node) {
             self.manual_camera = true;
             self.ws.center(card, target, self.size);
@@ -171,6 +171,7 @@ impl Navigation {
         if self.patch.enabled {
             self.patch.stereo_control(&mut controls);
         }
+        self.routes_button(&mut controls);
         if top.width() > 1480. {
             let n = graph.cards.len();
             let p: usize = graph

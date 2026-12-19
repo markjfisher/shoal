@@ -27,7 +27,7 @@ impl Navigation {
     }
     fn removal(&self, g: &Graph) -> Result<Plan, String> {
         if !self.patch.enabled {
-            return Err("Read only · enable temporary patching".into());
+            return Err("Read only · enable patching".into());
         }
         if !self.patch.available() || self.press.is_some() {
             return Err("Another operation is pending".into());
@@ -119,7 +119,11 @@ impl Navigation {
             "#{} · {}\n{}\nto {}",
             k.id,
             if self.patch.status.owned.contains(&k) {
-                "Temporary"
+                if self.patch.managed.is_some() {
+                    "Managed"
+                } else {
+                    "Temporary"
+                }
             } else {
                 "External"
             },

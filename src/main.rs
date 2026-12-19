@@ -24,7 +24,7 @@ mod service;
 use std::{env, path::Path, process::ExitCode, time::Duration};
 
 fn run() -> Result<(), String> {
-    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]";
+    const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME [--attach]]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]";
     let args: Vec<_> = env::args().skip(1).collect();
     #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
@@ -65,10 +65,16 @@ fn run() -> Result<(), String> {
                 .map_err(|e| e.to_string());
         }
         #[cfg(feature = "gui")]
-        [option] if option == "--gui" => return gui::run(path.to_owned(), None),
+        [option] if option == "--gui" => return gui::run(path.to_owned(), None, false),
         #[cfg(feature = "gui")]
         [gui, opt, name] if gui == "--gui" && opt == "--session" => {
-            return gui::run(path.to_owned(), Some(name.clone()));
+            return gui::run(path.to_owned(), Some(name.clone()), false);
+        }
+        #[cfg(feature = "gui")]
+        [gui, opt, name, attach]
+            if gui == "--gui" && opt == "--session" && attach == "--attach" =>
+        {
+            return gui::run(path.to_owned(), Some(name.clone()), true);
         }
         #[cfg(not(feature = "gui"))]
         [option] if option == "--gui" => return Err("rebuild with --features gui for --gui".into()),

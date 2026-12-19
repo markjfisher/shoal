@@ -157,7 +157,14 @@ pub fn draw(
             } else {
                 body.with_max_y(body.bottom() - 55.)
             };
-            if lib.blocks_input(ui) {
+            if lib.blocks_input(ui)
+                || nav.patch.managed.as_ref().is_some_and(|a| a.open)
+                    && ui
+                        .ctx()
+                        .pointer_latest_pos()
+                        .and_then(|p| ui.ctx().layer_id_at(p))
+                        .is_some_and(|l| l != ui.layer_id())
+            {
                 // Never finish a cable over a floating document panel.
                 nav.cancel_press();
                 nav.hover = None;
@@ -167,7 +174,7 @@ pub fn draw(
             }
             lib.track(ui.ctx(), nav);
         }
-        nav.patch.feedback(ui, bottom);
+        nav.patch.feedback(ui, bottom, graph);
         if live
             && !nav.patch.has_feedback()
             && !nav.ws.selected.is_empty()

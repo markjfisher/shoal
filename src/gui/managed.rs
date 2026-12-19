@@ -1,0 +1,545 @@
+//! Service attachment. Only one coalesced full snapshot and one local request
+//! may wait for the canvas. Losing the subscription never starts a PW client.
+use super::{
+    canvas::{DIM, MINT, PANEL, TEXT},
+    navigation::Navigation,
+    *,
+};
+use crate::{
+    patch::{Plan, Status},
+    service::{canvas as protocol, ipc},
+    session::{Result, Session, resolve::Index},
+    workspace::Target,
+};
+use egui::*;
+use serde_json::Value;
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
+
+#[derive(Clone)]
+pub struct Authority {
+    pub remote: PathBuf,
+    pub name: String,
+}
+impl Authority {
+    fn message(
+        &self,
+        op: &str,
+        argument: Option<String>,
+        expect: Option<String>,
+        release: bool,
+    ) -> ipc::Message {
+        ipc::Message {
+            remote: self.remote.clone(),
+            session: self.name.clone(),
+            version: 1,
+            op: op.into(),
+            argument,
+            expect,
+            release,
+        }
+    }
+    fn call(msg: ipc::Message) -> Result<Value> {
+        let mut reply = Value::Null;
+        let code = ipc::exchange(msg, |v| {
+            reply = v;
+            Ok(())
+        })?;
+        if code != 0 {
+            return Err(if code == 3 {
+                "Session changed · review current routes".into()
+            } else {
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("Service refused command")
+                    .into()
+            });
+        }
+        Ok(reply)
+    }
+    pub fn save(&self, draft: &Session, token: String) -> Result<u64> {
+        let data = serde_json::to_string(draft).map_err(|e| e.to_string())?;
+        Self::call(self.message("layout", Some(data), Some(token), false))?["revision"]
+            .as_u64()
+            .ok_or("Layout save unconfirmed".into())
+    }
+}
+
+struct Update {
+    view: View,
+    state: Arc<State>,
+}
+pub struct State {
+    pub doc: Session,
+    pub data: Value,
+}
+impl State {
+    pub fn token(&self) -> String {
+        self.data["expect"].as_str().unwrap().into()
+    }
+    fn active(&self) -> bool {
+        self.data["service"] == "active" && self.data["fault"].is_null()
+    }
+    fn decode(mut v: Value) -> Result<Update> {
+        if !v["expect"].is_string() || v["code"].as_u64().unwrap_or(4) > 1 {
+            return Err(v["message"]
+                .as_str()
+                .or(v["fault"].as_str())
+                .unwrap_or("Service not ready · reconnect")
+                .into());
+        }
+        let doc: Session =
+            serde_json::from_value(v["document"].take()).map_err(|e| e.to_string())?;
+        doc.validate()?;
+        let graph = protocol::decode(v["projection"].take())?;
+        let view = View {
+            generation: v["generation"].as_u64().ok_or("Missing generation")?,
+            revision: v["sequence"].as_u64().ok_or("Missing sequence")?,
+            phase: Phase::Live,
+            graph: Some(Arc::new(graph)),
+        };
+        Ok(Update {
+            view,
+            state: Arc::new(State { doc, data: v }),
+        })
+    }
+}
+type Slot = Arc<Mutex<Option<Result<Update>>>>;
+struct Completion {
+    line: String,
+    failed: bool,
+    unknown: bool,
+}
+pub struct Attachment {
+    pub authority: Authority,
+    slot: Slot,
+    pub state: Option<Arc<State>>,
+    pub open: bool,
+    request: Option<mpsc::Receiver<Result<Completion>>>,
+    op: u64,
+    pub action: Option<(&'static str, String, bool)>,
+    pub confirm: Option<(String, u64)>,
+}
+impl Attachment {
+    pub fn new(authority: Authority, ctx: Context) -> Self {
+        let msg = authority.message("canvas", None, None, false);
+        let slot: Slot = Arc::default();
+        let weak = Arc::downgrade(&slot);
+        thread::spawn(move || {
+            let result = ipc::exchange(msg, |v| {
+                let update = State::decode(v)?;
+                let slot = weak.upgrade().ok_or("Window closed")?;
+                *slot.lock().unwrap() = Some(Ok(update));
+                ctx.request_repaint();
+                Ok(())
+            });
+            if let Some(slot) = weak.upgrade() {
+                *slot.lock().unwrap() =
+                    Some(Err(result.err().unwrap_or("Manager disconnected".into())));
+                ctx.request_repaint()
+            }
+        });
+        Self {
+            authority,
+            slot,
+            state: None,
+            open: false,
+            request: None,
+            op: 0,
+            action: None,
+            confirm: None,
+        }
+    }
+    fn submit(
+        &mut self,
+        ctx: &Context,
+        op: &str,
+        arg: Option<String>,
+        release: bool,
+        id: u64,
+    ) -> Result<()> {
+        if self.request.is_some() {
+            return Err("Operation pending".into());
+        }
+        let state = self.state.as_ref().ok_or("Disconnected")?;
+        let token = state.token();
+        let msg = self
+            .authority
+            .message(op, arg, Some(token.clone()), release);
+        let result = self.authority.message("result", Some(token), None, false);
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.request = Some(rx);
+        self.op = id;
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let run = || {
+                Authority::call(msg)?;
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                loop {
+                    let r = Authority::call(result.clone())?;
+                    let line = r["result"].as_str().ok_or("Missing result")?.to_owned();
+                    match r["outcome"].as_str() {
+                        Some("complete" | "failed") => {
+                            return Ok(Completion {
+                                line,
+                                failed: r["outcome"] == "failed",
+                                unknown: false,
+                            });
+                        }
+                        Some("pending") if std::time::Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(25))
+                        }
+                        _ => {
+                            return Ok(Completion {
+                                line: format!("Unknown outcome · inspect Routes · {line}"),
+                                failed: true,
+                                unknown: true,
+                            });
+                        }
+                    }
+                }
+            };
+            let _ = tx.send(run());
+            ctx.request_repaint();
+        });
+        Ok(())
+    }
+    pub fn dispatch(&mut self, ctx: &Context, plan: Option<&Plan>, id: u64) -> Result<()> {
+        if let Some(plan) = plan {
+            self.submit(
+                ctx,
+                "patch",
+                Some(serde_json::to_string(plan).map_err(|e| e.to_string())?),
+                plan.remove,
+                id,
+            )
+        } else if let Some((op, key, release)) = self.action.take() {
+            self.submit(ctx, op, (!key.is_empty()).then_some(key), release, id)
+        } else {
+            Ok(())
+        }
+    }
+    pub fn status(&mut self) -> Status {
+        let mut status = Status::default();
+        if let Some(s) = &self.state {
+            for link in s.data["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|l| l["owned"] == true)
+            {
+                if let Ok(k) = serde_json::from_value(link["token"].clone()) {
+                    status.owned.insert(k);
+                }
+            }
+            let p = &s.data["pending"];
+            status.pending = !p.is_null();
+            status.unknown = p["unknown"] == true;
+            status.lines = serde_json::from_value(p["diagnostics"].clone()).unwrap_or_default();
+        }
+        if let Some(rx) = &self.request {
+            status.id = self.op;
+            match rx.try_recv() {
+                Ok(r) => {
+                    let outcome = r.unwrap_or_else(|e| Completion {
+                        line: e,
+                        failed: true,
+                        unknown: false,
+                    });
+                    status.failed = outcome.failed;
+                    status.unknown |= outcome.unknown;
+                    status.lines = vec![outcome.line];
+                    status.pending = false;
+                    self.request = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    status.pending = true;
+                }
+                Err(_) => {
+                    status.unknown = true;
+                    self.request = None;
+                }
+            }
+        }
+        status
+    }
+}
+
+impl App {
+    pub fn receive(&mut self, ctx: &Context) {
+        let Some(a) = &mut self.nav.patch.managed else {
+            return;
+        };
+        let update = a.slot.lock().unwrap().take();
+        match update {
+            Some(Ok(u)) => {
+                if self.view.generation != u.view.generation || a.state.is_none() {
+                    self.nav.patch.enabled = false;
+                    self.nav.patch.stereo = false;
+                    a.open = !u.state.active();
+                    self.library.reconnect();
+                }
+                a.confirm = None;
+                self.library
+                    .observe(&a.authority, &u.state, &mut self.nav.ws);
+                self.view = u.view;
+                a.state = Some(u.state);
+            }
+            Some(Err(e)) => {
+                a.state = None;
+                a.open = false;
+                self.view.phase =
+                    Phase::Disconnected(format!("Routing service disconnected · {e}"));
+                self.nav.patch.enabled = false;
+                self.library.offline();
+                if a.request.is_some() {
+                    self.nav
+                        .patch
+                        .warn(ctx, "Connection lost · verify outcome in Routes".into());
+                }
+            }
+            None => (),
+        }
+    }
+}
+
+impl Navigation {
+    pub fn routes_button(&mut self, ui: &mut Ui) {
+        let Some(a) = &self.patch.managed else { return };
+        let Some(s) = &a.state else { return };
+        let count = s.data["routes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["state"] != "satisfied")
+            .count();
+        let title = if !s.active() {
+            "Routes · preview".to_string()
+        } else if count > 0 {
+            format!("Routes · {count} to review")
+        } else {
+            "Routes · active".to_string()
+        };
+        let r = ui.selectable_label(
+            a.open,
+            RichText::new(title).color(if count > 0 {
+                Color32::LIGHT_YELLOW
+            } else {
+                MINT
+            }),
+        );
+        if self.patch.clicked(r, "routes") && !self.patch.busy() {
+            let a = self.patch.managed.as_mut().unwrap();
+            a.open = !a.open;
+            a.confirm = None;
+        }
+    }
+    pub fn routes(&mut self, ctx: &Context, v: &View) {
+        let Some(a) = &self.patch.managed else { return };
+        if !a.open || self.patch.busy() {
+            return;
+        }
+        let (Some(s), Some(g)) = (a.state.clone(), v.graph.as_deref()) else {
+            return;
+        };
+        let name = a.authority.name.clone();
+        let mut show = true;
+        let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
+        let mut jump = None;
+        let ready = !self.patch.status.pending && self.idle();
+        let mut confirm = a.confirm.clone();
+        let patch = &mut self.patch;
+        let index = Index::new(g);
+        let nodes = s
+            .doc
+            .nodes
+            .iter()
+            .map(|n| (n.key.as_str(), &n.selector))
+            .collect();
+        let mut action = None;
+        let window = Window::new("Saved routing")
+            .default_height(810.)
+            .open(&mut show)
+            .frame(Frame::new().fill(PANEL).inner_margin(20.).corner_radius(10))
+            .default_pos(pos2(284., 82.))
+            .default_width(510.)
+            .resizable(false);
+        let body = |ui: &mut Ui| {
+            ui.set_width(510.);
+            ui.spacing_mut().item_spacing = vec2(9., 8.);
+            ui.spacing_mut().button_padding = vec2(10., 5.);
+            ui.visuals_mut().override_text_color = Some(TEXT);
+            ui.horizontal(|ui| {
+                ui.heading(&name);
+                ui.colored_label(
+                    MINT,
+                    if s.active() {
+                        "Service active"
+                    } else {
+                        "Preview · inactive"
+                    },
+                );
+            });
+            ui.colored_label(DIM, &patch.socket);
+            ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
+            ui.push_id(v.revision,|ui|{
+                if !s.active() {
+                    ui.label("Review the routes below. Activation restores enabled routes, including future arrivals.");
+                    let activate=ui.add_enabled(ready,Button::new("Activate reviewed routes"));
+                    if patch.clicked(activate,"activate"){action=Some(("activate",String::new(),false))}
+                } else if !patch.enabled {
+                    ui.label("View only. Dragging in edit mode saves routes immediately. Disconnecting removes their saved intent.");
+                    let enable=ui.add_enabled(ready,Button::new("Enable managed edits"));
+                    if patch.clicked(enable,"enable"){patch.enabled=true;close=true;}
+                } else {
+                    ui.colored_label(MINT,"Editing saved routes   ·   changes save immediately");
+                }
+            });
+            if let Some(last) = s.data["latest"].as_str() {
+                let label = Label::new(RichText::new(last).color(DIM)).truncate();
+                ui.add(label).on_hover_text(last);
+            }
+            ui.separator();
+            let height = (ctx.content_rect().height() - 400.).max(120.);
+            let scroll = ScrollArea::vertical()
+                .min_scrolled_height(height.min(450.))
+                .max_height(height);
+            let rows = |ui: &mut Ui| {
+                if s.doc.routes.is_empty() {
+                    ui.label("No saved routes. Enable managed edits and drag between audio ports.");
+                }
+                for (i, r) in s.doc.routes.iter().enumerate() {
+                    let row = &s.data["routes"][i];
+                    route_status(ui, row);
+                    ui.horizontal_wrapped(|ui| {
+                        for (out, end) in [(true, &r.output), (false, &r.input)] {
+                            if !out {
+                                ui.label("to");
+                            }
+                            let dest = index.endpoint(&nodes, end, out);
+                            let selector = nodes[end.node.as_str()];
+                            let title = format!("{} / {}", node_name(selector), end.port);
+                            let b = ui.add_enabled(dest.is_ok(), Button::new(title));
+                            if b.on_hover_text(format!("{selector:?}")).clicked()
+                                && let Ok((node, port)) = dest
+                            {
+                                jump = Some(Target {
+                                    node,
+                                    port: Some(port),
+                                });
+                                close = true;
+                            }
+                        }
+                    });
+                    if let Some(why) = row["observed_reason"].as_str() {
+                        ui.colored_label(
+                            DIM,
+                            if why == "Would create" {
+                                "Resume to restore the missing link"
+                            } else {
+                                why
+                            },
+                        );
+                    }
+                    if let Some(line) = row["last"].as_str() {
+                        ui.push_id(&r.key, |ui| {
+                            ui.collapsing("Last operation", |ui| {
+                                ui.label(line);
+                            });
+                        });
+                    }
+                    if patch.enabled {
+                        let owned = row["links"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|l| l["owner"] == "service");
+                        let key = (r.key.clone(), v.revision);
+                        let controls = |ui: &mut Ui| {
+                            if confirm.as_ref() == Some(&key) {
+                                let label = if owned {
+                                    "Forget and disconnect"
+                                } else {
+                                    "Forget intent only"
+                                };
+                                let button = ui.add_enabled(ready, Button::new(label));
+                                if patch.clicked(button, &format!("forget{i}")) {
+                                    action = Some(("forget", r.key.clone(), owned));
+                                    confirm = None;
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    confirm = None
+                                }
+                            } else {
+                                let paused = r.paused.is_some();
+                                let op = if paused { "resume" } else { "pause" };
+                                let ok = !paused
+                                    || matches!(
+                                        row["observed"].as_str(),
+                                        Some("ready" | "waiting" | "satisfied")
+                                    );
+                                let label = if paused { "Resume" } else { "Pause" };
+                                let button = ui
+                                    .add_enabled(ready && ok, Button::new(label))
+                                    .on_hover_text(
+                                        "Pause keeps existing links. Resume enables restoration.",
+                                    );
+                                if patch.clicked(button, &format!("{op}{i}")) {
+                                    action = Some((op, r.key.clone(), false))
+                                }
+                                let forget = ui.add_enabled(ready, Button::new("Forget…"));
+                                if patch.clicked(forget, &format!("review{i}")) {
+                                    confirm = Some(key.clone());
+                                }
+                            }
+                        };
+                        ui.push_id(&key, |ui| ui.horizontal_wrapped(controls));
+                    }
+                    ui.separator();
+                }
+            };
+            scroll.show(ui, rows);
+        };
+        window.show(ctx, body);
+        let a = patch.managed.as_mut().unwrap();
+        a.open = show && !close;
+        a.confirm = if a.open { confirm } else { None };
+        a.action = action.or(a.action.take());
+        if let Some(t) = jump {
+            self.focus(g, t)
+        }
+    }
+}
+
+fn node_name(selector: &crate::session::Selector) -> &str {
+    use crate::session::Selector;
+    match selector {
+        Selector::Virtual { name, .. } => name,
+        Selector::Hardware { role, .. } => role,
+        Selector::Application { stream, .. } => stream,
+    }
+}
+
+fn route_status(ui: &mut Ui, row: &Value) {
+    let reason = row["reason"].as_str().unwrap_or_default();
+    let status = match row["state"].as_str() {
+        Some("satisfied") => "Live match",
+        Some("waiting") => "Missing",
+        Some("ready") => "Ready",
+        Some("paused") if reason.starts_with("Diverged") => "Diverged",
+        Some("paused") => "Paused",
+        _ => "Blocked",
+    };
+    ui.horizontal_wrapped(|ui| {
+        let color = if status == "Live match" {
+            MINT
+        } else {
+            Color32::LIGHT_YELLOW
+        };
+        ui.colored_label(color, RichText::new(status).strong());
+        ui.label(reason.strip_prefix("Diverged · ").unwrap_or(reason));
+    });
+}

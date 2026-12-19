@@ -14,6 +14,7 @@ use eframe::egui::*;
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
+    pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,
     pub status: Status,
     #[cfg(feature = "gui-qa")]
@@ -45,7 +46,7 @@ impl Patchbay {
     pub fn busy(&self) -> bool {
         self.enable_prompt || self.close || self.details || self.review.is_some()
     }
-    pub fn begin(&mut self, v: &View, client: &Client, ctx: &Context, veto: bool) {
+    pub fn begin(&mut self, v: &View, client: Option<&Client>, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
         {
             self.buttons.clear();
@@ -53,7 +54,11 @@ impl Patchbay {
         }
         self.invalid = None;
         self.preview = None;
-        self.status = client.status();
+        self.status = if let Some(a) = &mut self.managed {
+            a.status()
+        } else {
+            client.unwrap().status()
+        };
         if self.status.unknown {
             self.notice = None;
             self.enabled = false;
@@ -75,7 +80,9 @@ impl Patchbay {
                 {
                     self.completed = self.status.clone();
                 }
-                client.acknowledge(false);
+                if let Some(c) = client {
+                    c.acknowledge(false);
+                }
             }
         }
         if self
@@ -105,7 +112,8 @@ impl Patchbay {
             self.review = None;
             self.warn(ctx, "Graph changed · review selection again".into());
         }
-        if !veto
+        if self.managed.is_none()
+            && !veto
             && !self.closing
             && ctx.input(|i| i.viewport().close_requested())
             && (!self.status.owned.is_empty() || self.status.pending)
@@ -125,7 +133,13 @@ impl Patchbay {
         response.clicked()
     }
     pub fn toggle(&mut self, ui: &mut Ui, rect: Rect, live: bool) {
-        let text = if self.enabled {
+        let text = if self.managed.is_some() {
+            if self.enabled {
+                "Managed · edit".into()
+            } else {
+                "Managed · view".into()
+            }
+        } else if self.enabled {
             format!("Temporary · {}", self.status.owned.len())
         } else if self.status.owned.is_empty() {
             "Read only".into()
@@ -137,13 +151,21 @@ impl Patchbay {
                 rect,
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
-            .on_hover_text("Toggle temporary patching for this connection");
+            .on_hover_text(if self.managed.is_some() {
+                "Managed routing · toggle saved edits"
+            } else {
+                "Toggle temporary patching for this connection"
+            });
         if self.clicked(r, "mode") && live && !self.busy() && !self.status.pending {
             if self.enabled {
                 self.enabled = false;
                 self.drag = None
             } else {
-                self.enable_prompt = true
+                if let Some(a) = &mut self.managed {
+                    a.open = true;
+                } else {
+                    self.enable_prompt = true
+                }
             }
         }
     }
@@ -163,7 +185,16 @@ impl Patchbay {
         if self.status.pending || self.outgoing.is_some() {
             return Err("Another patch is pending".into());
         }
-        patch::gesture(g, pair, self.stereo)
+        let plan = patch::gesture(g, pair, self.stereo)?;
+        if let (Some(a), Some(p)) = (&self.managed, &plan) {
+            crate::service::canvas::preview(
+                &a.state.as_ref().ok_or("Disconnected")?.doc,
+                g,
+                p,
+                false,
+            )?;
+        }
+        Ok(plan)
     }
     pub fn warn(&mut self, ctx: &Context, msg: String) {
         self.notice = Some((msg, ctx.input(|i| i.time) + 3.));
@@ -179,7 +210,29 @@ impl Patchbay {
             .collect();
         self.outgoing = Some(plan);
     }
-    pub fn feedback(&mut self, ui: &mut Ui, bottom: Rect) {
+    pub fn feedback(&mut self, ui: &mut Ui, bottom: Rect, g: &Graph) {
+        if self.managed.is_some()
+            && let Some(plan) = &self.preview
+        {
+            let n = plan.legs.iter().filter(|l| l.existing.is_none()).count();
+            let title = if n == 1 {
+                "Save route"
+            } else {
+                "Save both routes"
+            };
+            let Pair(from, to) = plan.legs[0].pair;
+            let summary = format!(
+                "{title}   ·   {}   to   {}",
+                identity(g, from, true),
+                identity(g, to, false)
+            );
+            let area = bottom.with_min_x(bottom.left() + 450.);
+            ui.put(
+                area,
+                Label::new(RichText::new(summary).color(MINT)).truncate(),
+            );
+            return;
+        }
         let label = if let Some((_, reason)) = &self.invalid {
             reason.clone()
         } else if let Some((msg, _)) = &self.notice {
@@ -224,12 +277,13 @@ impl Patchbay {
         }
     }
     pub fn has_feedback(&self) -> bool {
-        self.invalid.is_some()
+        (self.managed.is_some() && self.preview.is_some())
+            || self.invalid.is_some()
             || self.notice.is_some()
             || self.status.pending
             || !self.diagnostics.is_empty()
     }
-    pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: &Client) {
+    pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: Option<&Client>) {
         if self.busy() {
             Modal::new(Id::unique("patch"))
                 .frame(Frame::new().fill(PANEL).inner_margin(20.))
@@ -240,6 +294,21 @@ impl Patchbay {
                         .show(ui, |ui| self.content(ui, v));
                 });
         }
+        if let Some(a) = &mut self.managed {
+            let plan = self.outgoing.take();
+            if plan.is_some() || a.action.is_some() {
+                self.sequence += 1;
+                if let Err(e) = a.dispatch(ctx, plan.as_ref(), self.sequence) {
+                    self.pending.clear();
+                    self.warn(ctx, e)
+                } else {
+                    self.status.pending = true
+                }
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let client = client.unwrap();
         if let Some(plan) = self.outgoing.take() {
             self.sequence += 1;
             let request = Request {
@@ -309,7 +378,11 @@ impl Patchbay {
                 self.details = false;
             }
         } else if let Some((rev, plan)) = self.review.clone() {
-            ui.heading(format!("Disconnect {} temporary links?", plan.legs.len()));
+            ui.heading(if self.managed.is_some() {
+                format!("Delete {} saved routes and disconnect?", plan.legs.len())
+            } else {
+                format!("Disconnect {} temporary links?", plan.legs.len())
+            });
             for l in &plan.legs {
                 ui.label(format!("#{}   {}", l.existing.unwrap().id, l.label));
             }
@@ -356,7 +429,14 @@ impl Patchbay {
         ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
         ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         if self.status.owned.contains(&key) {
-            ui.colored_label(MINT, LIFE);
+            ui.colored_label(
+                MINT,
+                if self.managed.is_some() {
+                    "Managed · disconnect deletes the saved route"
+                } else {
+                    LIFE
+                },
+            );
             if !single {
                 ui.label(
                     "Multiple items selected. Use the selection menu or select this link alone.",
@@ -382,6 +462,9 @@ impl Patchbay {
                 );
                 if self.clicked(r, if stereo { "remove_pair" } else { "remove" }) {
                     match plan {
+                        Ok(plan) if self.managed.is_some() && stereo => {
+                            self.review = Some((self.revision, plan))
+                        }
                         Ok(plan) => self.queue(plan),
                         Err(reason) => self.warn(ui.ctx(), reason),
                     }
@@ -389,6 +472,34 @@ impl Patchbay {
             }
         } else {
             ui.label("External · cannot be disconnected here");
+            if let Some(a) = &self.managed
+                && let Some(s) = &a.state
+            {
+                ui.label("If an external or temporary link disappears with both endpoints present, its saved route pauses.");
+                if let Ok(plan) =
+                    patch::plan(g, Pair(w.from, w.to), false, None, &self.status.owned)
+                {
+                    match crate::service::canvas::preview(&s.doc, g, &plan, true) {
+                        Ok(_) if single => {
+                            ui.label(format!(
+                                "Save {} to {}",
+                                identity(g, w.from, true),
+                                identity(g, w.to, false)
+                            ));
+                            let r =
+                                ui.add_enabled(self.available(), Button::new("Manage this route"));
+                            if self.clicked(r, "manage") {
+                                self.managed.as_mut().unwrap().action =
+                                    Some(("manage", serde_json::to_string(&plan).unwrap(), false));
+                            }
+                        }
+                        Err(e) => {
+                            ui.label(e);
+                        }
+                        _ => (),
+                    }
+                }
+            }
         }
     }
 }
@@ -447,5 +558,20 @@ impl Navigation {
             .take_while(|h| h.0 <= best + 1.)
             .map(|h| h.1)
             .collect()
+    }
+}
+
+fn identity(g: &Graph, end: End, out: bool) -> String {
+    use crate::session::{Selector, resolve::candidate};
+    match patch::endpoint(g, end, out).and_then(|(c, _)| candidate(g, c)) {
+        Ok(Selector::Virtual { name, class }) => format!("{name} ({class})"),
+        Ok(Selector::Hardware {
+            device,
+            profile,
+            role,
+            ..
+        }) => format!("{device} / {profile} / {role}"),
+        Ok(Selector::Application { id, stream, .. }) => format!("{id} / {stream}"),
+        Err(reason) => reason,
     }
 }
