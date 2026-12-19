@@ -52,6 +52,22 @@ fn print(value: &Value, machine: bool) -> u8 {
                 println!("{key} · {}", value[key]);
             }
         }
+        if let Some(rows) = value["muted_workers"].as_array() {
+            println!("Private fixture · safety mute forced · no managed routing");
+            for r in rows {
+                println!(
+                    "{} {} · {} · PID {} · callbacks {} · links {} · fault {} · next {}",
+                    r["id"],
+                    r["name"],
+                    r["state"],
+                    r["pid"],
+                    r["callbacks"],
+                    r["links"],
+                    r["fault"],
+                    r["next"]
+                );
+            }
+        }
         if let Some(racks) = value["racks"].as_array() {
             println!(
                 "Model only · routing disabled · safety muted · edits enabled: {}",
@@ -158,10 +174,22 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let remote = Path::new(path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
+    if op == "serve-muted" {
+        let [pid] = rest else {
+            return bad("Expected private M0 server PID");
+        };
+        let Ok(pid) = pid.parse() else {
+            return bad("Invalid PID");
+        };
+        return Some(match manager::run(remote, name, None, Some(pid)) {
+            Ok(()) => 0,
+            Err(e) => print(&error(4, &e), machine),
+        });
+    }
     let model = op == "serve-model";
     if (op == "serve" || model) && (rest.is_empty() || (model && rest == ["--edit"])) {
         return Some(
-            match manager::run(remote, name, model.then_some(!rest.is_empty())) {
+            match manager::run(remote, name, model.then_some(!rest.is_empty()), None) {
                 Ok(()) => 0,
                 Err(e) => print(&error(4, &e), machine),
             },
@@ -182,7 +210,9 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
         match word.as_str() {
             "--edit" if !msg.edit => msg.edit = true,
             "--expect" if msg.expect.is_none() => msg.expect = iter.next().cloned(),
-            "--release" if op == "forget" => msg.release = true,
+            "--release" if matches!(op.as_str(), "forget" | "rack-stop" | "stop") => {
+                msg.release = true
+            }
             _ if msg.argument.is_none() && !word.starts_with("--") => {
                 msg.argument = Some(
                     if let Some(path) = word.strip_prefix('@')

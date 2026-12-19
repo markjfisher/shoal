@@ -1,5 +1,6 @@
 use super::*;
 mod model;
+mod muted;
 use ipc::{Listener, Message, Reply};
 use plan::{Bound, Row};
 
@@ -29,6 +30,7 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    muted: Option<muted::Supervisor>,
     model: Option<model::Model>,
     remote: PathBuf,
     name: String,
@@ -66,14 +68,19 @@ fn connect(remote: &Path, generation: u64) -> (Feed, View, Arc<AtomicI32>) {
     (feed, view, pid)
 }
 
-pub fn run(remote: PathBuf, name: &str, model: Option<bool>) -> Result<()> {
+pub fn run(remote: PathBuf, name: &str, model: Option<bool>, fixture: Option<i32>) -> Result<()> {
+    let muted = fixture
+        .map(|pid| muted::Supervisor::new(&remote, pid))
+        .transpose()?;
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    if model.is_some() && (editor.base.schema != 2 || editor.interrupted()?) {
-        return Err("Model requires a clean schema 2 session · review recovery first".into());
+    if (model.is_some() || muted.is_some()) && (editor.base.schema != 2 || editor.interrupted()?) {
+        return Err(
+            "Fixture or model requires a clean schema 2 session · review recovery first".into(),
+        );
     }
-    if model.is_none() && editor.base.has_racks() {
+    if model.is_none() && muted.is_none() && editor.base.has_racks() {
         return Err("Rack activation unavailable · use offline preview".into());
     }
     let unclean = editor.interrupted()?;
@@ -88,6 +95,7 @@ pub fn run(remote: PathBuf, name: &str, model: Option<bool>) -> Result<()> {
     }
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        muted,
         model: model.map(model::Model::new),
         remote,
         name: name.into(),
@@ -122,6 +130,9 @@ pub fn run(remote: PathBuf, name: &str, model: Option<bool>) -> Result<()> {
         listener.accept();
         m.peak = listener.peak;
         m.poll();
+        if m.muted.is_some() && matches!(m.view.phase, Phase::Disconnected(_)) {
+            return Err("Fixture lost · children retired · restart with a verified server".into());
+        }
         m.publish(&mut sent);
 
         // Handle at most one edit per iteration. A linearization point for
@@ -246,7 +257,10 @@ impl Manager {
             self.dirty = true;
         }
         self.receive();
-        if matches!(self.view.phase, Phase::Disconnected(_)) && Instant::now() >= self.reconnect {
+        if self.muted.is_none()
+            && matches!(self.view.phase, Phase::Disconnected(_))
+            && Instant::now() >= self.reconnect
+        {
             (self.feed, self.view, self.peer) = connect(&self.remote, self.view.generation + 1);
             self.dirty = true;
         }
@@ -287,6 +301,11 @@ impl Manager {
                     self.dirty = true;
                 }
             }
+        }
+        if let Some(s) = &mut self.muted
+            && s.poll(&self.view, self.verified, &self.editor.base)
+        {
+            self.dirty = true;
         }
         if self.dirty {
             self.refresh();
@@ -715,6 +734,14 @@ impl Manager {
             "revision":s.revision,"sequence":self.sequence,"phase":self.view.phase,"expect":self.expect(),"routes":routes,
             "pending":pending,"submissions":self.writes,"fault":self.fault,"links":links,"nodes":ports,"explain":only.is_some(),
             "limits":{"clients":ipc::CLIENTS,"peak_clients":self.peak,"queue_peak":self.queue_peak,"queue":ipc::QUEUE,"frame":ipc::FRAME,"history":HISTORY,"disconnected_watchers":self.dropped}});
+        if let Some(sup) = &self.muted {
+            for route in status["routes"].as_array_mut().unwrap() {
+                if route["state"] != "paused" {
+                    route["next"] = json!("Routing inhibited in muted fixture");
+                }
+            }
+            sup.report(s, &mut status);
+        }
         if let Some(m) = &self.model {
             m.report(s, &mut status);
         }
@@ -754,10 +781,13 @@ impl Manager {
         }
         let arg = msg.argument.as_deref();
         let rack = msg.op.starts_with("rack-");
-        if rack && self.model.is_none() {
+        if rack && self.model.is_none() && self.muted.is_none() {
             return error(2, "Requires serve-model");
         }
         if msg.op == "rack-preview" {
+            if self.muted.is_some() && (arg.is_some() || !self.live()) {
+                return error(2, "Require synchronized read-only rack preview");
+            }
             let Some(g) = self.view.graph.as_deref() else {
                 return error(4, "No topology");
             };
@@ -767,10 +797,24 @@ impl Manager {
                     Ok(lines) => lines,
                     Err(e) => return error(2, &e),
                 }
+            } else if self.muted.is_some() {
+                let mut lines = session::racks::describe(&self.editor.base);
+                lines[0]="Muted fixture · links are never created or restored · stopping removes any incident links".into();
+                lines.extend(session::resolve::rack_feedback(
+                    &self.editor.base,
+                    g,
+                    &session::resolve::Index::new(g),
+                ));
+                lines
             } else {
                 session::resolve::preview(&self.editor.base, g, &self.owned)
             };
             v["plan"] = json!(plan);
+            if let Some(sup) = &mut self.muted
+                && serde_json::to_vec(&v).unwrap().len() < ipc::FRAME
+            {
+                sup.review(v["expect"].as_str().unwrap());
+            }
             return v;
         }
         match (msg.op.as_str(), arg) {
@@ -797,6 +841,18 @@ impl Manager {
                 );
             }
         }
+        if self.muted.is_some()
+            && (!msg.edit
+                || !matches!(
+                    (msg.op.as_str(), arg),
+                    ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
+                ))
+        {
+            return error(
+                2,
+                "Muted fixture · explicit control only, routing and edits disabled",
+            );
+        }
         if let Some(model) = &self.model {
             if !msg.edit || (!model.edit && msg.op != "stop") {
                 return error(
@@ -818,7 +874,21 @@ impl Manager {
         if self.pending.is_some() {
             return error(3, "Operation pending · inspect result and resync");
         }
+        if let Some(s) = &self.muted
+            && !s.reviewed(&ticket)
+        {
+            return error(3, "Run rack-preview before authorising");
+        }
         if msg.op == "stop" {
+            if let Some(s) = &self.muted
+                && !msg.release
+                && s.has_workers()
+            {
+                return error(
+                    2,
+                    "Stopping will remove rack ports and any external links · review and pass --release",
+                );
+            }
             if self.live()
                 && self.editor.interrupted().unwrap_or(false)
                 && self.fault.is_none()
@@ -838,7 +908,9 @@ impl Manager {
             Err(e) => return error(4, &e),
         }
         self.sequence += 1;
-        let result = if rack {
+        let result = if self.muted.is_some() {
+            self.muted_edit(&msg)
+        } else if rack {
             self.model_edit(&msg, reply, &ticket)
         } else {
             self.edit(&msg, &ticket)
@@ -864,7 +936,7 @@ impl Manager {
                 }
             }
         }
-        self.dirty = self.model.is_none();
+        self.dirty = self.model.is_none() && self.muted.is_none();
         match result {
             Ok(text) => {
                 if self.pending.is_none()

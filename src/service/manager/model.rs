@@ -104,7 +104,7 @@ fn checkpoint(at: &str) {
 fn checkpoint(_: &str) {}
 
 impl Manager {
-    fn check_model(&self, s: &Session) -> Result<()> {
+    pub(super) fn check_model(&self, s: &Session) -> Result<()> {
         s.validate()?;
         let graph = self.view.graph.as_deref().ok_or("No topology")?;
         let risks = session::resolve::rack_feedback(s, graph, &session::resolve::Index::new(graph));

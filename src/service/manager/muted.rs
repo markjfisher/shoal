@@ -1,0 +1,496 @@
+//! C3 only. A private manager owns children and observes registry bindings.
+//! It cannot submit routes, edit the document or enable audio.
+use super::*;
+use crate::model::{Direction, Media};
+use session::racks::Definition;
+use shoal::dsp::Id;
+use std::{
+    fs,
+    io::{Read, Write},
+    os::{
+        fd::OwnedFd,
+        unix::{fs::MetadataExt, net::UnixStream},
+    },
+    process::{Child, Command, Stdio},
+};
+
+const CONTROL: Duration = Duration::from_millis(600);
+const CALLBACK: Duration = Duration::from_millis(750);
+const LAUNCH: Duration = Duration::from_secs(3);
+
+pub(super) struct Supervisor {
+    pid: i32,
+    next: u64,
+    workers: HashMap<Id, Worker>,
+    failures: HashMap<Id, String>,
+    reviewed: Option<String>,
+}
+
+fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
+    let stream = UnixStream::connect(remote).map_err(|e| e.to_string())?;
+    let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
+    if peer.pid.as_raw_pid() != pid
+        || peer.uid != rustix::process::geteuid()
+        || fs::read_link(format!("/proc/{pid}/exe")).ok().as_ref()
+            != Some(&remote.with_file_name("server"))
+    {
+        return Err("Private server PID or executable mismatch".into());
+    }
+    Ok(stream)
+}
+
+impl Supervisor {
+    pub fn review(&mut self, ticket: &str) {
+        self.reviewed = Some(ticket.to_owned())
+    }
+    pub fn reviewed(&self, ticket: &str) -> bool {
+        self.reviewed.as_deref() == Some(ticket)
+    }
+    pub fn has_workers(&self) -> bool {
+        !self.workers.is_empty()
+    }
+    pub fn new(remote: &Path, pid: i32) -> Result<Self> {
+        let root = remote.parent().ok_or("Missing private root")?;
+        let meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+        if pid <= 1
+            || remote.file_name().is_none_or(|n| n != "shoal-m0")
+            || root.parent() != Some(Path::new("/tmp"))
+            || !root
+                .file_name()
+                .is_some_and(|n| n.as_encoded_bytes().starts_with(b"shoal-"))
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o077 != 0
+            || fs::canonicalize(root).ok().as_deref() != Some(root)
+        {
+            return Err("Require private M0 socket".into());
+        }
+        for (key, expected) in [
+            ("XDG_RUNTIME_DIR", root.into()),
+            ("XDG_DATA_HOME", root.join("data")),
+            ("XDG_STATE_HOME", root.into()),
+        ] {
+            if std::env::var_os(key).as_deref() != Some(expected.as_os_str()) {
+                return Err(format!("Expected {key}={}", expected.display()));
+            }
+        }
+        socket(remote, pid)?;
+        Ok(Self {
+            pid,
+            next: 0,
+            workers: HashMap::new(),
+            failures: HashMap::new(),
+            reviewed: None,
+        })
+    }
+    pub fn report(&self, s: &Session, v: &mut Value) {
+        let mut rows = vec![];
+        for d in s.racks.iter().flatten() {
+            let id = d.plan.id;
+            let w = self.workers.get(&id);
+            let fault = self.failures.get(&id);
+            let state = match w {
+                Some(w) if w.binding.is_some() => "bound",
+                Some(_) => "starting",
+                _ if fault.is_some() => "quarantined",
+                _ => "stopped",
+            };
+            let binding = w.and_then(|w| w.binding.as_ref());
+            let links = v["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|l| {
+                    binding.is_some_and(|b| {
+                        l["from"][0]["id"] == b.node.id || l["to"][0]["id"] == b.node.id
+                    })
+                })
+                .map(|l| l["token"].clone())
+                .collect::<Vec<_>>();
+            rows.push(json!({"id":id,"name":d.name,"state":state,"fault":fault,
+              "pid":w.map(|w|w.child.id()),"generation":w.map(|w|w.generation),
+              "binding":binding,"links":links,"callbacks":w.map(|w|w.beats),
+              "control":w.map(|w|w.messages),"safety_mute":true,"render_permitted":false,
+              "next":if w.is_some(){"rack-stop"}else{"rack-restart"}}))
+        }
+        v["muted_workers"] = json!(rows);
+        v["fixture_pid"] = json!(self.pid);
+    }
+    pub fn poll(&mut self, view: &View, peer: i32, s: &Session) -> bool {
+        let mut changed = false;
+        self.workers.retain(|id, w| {
+            let old = w.binding.is_some();
+            let result = if peer != self.pid
+                || view.generation != w.server
+                || matches!(view.phase, Phase::Disconnected(_))
+            {
+                Err("Server identity lost".into())
+            } else {
+                let d = s.racks.iter().flatten().find(|d| d.plan.id == *id).unwrap();
+                w.poll(view, d)
+            };
+            if let Err(reason) = result {
+                self.failures.insert(*id, reason);
+                changed = true;
+                return false;
+            }
+            changed |= old != w.binding.is_some();
+            true
+        });
+        changed
+    }
+}
+
+#[derive(serde::Serialize, PartialEq)]
+struct Binding {
+    node: Token,
+    serial: u64,
+    ports: Vec<(Id, Token, u64)>,
+}
+
+struct Worker {
+    child: Child,
+    channel: UnixStream,
+    generation: u64,
+    server: u64,
+    launch: String,
+    name: String,
+    started: Instant,
+    control: Instant,
+    progress: Instant,
+    messages: u64,
+    beats: u32,
+    node: Option<u32>,
+    checked: Option<u64>,
+    running: bool,
+    binding: Option<Binding>,
+    used: usize,
+    buffer: [u8; 64],
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // SIGKILL also handles SIGSTOP and a wedged data loop.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn name(session: &str, id: Id) -> String {
+    format!("shoal-{session}-{id}")
+}
+fn named(g: &Graph, key: &str) -> Vec<usize> {
+    g.cards
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            matches!(&c.node.record.facts,Facts::Node{name:Some(n),..} if n==key).then_some(i)
+        })
+        .collect()
+}
+
+impl Worker {
+    fn spawn(m: &Manager, d: &Definition, generation: u64, pid: i32) -> Result<Self> {
+        let core = socket(&m.remote, pid)?;
+        let (mut control, child) = UnixStream::pair().map_err(|e| e.to_string())?;
+        let launch = session::uuid()?;
+        control
+            .write_all(launch.as_bytes())
+            .map_err(|e| e.to_string())?;
+        control.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let key = name(&m.editor.base.uuid, d.plan.id);
+        let root = m.remote.parent().unwrap();
+        let path = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("shoal-muted");
+        let mut cmd = Command::new(path);
+        cmd.env_clear()
+            .env("XDG_RUNTIME_DIR", root)
+            .env("HOME", root)
+            .env("PIPEWIRE_CONFIG_DIR", root)
+            .stdin(Stdio::from(OwnedFd::from(child)))
+            .stdout(Stdio::from(OwnedFd::from(core)))
+            .arg(std::process::id().to_string())
+            .arg(pid.to_string())
+            .arg(&key)
+            .arg(format!("Shoal · {} · muted", d.name))
+            .arg(&launch);
+        #[cfg(feature = "service-qa")]
+        for var in [
+            "SHOAL_EARLY_EXIT",
+            "SHOAL_STALE",
+            "SHOAL_REORDER",
+            "SHOAL_PARTIAL",
+        ] {
+            if std::env::var_os(var).is_some() {
+                cmd.env(var, "1");
+            }
+        }
+        for (dir, p) in d
+            .plan
+            .inputs
+            .iter()
+            .map(|i| ("in", &i.port))
+            .chain(d.plan.outputs.iter().map(|o| ("out", &o.port)))
+        {
+            cmd.arg(dir)
+                .arg(p.machine_name())
+                .arg(p.channel.as_deref().unwrap_or(""));
+        }
+        let now = Instant::now();
+        Ok(Self {
+            child: cmd.spawn().map_err(|e| format!("Muted worker · {e}"))?,
+            channel: control,
+            generation,
+            server: m.view.generation,
+            name: key,
+            launch,
+            started: now,
+            control: now,
+            progress: now,
+            messages: 0,
+            beats: 0,
+            node: None,
+            checked: None,
+            running: false,
+            binding: None,
+            buffer: [0; 64],
+            used: 0,
+        })
+    }
+    fn read(&mut self) -> Result<()> {
+        for _ in 0..32 {
+            match self.channel.read(&mut self.buffer[self.used..]) {
+                Ok(0) => return Err("Worker channel closed".into()),
+                Ok(n) => self.used += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e.to_string()),
+            }
+            if self.used < 64 {
+                continue;
+            }
+            self.used = 0;
+            let mut parts = std::str::from_utf8(&self.buffer)
+                .map_err(|e| e.to_string())?
+                .trim_end_matches('\0')
+                .split_whitespace();
+            if parts.next() != Some(&self.launch) {
+                return Err("Stale worker acknowledgement".into());
+            }
+            let mut number = || {
+                parts
+                    .next()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .ok_or("Malformed heartbeat")
+            };
+            let id = number()?;
+            let beats = number()?;
+            if self.node.is_some_and(|old| old != id) {
+                return Err("Worker changed node".into());
+            }
+            self.node = (id != u32::MAX).then_some(id);
+            self.control = Instant::now();
+            self.messages += 1;
+            if beats != self.beats {
+                self.progress = self.control;
+                self.beats = beats
+            }
+        }
+        if self.control.elapsed() > CONTROL {
+            return Err("Control watchdog".into());
+        }
+        Ok(())
+    }
+    fn poll(&mut self, view: &View, d: &Definition) -> Result<()> {
+        if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("Worker terminated · {status}"));
+        }
+        self.read()?;
+        if self.binding.is_none() && self.started.elapsed() > LAUNCH {
+            return Err("Incomplete binding".into());
+        }
+        if !matches!(view.phase, Phase::Live) {
+            if self.binding.is_some() && matches!(view.phase, Phase::Incomplete(_)) {
+                return Err("Incomplete topology".into());
+            }
+            return Ok(());
+        }
+        if self.checked != Some(view.revision) {
+            self.verify(view, d)?;
+        }
+        if !self.running {
+            self.progress = Instant::now();
+        } else if self.progress.elapsed() > CALLBACK {
+            return Err("Callback watchdog".into());
+        }
+        Ok(())
+    }
+    // Check synchronized changes, not the same graph on every heartbeat.
+    fn verify(&mut self, view: &View, d: &Definition) -> Result<()> {
+        let g = view.graph.as_deref().ok_or("Missing graph")?;
+        let hits = named(g, &self.name);
+        if hits.len() > 1 {
+            return Err("Rack name collision".into());
+        }
+        let Some(node) = self.node else { return Ok(()) };
+        if hits.is_empty() && self.binding.is_none() {
+            return Ok(());
+        }
+        let c = &g.cards[*hits.first().ok_or("Rack disappeared")?];
+        let Facts::Node {
+            class,
+            stream,
+            state,
+            ..
+        } = &c.node.record.facts
+        else {
+            unreachable!()
+        };
+        if node != c.node.key.id
+            || class.as_deref() != Some("Filter")
+            || stream.as_ref() != Some(&self.launch)
+        {
+            return Err("Worker identity mismatch".into());
+        }
+        self.running = match state.as_deref() {
+            Some("running") => true,
+            Some("idle" | "suspended") => false,
+            _ => return Err("Invalid worker node state".into()),
+        };
+        let mut binding = Binding {
+            node: c.node.key,
+            serial: c.node.record.serial.ok_or("Missing node serial")?,
+            ports: vec![],
+        };
+        for (dir, items, ports) in [
+            (
+                Direction::Input,
+                &c.inputs,
+                d.plan.inputs.iter().map(|i| &i.port).collect::<Vec<_>>(),
+            ),
+            (
+                Direction::Output,
+                &c.outputs,
+                d.plan.outputs.iter().map(|o| &o.port).collect::<Vec<_>>(),
+            ),
+        ] {
+            if items.len() != ports.len() {
+                return Err("Incomplete rack boundary".into());
+            }
+            for (number, p) in ports.into_iter().enumerate() {
+                let pin = items
+                    .iter()
+                    .find(|x| {
+                        matches!(&x.record.facts,
+                            Facts::Port{local_id:Some(i),..} if *i==number as u32
+                        )
+                    })
+                    .ok_or("Missing port index")?;
+                let Facts::Port {
+                    node: Some(n),
+                    direction,
+                    media: Some(Media::Audio),
+                    format: Some(f),
+                    channel,
+                    name: Some(key),
+                    ..
+                } = &pin.record.facts
+                else {
+                    return Err("Incomplete audio port".into());
+                };
+                if *n != node
+                    || *direction != dir
+                    || f != "32 bit float mono audio"
+                    || channel != &p.channel
+                    || key != &p.machine_name()
+                {
+                    return Err("Port declaration mismatch".into());
+                }
+                binding.ports.push((
+                    p.id,
+                    pin.key,
+                    pin.record.serial.ok_or("Missing port serial")?,
+                ));
+            }
+        }
+        if self.binding.as_ref().is_some_and(|b| b != &binding) {
+            return Err("Binding incarnation changed".into());
+        }
+        self.binding = Some(binding);
+        self.checked = Some(view.revision);
+        Ok(())
+    }
+}
+
+impl Manager {
+    pub(super) fn muted_edit(&mut self, msg: &Message) -> Result<String> {
+        let id = msg
+            .argument
+            .as_ref()
+            .map(|v| serde_json::from_value::<Id>(json!(v)).map_err(|e| e.to_string()))
+            .transpose()?;
+        let sup = self.muted.as_ref().unwrap();
+        let pid = sup.pid;
+        if self.verified != pid || self.view.generation != 1 {
+            return Err("Fixture generation changed".into());
+        }
+        socket(&self.remote, pid)?;
+        let graph = self.view.graph.as_deref().ok_or("No graph")?;
+        let session = &self.editor.base;
+        let mut requested = vec![];
+        for d in session
+            .racks
+            .iter()
+            .flatten()
+            .filter(|d| id.is_none_or(|id| d.plan.id == id))
+        {
+            let key = d.plan.id;
+            if msg.op == "rack-stop" {
+                let w = sup.workers.get(&key).ok_or("Worker not running")?;
+                if !msg.release
+                    && w.binding.as_ref().is_none_or(|b| {
+                        graph
+                            .wires
+                            .iter()
+                            .any(|l| l.from.0 == b.node || l.to.0 == b.node)
+                    })
+                {
+                    return Err("External links will disappear · review and pass --release".into());
+                }
+                self.muted.as_mut().unwrap().workers.remove(&key);
+                return Ok("Stopped and reaped".into());
+            }
+            if sup.workers.contains_key(&key) {
+                if id.is_some() {
+                    return Err("Stop before restarting".into());
+                }
+                continue;
+            }
+            if sup.failures.contains_key(&key) && id.is_none() {
+                continue;
+            }
+            if !named(graph, &name(&session.uuid, key)).is_empty() {
+                return Err("Occupied rack identity".into());
+            }
+            requested.push(d)
+        }
+        if id.is_some() && requested.is_empty() {
+            return Err("Unknown rack".into());
+        }
+        self.check_model(session)?;
+        let mut children = vec![];
+        for d in requested {
+            let generation = sup.next + children.len() as u64 + 1;
+            children.push((d.plan.id, Worker::spawn(self, d, generation, pid)?));
+        }
+        let sup = self.muted.as_mut().unwrap();
+        let count = children.len();
+        for (key, w) in children {
+            sup.next = w.generation;
+            sup.failures.remove(&key);
+            sup.workers.insert(key, w);
+        }
+        Ok(format!(
+            "Started {count} muted children · inspect binding status"
+        ))
+    }
+}
