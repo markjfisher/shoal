@@ -83,6 +83,10 @@ static struct spa_data *plane_data(struct pw_buffer *buf, unsigned n,
   return d;
 }
 
+#ifdef AGE_PROBE
+#include "age.h"
+#endif
+
 static bool read_plane(void *port, float *plane, unsigned n) {
   struct pw_buffer *buf = pw_filter_dequeue_buffer(port);
   if (!buf)
@@ -262,10 +266,20 @@ static void state_changed(void *data, enum pw_filter_state old,
   struct node *a = data;
   atomic_fetch_add(&a->epoch, 1);
 }
+#ifdef AGE_PROBE
+static const struct pw_filter_events events = {
+    .version = PW_VERSION_FILTER_EVENTS,
+    .state_changed = age_state,
+    .io_changed = age_io,
+    .add_buffer = age_add,
+    .process = age_process,
+};
+#else
 static const struct pw_filter_events events = {.state_changed = state_changed,
                                                .version =
                                                    PW_VERSION_FILTER_EVENTS,
                                                .process = process};
+#endif
 static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
                    unsigned no) {
   if (ni > WIDTH || no > WIDTH || (!ni && !no))
@@ -366,6 +380,14 @@ static void command(void *data, int fd, uint32_t mask) {
     if (i)
       printf(",");
     switch (line[0]) {
+#ifdef AGE_PROBE
+    case 'z':
+      atomic_store(&frozen, true);
+      stop_measure(a);
+      age_write(a);
+      printf("0");
+      break;
+#endif
     case 'h':
       printf("[%u,%u]", atomic_load(&a->stalled), atomic_load(&a->beats));
       break;
@@ -428,6 +450,11 @@ int main(int argc, char **argv) {
     return 2;
   if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() == 1)
     return 2;
+#ifdef AGE_PROBE
+  if (argc != 3 || !getenv("TMPDIR"))
+    return 2;
+  memset(history, 0, sizeof history);
+#endif
   wall = getenv("SHOAL_PROBE_STAMPS") != NULL;
   pw_init(&argc, &argv);
   mainloop = pw_main_loop_new(NULL);
@@ -435,6 +462,10 @@ int main(int argc, char **argv) {
     unsigned id, x, y;
     if (sscanf(argv[i], "%u:%u:%u", &id, &x, &y) != 3)
       return 2;
+#ifdef AGE_PROBE
+    if (x > 1 || y > 1 || id > 8 || atoi(argv[1]) != 48000)
+      return 2;
+#endif
     create(&nodes[total++], atoi(argv[1]), id, x, y);
   }
   pw_loop_add_io(pw_main_loop_get_loop(mainloop), STDIN_FILENO, SPA_IO_IN,

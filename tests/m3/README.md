@@ -155,3 +155,47 @@ python -Bu tests/m3/generic.py
 
 This writes target/m3b/generic.png and creates temporary links only on
 the private graph. The test checks that exiting Shoal removes them.
+
+## First-edge investigation
+
+Use the same private prerequisites as Slice B. Keep Python assertions on.
+Build the three diagnostic executables and choose a fresh output directory.
+
+```sh
+tests/m3/build-age.sh
+out=$(mktemp -d target/m3b/activation-XXXXXX)
+tests/m3/age-run.sh "$out" ordinary 3
+python -Bu tests/m3/age.py decode "$out"/* >"$out.jsonl"
+```
+
+Each round starts three fresh private graphs in order. The Rust build
+instruments the existing adapter. The C build replaces the renderer with
+mono multiplication and the startup fade. The DSP build uses only the
+upstream buffer helper for audio with constant gain. The latter two link
+without Rust. For the paired experiment run each command separately in a
+fresh interval. Reserve about 80 seconds per condition and 250 MiB in total.
+
+```sh
+tests/m3/age-run.sh "$out" quiet 18
+tests/m3/age-run.sh "$out" load 18
+python -Bu tests/m3/age.py decode "$out"/* >"$out.jsonl"
+```
+
+The quiet label requires coordinating an actual pause in desktop activity.
+The script never controls playback or services. Load adds six ordinary
+busy processes for the batch. The runner collects through failures so every
+condition has a denominator. **Run the decoder for the verdict.** It exits
+nonzero on any wrong block, reported xrun or dependency inversion. Keep all
+case folders. Each graph.json has node bindings, negotiation, link request
+intervals and CPU observations. Event triples give the first zero-based
+callback number, first absolute frame and total affected blocks.
+
+The numbered files have native-endian 32-bit callback count and first raw
+input deviation (one-based, zero if absent), then 32 unsigned 64-bit values
+and two 256-float planes per record. See age.h for field order. The trigger
+uses full steady gain, so it can fire on a legitimate startup fade. The
+offline comparison accounts for this and verifies each input against the
+actual producer plane at the same position. The 512-record circular history
+pins after 256 subsequent callbacks on trigger. The short trial must fit
+entirely from activation or decoding fails. After recording stops, normal
+rendering continues through the data-loop barrier and control-side dump.
