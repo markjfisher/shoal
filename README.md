@@ -6,7 +6,7 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 [M1 is accepted](docs/reports/M1-refinement.md). [M2](docs/milestones/M2.md) is accepted. [Slice A](docs/reports/M2-slice-A.md) is accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) accepted after 5/5 owner tasks on Hyprland.
 
-The [M3 built-in processing specification](docs/milestones/M3.md) is proposed for review. Implementation has not been authorised.
+The [M3 built-in processing specification](docs/milestones/M3.md) is approved. Only the offline Slice A is authorised.
 
 ## Headless routing service
 

@@ -1,9 +1,14 @@
 # Shoal — project charter and development brief
 
-**Status:** M0, M1 and [M2](docs/milestones/M2.md) accepted. [Slice A](docs/reports/M2-slice-A.md) formally accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) accepted after 5/5 owner tasks on Hyprland. [M3 specification](docs/milestones/M3.md) proposed for review. Implementation requires separate approval.
+**Status:** M0, M1 and [M2](docs/milestones/M2.md) accepted. [Slice A](docs/reports/M2-slice-A.md) formally accepted. [Slice B](docs/reports/M2-slice-B-refinement.md) functionally accepted with [deferred UI defects](docs/UI-backlog.md). [Slice C](docs/reports/M2-slice-C.md) accepted following owner testing. [Slice D](docs/reports/M2-slice-D.md) accepted after 5/5 owner tasks on Hyprland. [M3 specification](docs/milestones/M3.md) approved. Only Slice A authorised. Stop before B.
 **Project:** Shoal (`shoal`)  
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
+
+### M3 approval · 19 December 2026
+
+- Approve the [M3 architecture and gates](docs/milestones/M3.md). Per-rack processes do not guarantee scheduling isolation. Stop at B for review if a kill or stall disrupts unrelated racks. Measure 48 kHz at 128 and, where supported, 64 frames as exploratory points.
+- Keep parameter identities and validated operations transport-independent. A transient adjustment and a durable commit have distinct meanings regardless of input device. No failure may automatically expose unprocessed microphone audio.
 
 ### M2 approval
 
@@ -111,6 +116,7 @@ Use these IDs for acceptance criteria, issue tracking and design changes. Requir
 | R11 | VST3 and CLAP hosting. VST2 only if a documented need and acceptable dependency/licensing path are established. | P1 |
 | R12 | Robust plugin scanning, failure containment, saved-state recovery and safe handling of unavailable devices/plugins. Provide a dry-run restore and understandable error reporting. | P0 baseline; P1 enhanced isolation |
 | R13 | Export/import portable Shoal sessions; assess Carla project import as an optional migration aid. Initial acceptance must not rely on an importer. | P0 native; P2 Carla import |
+| R14 | External control surfaces and automation. Evaluate OSC and MIDI mapping, and AES70/OCP where useful. Use typed stable parameter addresses, validated operations, applied-state feedback and explicit authority. Network adapters require separate authentication, permissions and rate limits. Keep raw local IPC and RT threads private. | Deferred beyond M3 |
 
 P0 = required for a usable replacement candidate, delivered incrementally. P1 = next priorities. P2 = optional. Discover which precise plugins are required before finalising P0 format coverage; do not declare replacement readiness if a required plugin cannot be hosted.
 
