@@ -49,6 +49,9 @@ pub extern "C" fn prepare_rack(id: u32, ni: u32, no: u32, rate: u32) -> Handles 
         outputs: (0..no)
             .map(|i| {
                 let mut o = Outlet::muted(port(101 + i));
+                // The lifecycle probe mirrors a mono input to two named outputs.
+                #[cfg(lifecycle)]
+                let i = if ni == 1 && no == 2 { 0 } else { i };
                 if i < ni {
                     o.sends.push(Send {
                         source: port(i + 1).id,

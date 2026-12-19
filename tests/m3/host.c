@@ -85,6 +85,8 @@ static struct spa_data *plane_data(struct pw_buffer *buf, unsigned n,
 
 #ifdef AGE_PROBE
 #include "age.h"
+#elif defined(LIFECYCLE)
+#include "lifecycle/probe.h"
 #endif
 
 static bool read_plane(void *port, float *plane, unsigned n) {
@@ -155,6 +157,9 @@ static void process(void *data, struct spa_io_position *pos) {
       a->queue_failed || n == 0 || n > FRAMES || pos->clock.rate.num != 1;
   if (measure && s->blocks && at != s->next && a->rack.audio)
     fail = true;
+#ifdef LIFECYCLE
+  unsigned sent = 0;
+#endif
   struct pw_buffer *buffers[WIDTH];
   struct spa_data *planes[WIDTH];
   for (unsigned j = 0; j < a->no; j++) {
@@ -214,6 +219,9 @@ static void process(void *data, struct spa_io_position *pos) {
         memcpy(record->output[j], a->b.out[j], sizeof record->output[j]);
       *d->chunk = (struct spa_chunk){.size = bytes, .stride = sizeof(float)};
       buf->size = n;
+#ifdef LIFECYCLE
+      sent |= 1u << j;
+#endif
     } else {
       buf->size = 0;
       if (buf->buffer && buf->buffer->n_datas && buf->buffer->datas[0].chunk)
@@ -222,6 +230,9 @@ static void process(void *data, struct spa_io_position *pos) {
     if (pw_filter_queue_buffer(a->out[j], buf) < 0)
       a->queue_failed = true;
   }
+#ifdef LIFECYCLE
+  save_frame(a, &pos->clock, mask, sent, fail);
+#endif
   if (record) {
     record->end_position = pos->clock.position;
     record->exit_ns = now();
@@ -274,6 +285,15 @@ static const struct pw_filter_events events = {
     .add_buffer = age_add,
     .process = age_process,
 };
+#elif defined(LIFECYCLE)
+static const struct pw_filter_events events = {
+    .version = PW_VERSION_FILTER_EVENTS,
+    .state_changed = state_changed,
+    .process = process,
+    .add_buffer = buffers,
+    .remove_buffer = removed,
+    .io_changed = io_change,
+};
 #else
 static const struct pw_filter_events events = {.state_changed = state_changed,
                                                .version =
@@ -296,6 +316,11 @@ static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
   a->no = no;
   if (ni && no)
     a->rack = prepare_rack(id, ni, no, rate);
+  const char *passive = "false";
+#ifdef LIFECYCLE
+  if (getenv("SHOAL_PASSIVE"))
+    passive = no ? "out" : "in";
+#endif
   char name[80];
   snprintf(name, sizeof name, "shoal-b-%u", id);
   a->filter = pw_filter_new_simple(
@@ -305,7 +330,7 @@ static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
                                                        : "Audio/Filter",
                         "media.type", "Audio", "media.category", "Filter",
                         "node.want-driver", "true", "node.autoconnect", "false",
-                        "node.passive", "false", "node.virtual", "true", NULL),
+                        "node.passive", passive, "node.virtual", "true", NULL),
       &events, a);
   if (!a->filter)
     exit(3);
@@ -323,7 +348,15 @@ static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
         exit(4);
       (d ? a->out : a->in)[j] = p;
     }
-  if (pw_filter_connect(a->filter, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) < 0)
+  enum pw_filter_flags flags = PW_FILTER_FLAG_RT_PROCESS;
+#ifdef LIFECYCLE
+  if (total != 1 || ni > 1 || no > 2 || !getenv("TMPDIR"))
+    exit(2);
+  memset(capture, 0, sizeof capture);
+  if (getenv("SHOAL_INACTIVE"))
+    flags |= PW_FILTER_FLAG_INACTIVE;
+#endif
+  if (pw_filter_connect(a->filter, flags, NULL, 0) < 0)
     exit(5);
 }
 
@@ -385,6 +418,27 @@ static void command(void *data, int fd, uint32_t mask) {
       atomic_store(&frozen, true);
       stop_measure(a);
       age_write(a);
+      printf("0");
+      break;
+#endif
+#ifdef LIFECYCLE
+    case 'v':
+      printf("%u", atomic_load(&deliveries));
+      break;
+    case 'a':
+      printf("%d", pw_filter_set_active(a->filter, true));
+      break;
+    case 'r':
+      printf("[%d,%u,%u,%u,%u,%u,%u,%u]", pw_filter_get_state(a->filter, NULL),
+             atomic_load(&a->beats), atomic_load(&allocated[0]),
+             atomic_load(&allocated[1]), atomic_load(&allocated[2]),
+             atomic_load(&bound[0]), atomic_load(&bound[1]),
+             atomic_load(&bound[2]));
+      break;
+    case 'z':
+      atomic_store(&done, true);
+      stop_measure(a);
+      write_frames(a);
       printf("0");
       break;
 #endif
