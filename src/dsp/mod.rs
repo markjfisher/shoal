@@ -125,6 +125,64 @@ pub struct Rack {
 }
 
 impl Rack {
+    /// Set one target on a control-side draft. Validate the complete plan
+    /// before publication, including changes to the matrix itself.
+    pub fn set_target(
+        &mut self,
+        address: Address,
+        value: Value,
+        transient: bool,
+    ) -> Result<(), Error> {
+        if address.rack != self.id {
+            return Err(Error::UnknownParameter);
+        }
+        let meta = Metadata::new(address);
+        if (transient && !meta.adjustable) || (!transient && !meta.committable) {
+            return Err(Error::WrongAccess);
+        }
+        meta.validate(value)?;
+        let id = address.processor;
+        let send = |sends: &mut [Send], source: Id, x: f32| {
+            sends
+                .iter_mut()
+                .find(|s| s.source == source)
+                .ok_or(Error::UnknownParameter)?
+                .coefficient = x;
+            Ok(())
+        };
+        if let Some(input) = self.inputs.iter_mut().find(|i| i.port.id == id)
+            && let (Key::Gain, Value::Number(x)) = (address.key, value)
+        {
+            input.gain_db = x;
+            return Ok(());
+        }
+        if let Some(stage) = self.stages.iter_mut().find(|p| p.id == id) {
+            match (&mut stage.stage, address.key, value) {
+                (Stage::Gain { db, .. }, Key::Gain, Value::Number(x)) => {
+                    *db = x;
+                    return Ok(());
+                }
+                (Stage::Mix(sends), Key::Send(src), Value::Number(x)) => {
+                    return send(sends, src, x);
+                }
+                _ => return Err(Error::UnknownParameter),
+            }
+        }
+        let out = self
+            .outputs
+            .iter_mut()
+            .find(|o| o.port.id == id)
+            .ok_or(Error::UnknownParameter)?;
+        match (address.key, value) {
+            (Key::Trim, Value::Number(x)) => out.trim_db = x,
+            (Key::Mute, Value::Switch(x)) => out.mute = x,
+            (Key::Bypass, Value::Switch(x)) => out.bypass = x,
+            (Key::Send(src), Value::Number(x)) => return send(&mut out.sends, src, x),
+            _ => return Err(Error::UnknownParameter),
+        }
+        Ok(())
+    }
+
     /// Validate with the actual lowering pass. Charge one compiled renderer
     /// plan including its owned arrays, excluding queues and allocator overhead.
     pub fn plan_bytes(&self) -> Result<usize, Error> {
@@ -137,7 +195,8 @@ impl Rack {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Key {
     Gain,
     Send(Id),
@@ -146,13 +205,15 @@ pub enum Key {
     Bypass,
 }
 /// Input gain and output strip processors use their port's stable ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Address {
     pub rack: Id,
     pub processor: Id,
     pub key: Key,
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
 pub enum Value {
     Number(f32),
     Switch(bool),
