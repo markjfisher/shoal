@@ -61,6 +61,16 @@ pub(super) struct Engine {
     inputs: usize,
 }
 impl Engine {
+    pub(super) fn bytes(program: &Program, params: usize, inputs: usize) -> usize {
+        // All dimensions are bounded by compile::validate.
+        size_of::<Self>()
+            + size_of_val(&*program.stages)
+            + size_of_val(&*program.taps)
+            + size_of_val(&*program.outputs)
+            + params * size_of::<Ramp>()
+            + (inputs + program.stages.len()) * size_of::<f64>()
+    }
+
     pub fn new(program: Program, catalog: &Catalog, inputs: usize) -> Self {
         let params = catalog.linear().iter().copied().map(Ramp::new).collect();
         let slots = vec![0.; inputs + program.stages.len()].into_boxed_slice();

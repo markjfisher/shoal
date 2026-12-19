@@ -19,7 +19,41 @@ pub const RETIRE: usize = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Id(pub u128);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let hex = format!("{:032x}", self.0);
+        write!(
+            f,
+            "{}-{}-{}-{}-{}",
+            &hex[..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..]
+        )
+    }
+}
+impl serde::Serialize for Id {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+impl<'de> serde::Deserialize<'de> for Id {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = <String as serde::Deserialize>::deserialize(d)?;
+        if text.len() == 36
+            && let Ok(n) = u128::from_str_radix(&text.replace('-', ""), 16)
+            && n != 0
+            && Id(n).to_string() == text
+        {
+            return Ok(Id(n));
+        }
+        Err(serde::de::Error::custom("Expected nonzero canonical UUID"))
+    }
+}
+
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone, Eq)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Port {
     pub id: Id,
     pub label: String,
@@ -31,35 +65,41 @@ impl Port {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Inlet {
     pub port: Port,
     pub gain_db: f32,
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Send {
     pub source: Id,
     pub coefficient: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Stage {
     Gain { source: Id, db: f32 },
     Mix(Vec<Send>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Processor {
     pub id: Id,
     pub stage: Stage,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Outlet {
     pub port: Port,
     pub sends: Vec<Send>,
     pub trim_db: f32,
     pub mute: bool,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub dry_input: Option<Id>,
     pub bypass: bool,
 }
@@ -75,12 +115,26 @@ impl Outlet {
         }
     }
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct Rack {
     pub id: Id,
     pub inputs: Vec<Inlet>,
     pub stages: Vec<Processor>,
     pub outputs: Vec<Outlet>,
+}
+
+impl Rack {
+    /// Validate with the actual lowering pass. Charge one compiled renderer
+    /// plan including its owned arrays, excluding queues and allocator overhead.
+    pub fn plan_bytes(&self) -> Result<usize, Error> {
+        let (_, catalog, program) = compile::compile(self)?;
+        Ok(render::Engine::bytes(
+            &program,
+            catalog.metadata.len(),
+            self.inputs.len(),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
