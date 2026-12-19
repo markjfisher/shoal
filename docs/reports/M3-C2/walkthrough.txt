@@ -1,0 +1,70 @@
+review · inactive · "Live" · revision 0 · generation 1 observation 2
+--expect 328b5389-0372-4d84-bbba-de0265f77229.1.2.0.2
+Model only · routing disabled · safety muted · edits enabled: true
+"c1000000-0000-4000-8000-00000000000a" · "Voice" · "stopped" · generation 0 · next "rack-restart"
+  committed {"id":"c1000000-0000-4000-8000-00000000000a","inputs":[{"gain_db":-3.0,"port":{"channel":null,"id":"c1000000-0000-4000-8000-00000000000b","label":"Channel 11"}}],"outputs":[{"bypass":false,"dry_input":null,"mute":true,"port":{"channel":null,"id":"c1000000-0000-4000-8000-00000000000f","label":"Channel 15"},"sends":[{"coefficient":1.0,"source":"c1000000-0000-4000-8000-00000000000b"}],"trim_db":-6.0}],"stages":[]}
+  transient null · fault null
+  no confirmed model target
+  binding absent · audio applied unknown · no audio ramp
+Layout 0/0 matched · 16 external links unchanged · 0 releases
+Session 2dd95d24-5121-46b5-a585-9b84a06faede revision 0 · planned only · 0 workers started
+Rack c1000000-0000-4000-8000-00000000000a · Voice · 1×1 audio · 328 plan bytes
+  input port-c100000000004000800000000000000b · Channel 11 · no channel label
+  output port-c100000000004000800000000000000f · Channel 15 · no channel label
+  c1000000-0000-4000-8000-00000000000b · gain -3 dB
+  c1000000-0000-4000-8000-00000000000f · wet c1000000-0000-4000-8000-00000000000b × 1 trim -6 dB · mute true bypass false dry silence
+Blocked · node #123 · Missing media.class
+revision 0
+stopped Voice trim -6.0 adjustment None generation 0 next rack-restart
+Model acknowledged committed plan · no audio binding · result 328b5389-0372-4d84-bbba-de0265f77229.1.2.0.2
+revision 0
+simulated Voice trim -6.0 adjustment None generation 1 next rack-stop
+Transient held until cancel, commit or disconnect · result 328b5389-0372-4d84-bbba-de0265f77229.1.2.0.3
+revision 0
+simulated Voice trim -6.0 adjustment {'address': {'key': 'trim', 'processor': 'c1000000-0000-4000-8000-00000000000f', 'rack': 'c1000000-0000-4000-8000-00000000000a'}, 'target': -9.0} generation 1 next rack-stop
+Safety mute retained · no durable change · result 328b5389-0372-4d84-bbba-de0265f77229.1.2.0.4
+revision 0
+simulated Voice trim -6.0 adjustment None generation 1 next rack-stop
+Saved and acknowledged by model · safety muted · result 328b5389-0372-4d84-bbba-de0265f77229.1.2.0.5
+Result "Saved and acknowledged by model · safety muted"
+revision 1
+simulated Voice trim -9.0 adjustment None generation 1 next rack-stop
+Stopping · service links will expire
+revision 1
+stopped Voice trim -9.0 adjustment None generation 0 next rack-restart
+review · inactive · "Live" · revision 1 · generation 1 observation 2
+--expect 81319afd-cc72-4b4f-ab83-20355fc6cc11.1.2.1.2
+Model only · routing disabled · safety muted · edits enabled: true
+"c1000000-0000-4000-8000-00000000000a" · "Voice" · "stopped" · generation 0 · next "rack-restart"
+  committed {"id":"c1000000-0000-4000-8000-00000000000a","inputs":[{"gain_db":-3.0,"port":{"channel":null,"id":"c1000000-0000-4000-8000-00000000000b","label":"Channel 11"}}],"outputs":[{"bypass":false,"dry_input":null,"mute":true,"port":{"channel":null,"id":"c1000000-0000-4000-8000-00000000000f","label":"Channel 15"},"sends":[{"coefficient":1.0,"source":"c1000000-0000-4000-8000-00000000000b"}],"trim_db":-9.0}],"stages":[]}
+  transient null · fault null
+  no confirmed model target
+  binding absent · audio applied unknown · no audio ramp
+Session 2dd95d24-5121-46b5-a585-9b84a06faede revision 1 · planned only · 0 workers started
+Rack c1000000-0000-4000-8000-00000000000a · Voice review · 1×1 audio · 328 plan bytes
+  input port-c100000000004000800000000000000b · Channel 11 · no channel label
+  output port-c100000000004000800000000000000f · Channel 15 · no channel label
+  c1000000-0000-4000-8000-00000000000b · gain -3 dB
+  c1000000-0000-4000-8000-00000000000f · wet c1000000-0000-4000-8000-00000000000b × 1 trim -9 dB · mute true bypass false dry silence
+Edit c1000000-0000-4000-8000-00000000000a · stable boundary
+Replacement requires a stopped model
+Saved · stopped · no dispatch · result 81319afd-cc72-4b4f-ab83-20355fc6cc11.1.2.1.2
+revision 2
+stopped Voice review trim -9.0 adjustment None generation 0 next rack-restart
+Saved · stopped · no dispatch · result 81319afd-cc72-4b4f-ab83-20355fc6cc11.1.2.2.3
+revision 3
+review · inactive · "Live" · revision 3 · generation 1 observation 2
+--expect 81319afd-cc72-4b4f-ab83-20355fc6cc11.1.2.3.4
+Model only · routing disabled · safety muted · edits enabled: true
+Session 2dd95d24-5121-46b5-a585-9b84a06faede revision 3 · planned only · 0 workers started
+Rack c1000000-0000-4000-8000-00000000000a · Voice review · 1×1 audio · 328 plan bytes
+  input port-c100000000004000800000000000000b · Channel 11 · no channel label
+  output port-c100000000004000800000000000000f · Channel 15 · no channel label
+  c1000000-0000-4000-8000-00000000000b · gain -3 dB
+  c1000000-0000-4000-8000-00000000000f · wet c1000000-0000-4000-8000-00000000000b × 1 trim -9 dB · mute true bypass false dry silence
+Add c1000000-0000-4000-8000-00000000000a · muted and unrouted
+Saved · stopped · no dispatch · result 81319afd-cc72-4b4f-ab83-20355fc6cc11.1.2.3.4
+revision 4
+stopped Voice review trim -9.0 adjustment None generation 0 next rack-restart
+Stopping · service links will expire
+/tmp/tmp1o474ab4

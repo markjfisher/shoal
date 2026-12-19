@@ -1,6 +1,6 @@
 # M3 Slice C · Durable rack management
 
-**Approved · [C1 ready for owner review](../reports/M3-C1.md) · Stop before C2**
+**Approved · [C1 accepted](../reports/M3-C1.md) · [C2 awaiting review](../reports/M3-C2.md) · Stop before C3**
 
 The owner accepts the Slice B architecture for continued development. Retain one independently supervised native filter worker per active rack. **Final live audio correctness remains outstanding.** The original [M3 contracts, C thresholds and stop rules](M3.md#delivery-and-acceptance) remain in force. This plan changes sequencing and what can be signed off independently.
 

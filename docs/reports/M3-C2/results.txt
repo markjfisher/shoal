@@ -1,0 +1,73 @@
+C2 private manager
+PASS edit access, guards, replay, 256→1 lease, cancel, disconnect, explicit commit, layout and route independence
+PASS before-publication revision 0 [] unknown ticket, stopped on reopen
+PASS before-dispatch revision 1 [] unknown ticket, stopped on reopen
+PASS during-apply revision 2 ['dispatch'] unknown ticket, stopped on reopen
+PASS before-ack revision 3 ['dispatch', 'applied'] unknown ticket, stopped on reopen
+PASS apply failure, lost ack, explicit recovery, failed save freeze
+PASS oversized request and combined snapshot refused, request bytes 4143827
+PASS forced gap and full model resync ms 10.18
+PASS saturated adjustments, safety mute and stop {'adjustments': 4, 'clients': 12, 'disconnected_watchers': 0, 'frame': 4194304, 'history': 128, 'peak_clients': 5, 'queue': 8, 'queue_peak': 1}
+PASS uncertain publication froze writes, zero dispatch, explicit reopen
+PASS stall ms 30112.1 resync ms 12.03 {'adjustments': 4, 'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 2}
+PASS typed gain, send, mute and bypass, safety retained, conflicting clients serialised
+C1 regression
+PASS migration v1 → v2, stale/unclean refusals, unchanged preview and repeat, exact v1 backup
+PASS schema 1 10 imports/exports, 10 distinct new namespaces
+PASS schema 2 10 imports/exports, 10 distinct new namespaces
+PASS 19 invalid documents refused
+PASS non-writing shape diff and muted feedback refusal
+PASS private preview and service refusal, zero non-client topology events
+target/c2/--all-features.log
+54 passed 0 failed
+target/c2/--features gui.log
+54 passed 0 failed
+target/c2/--features service.log
+51 passed 0 failed
+target/c2/--no-default-features.log
+24 passed 0 failed
+target/c2/dsp.log
+14 passed 0 failed
+M2 service
+cycle 1 generation 2 2
+cycle 2 generation 2 2
+cycle 3 generation 2 2
+cycle 4 generation 2 2
+cycle 5 generation 2 2
+PASS activation x10 and five cycles ms {'initial': [51.71], 'late': [34.9, 36.62, 33.76, 33.82, 34.07], 'return': [60.54, 60.33, 60.26, 60.02, 59.93], 'service': [56.43, 56.89, 56.73, 56.76, 55.55], 'server': [167.5, 168.57, 162.43, 162.55, 162.04]}
+PASS source-first and destination-first ms [58.69, 59.84, 59.02, 58.96, 59.43, 58.99, 58.97, 58.53, 59.08, 59.7]
+fan-in and fan-out ms 102.6
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 32.59
+PASS stereo {'code': 0, 'id': '5e45db50-a30a-48e1-9f32-17e9abedcc49.1.2.0.4', 'instance': '5e45db50-a30a-48e1-9f32-17e9abedcc49', 'outcome': 'failed', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed · link-factory: unknown input port 4294967294', 'version': 1}
+PASS crash removal ms 17.23
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+diverged False Diverged · previous link #141 changed with endpoints present · link missing
+stall/divergence ms 30227.6 resync ms 11.89 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+policy settled links 0
+diverged True Diverged · previous link #119 changed with endpoints present · link missing
+stall/divergence ms 30225.61 resync ms 9.79 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True
+M2 attached GUI QA, dedicated executable
+PASS workflow
+PASS silent
+PASS late
+PASS cycles
+PASS failure
+PASS failure_existing
+PASS mix
+PASS external
+PASS concurrent
+PASS recovery
