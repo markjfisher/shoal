@@ -132,6 +132,7 @@ def forced_mute(n):
         f.edit("rack-stop", IDS[0], codes=(2,))
         result = f.measure(f"dry-target-muted-{n}", 1, {4: [0]})
         clean(result, 48000, n, 1)
+        assert next(x for x in result["nodes"] if x["id"] == 4)["error"] == 0
         f.edit("rack-stop", IDS[0], "--release")
         until(lambda: not f.links())
         f.shutdown()
@@ -275,6 +276,12 @@ def diagnostic(n):
                 )
                 assert all(v["driver"] == driver for v in survivor)
                 assert not any(v["bad"] for v in result["nodes"])
+                assert all(
+                    v["error"] == 0
+                    for run in (ref, result)
+                    for v in run["nodes"]
+                    if v["id"] == 4
+                )
                 assert incident["detected_ms"] < 2000 and incident["removed_ms"] < 5000
                 if kind != "kill":
                     assert (

@@ -1,6 +1,6 @@
 # M3 Slice C · Durable rack management
 
-**Approved · [C1 accepted](../reports/M3-C1.md) · [C2 awaiting review](../reports/M3-C2.md) · Stop before C3**
+**Approved · [C1 accepted](../reports/M3-C1.md) · [C2 accepted](../reports/M3-C2.md) · [C3 awaiting review](../reports/M3-C3.md) · Stop before C4**
 
 The owner accepts the Slice B architecture for continued development. Retain one independently supervised native filter worker per active rack. **Final live audio correctness remains outstanding.** The original [M3 contracts, C thresholds and stop rules](M3.md#delivery-and-acceptance) remain in force. This plan changes sequencing and what can be signed off independently.
 
@@ -63,7 +63,7 @@ Delete and restart with zero resurrection. Break a different link externally and
 
 ## Live acceptance held separately
 
-- Track [PipeWire #5667](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5667) against the [matched activation evidence and standalone package](../reports/M3-slice-B-internals.md). The captured missed publication explains a sustained delay. [Inactive staging](../reports/M3-slice-B-lifecycle.md) supplies no demonstrated freshness barrier. Retain failed, refused and short captures.
+- Retain [PipeWire #5667](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5667) as an outstanding dependency. No polling or further investigation without explicit owner direction. Preserve the [matched activation evidence and standalone package](../reports/M3-slice-B-internals.md). The captured missed publication explains a sustained delay. [Inactive staging](../reports/M3-slice-B-lifecycle.md) supplies no demonstrated freshness barrier. Retain failed, refused and short captures.
 - Keep the [original churn case](../reports/M3-slice-B/churn.jsonl#L1) and [reliability analysis](../reports/M3-slice-B-reliability.md) as a separate open observation. Its 3,584 mismatches do not identify the responsible edge. An upstream resolution of #5667 cannot close it by implication. Retain the termination-boundary silence finding separately too.
 - Before requesting live sign-off, demonstrate the failing ordering on the preserved baseline and evaluate a justified candidate on private builds. Repeat the unchanged B suite and independent service-path signal tests from the first delivered sample at 48 kHz / 1,024 and /256. Include cold start, serial and parallel paths, hot output attachment, idle/wake, churn, replacement, explicit recovery, kill and stall. Retain exploratory /128 and /64 where supported. Record actual negotiated latency and compare matched controls. Require zero added algorithmic samples, unexplained quanta, skew, stale or wrong samples, dry leaks and unrelated disruption under the original contracts.
 - Preserve every assertion and failure artifact. No startup sleeps, dropped prefixes, shifted comparisons, compensation, dummy receivers, automatic retries to obtain a pass or masking with silence. A failed signal case stays failed. An unrun case stays blocked. Any unrelated audio disruption, unsafe exposure, ownership breach or data loss stops work for review. Preserve evidence of other signal failures and stop the affected live exercise. Independent offline checks can still report their own results.

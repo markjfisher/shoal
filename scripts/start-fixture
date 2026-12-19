@@ -17,7 +17,9 @@ def stop(signum, frame):
 def main():
     argparse.ArgumentParser(description=__doc__).parse_args()
     if not __debug__:
-        raise SystemExit("The fixture requires Python assertions. Disable PYTHONOPTIMIZE.")
+        raise SystemExit(
+            "The fixture requires Python assertions. Disable PYTHONOPTIMIZE."
+        )
 
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
@@ -38,7 +40,7 @@ def main():
             f"export SHOAL_TEST_SOCKET={shlex.quote(str(root / remote))}\n"
             f"export SHOAL_TEST_SERVER_PID={server.pid}\n"
             'cargo run --release --locked --features gui -- --remote "$SHOAL_TEST_SOCKET" --gui\n\n'
-            'Optional inventory commands\n'
+            "Optional inventory commands\n"
             'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET"\n'
             'cargo run --locked -- --remote "$SHOAL_TEST_SOCKET" --watch 60',
             flush=True,

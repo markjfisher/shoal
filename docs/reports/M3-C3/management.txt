@@ -1,0 +1,11 @@
+PASS private identity and explicit preview, 3 filters, 11 ports, 10 unchanged activations and idle
+PASS explicit restart, old → new {'binding': 117, 'generation': 1, 'id': 136} {'binding': 126, 'generation': 1, 'id': 136}
+PASS copied declaration and launch properties quarantined, foreign node untouched
+PASS SHOAL_EARLY_EXIT Worker terminated · exit status: 7
+PASS SHOAL_STALE Stale worker acknowledgement
+PASS SHOAL_REORDER Port declaration mismatch
+PASS SHOAL_PARTIAL Incomplete rack boundary
+PASS manager death active + SIGSTOP + idle, no children, nodes or links ms 61.87
+PASS fixture loss, no reconnection or surviving children
+scene 26 98 0 [1.0046948194503784, 16.6103515625, 116.0] [1852.0, 856.0]
+muted 0.756 2 [] None None [1.0046948194503784, 16.6103515625, 116.0]
