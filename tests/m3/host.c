@@ -9,6 +9,8 @@
 #include <sys/prctl.h>
 #include <unistd.h>
 
+#include "trace.h"
+
 #define WIDTH 16
 #define FRAMES 2048
 #define LIMIT 65536
@@ -40,7 +42,9 @@ struct node {
   unsigned id, ni, no;
   struct handles rack;
   struct block b;
-  atomic_uint beats, inject;
+  struct trace *trace;
+  atomic_uint beats, inject, epoch;
+  atomic_bool stalled;
   atomic_bool measure;
   bool queue_failed;
   unsigned inputs, outputs, expect[WIDTH];
@@ -132,6 +136,17 @@ static void process(void *data, struct spa_io_position *pos) {
   unsigned n = pos->clock.duration, rate = pos->clock.rate.denom;
   bool measure = atomic_load(&a->measure);
   struct stats *s = &a->s;
+  struct trace *record = (measure && n == TRACE_N)
+                             ? begin_trace(a->trace, s->blocks, &pos->clock, t,
+                                           atomic_load(&a->epoch))
+                             : NULL;
+  // Deliberate fault injection only. Park just this callback, leaving
+  // the control thread responsive. The supervisor kills the victim.
+  if (a->rack.audio && atomic_load(&a->inject) == 6) {
+    atomic_store(&a->stalled, true);
+    sleep(3);
+    a->queue_failed = true;
+  }
   bool fail =
       a->queue_failed || n == 0 || n > FRAMES || pos->clock.rate.num != 1;
   if (measure && s->blocks && at != s->next && a->rack.audio)
@@ -156,6 +171,13 @@ static void process(void *data, struct spa_io_position *pos) {
       s->missing++;
       fail = true;
     }
+  }
+  if (record) {
+    record->input_ns = now();
+    record->mask = mask;
+    for (unsigned j = 0; j < a->ni; j++)
+      if (mask & (1u << j))
+        memcpy(record->input[j], a->b.in[j], sizeof record->input[j]);
   }
   unsigned inject = atomic_load(&a->inject);
   if (!a->ni && inject == 4)
@@ -182,6 +204,10 @@ static void process(void *data, struct spa_io_position *pos) {
         memset(d->data, 0, bytes);
       else
         memcpy(d->data, a->b.out[j], bytes);
+      // Do not read back through potentially write-only mappings.
+      // The control side zeroes all trace lanes before the window.
+      if (record && !fail)
+        memcpy(record->output[j], a->b.out[j], sizeof record->output[j]);
       *d->chunk = (struct spa_chunk){.size = bytes, .stride = sizeof(float)};
       buf->size = n;
     } else {
@@ -191,6 +217,10 @@ static void process(void *data, struct spa_io_position *pos) {
     }
     if (pw_filter_queue_buffer(a->out[j], buf) < 0)
       a->queue_failed = true;
+  }
+  if (record) {
+    record->end_position = pos->clock.position;
+    record->exit_ns = now();
   }
   atomic_fetch_add(&a->beats, 1);
   if (measure) {
@@ -227,12 +257,26 @@ static void process(void *data, struct spa_io_position *pos) {
     s->blocks++;
   }
 }
-static const struct pw_filter_events events = {
-    .version = PW_VERSION_FILTER_EVENTS, .process = process};
+static void state_changed(void *data, enum pw_filter_state old,
+                          enum pw_filter_state state, const char *error) {
+  struct node *a = data;
+  atomic_fetch_add(&a->epoch, 1);
+}
+static const struct pw_filter_events events = {.state_changed = state_changed,
+                                               .version =
+                                                   PW_VERSION_FILTER_EVENTS,
+                                               .process = process};
 static void create(struct node *a, unsigned rate, unsigned id, unsigned ni,
                    unsigned no) {
   if (ni > WIDTH || no > WIDTH || (!ni && !no))
     exit(2);
+  if (getenv("SHOAL_TRACE")) {
+    if (ni > TRACE_WIDTH || no > TRACE_WIDTH || !getenv("TMPDIR"))
+      exit(9);
+    a->trace = calloc(TRACE_BLOCKS, sizeof(struct trace));
+    if (!a->trace)
+      exit(9);
+  }
   a->id = id;
   a->ni = ni;
   a->no = no;
@@ -322,6 +366,15 @@ static void command(void *data, int fd, uint32_t mask) {
     if (i)
       printf(",");
     switch (line[0]) {
+    case 'h':
+      printf("[%u,%u]", atomic_load(&a->stalled), atomic_load(&a->beats));
+      break;
+    case 't':
+      if (atomic_load(&a->measure))
+        exit(9);
+      write_trace(a->id, a->trace, a->s.blocks, a->ni, a->no);
+      printf("0");
+      break;
     case 'b':
       printf("[%u,%u]", pw_filter_get_node_id(a->filter),
              atomic_load(&a->beats));
@@ -329,7 +382,17 @@ static void command(void *data, int fd, uint32_t mask) {
     case 's': {
       stop_measure(a);
       memset(&a->s, 0, sizeof a->s);
+      if (a->trace)
+        memset(a->trace, 0, TRACE_BLOCKS * sizeof(struct trace));
       char *p = line + 1;
+      // Grouped hosts may specify one input/output mask per filter.
+      if (line[1] == '*') {
+        p++;
+        for (unsigned j = 0; j < i; j++) {
+          strtoul(p, &p, 10);
+          strtoul(p, &p, 10);
+        }
+      }
       a->inputs = strtoul(p, &p, 10);
       a->outputs = strtoul(p, &p, 10);
       for (unsigned j = 0; j < a->ni; j++)
@@ -382,6 +445,7 @@ int main(int argc, char **argv) {
     pw_filter_set_active(a->filter, false);
     stop_measure(a);
     pw_filter_destroy(a->filter);
+    free(a->trace);
     if (a->rack.owner)
       finish_rack(a->rack);
   }

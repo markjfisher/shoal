@@ -149,6 +149,13 @@ class Lab:
             mask = (1 << ni) - 1
             out = (1 << no) - 1
             if len(self.groups[p]) > 1:
+                if masks:
+                    pairs = [
+                        masks.get(k, ((1 << x) - 1, (1 << y) - 1))
+                        for k, x, y in self.groups[p]
+                    ]
+                    ask(p, "s* " + " ".join(str(v) for pair in pairs for v in pair))
+                    continue
                 mask = out = 65535
             if masks and i in masks:
                 mask, out = masks[i]

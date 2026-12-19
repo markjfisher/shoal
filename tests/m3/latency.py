@@ -4,10 +4,13 @@ from lab import Lab, ExitStack, clean, by
 import time, json
 
 
-def run(n, local):
+def run(n, local, *, probe=None):
     with ExitStack() as stack:
         f = Lab(stack, n)
         f.env["SHOAL_PROBE_STAMPS"] = "1"
+        if probe:
+            assert n == 256
+            f.env["SHOAL_TRACE"] = "1"
         f.spawn((0, 0, 1))
         for i in (1, 6, 7, 8):
             f.spawn((i, 1, 0))
@@ -46,7 +49,13 @@ def run(n, local):
             for v in by(rows, "Link").values()
         )
         label = f"latency-{'local' if local else 'child'}-{n}"
-        r = f.measure(label, 9, {1: [1], 6: [101], 7: [201], 8: [101]})
+        codes = {1: [1], 6: [101], 7: [201], 8: [101]}
+        if probe:
+            probe(f, label, codes)
+            for p in list(f.groups):
+                f.close(p)
+            return
+        r = f.measure(label, 9, codes)
         source = dict(r["nodes"][0]["stamps"])
         sinks = r["nodes"][1:5]
         common = sorted(set(source).intersection(*(dict(x["stamps"]) for x in sinks)))[

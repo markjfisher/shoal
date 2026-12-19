@@ -29,25 +29,37 @@ def policy(f):
     return w
 
 
-def run(wp, cycles=20, generic=False):
+def run(wp, cycles=20, generic=False, *, mode="child", capture=None):
     with ExitStack() as stack:
         f = Lab(stack, 256)
         if generic:
             f.env["SHOAL_GENERIC_FILTER"] = "1"
+        if capture:
+            f.env["SHOAL_TRACE"] = "1"
         w = policy(f) if wp else None
         startup = (f.root / "policy.log").read_text().splitlines() if wp else []
         base = defaults(f.dump())
         initial = f.links()
         f.cmd("a")
-        for spec in [(0, 0, 6), (1, 8, 0), (2, 1, 1), (3, 2, 2), (4, 3, 5)]:
-            f.spawn(spec)
+        direct = mode == "direct"
+        f.spawn((0, 0, 6))
+        f.spawn((1, 6 if direct else 8, 0))
+        racks = [(2, 1, 1), (3, 2, 2), (4, 3, 5)]
+        if mode == "local":
+            f.spawn(*racks)
+        elif mode == "child":
+            for spec in racks:
+                f.spawn(spec)
+        else:
+            assert direct
+        count_nodes, count_ports = (2, 12) if direct else (5, 28)
         time.sleep(0.18)
         events = lambda: Counter(
             (op, t)
             for op, _, t in f.cmd("a")
             if t in ("Port", "Node", "Link", "Device")
         )
-        assert events() == {("+", "Node"): 5, ("+", "Port"): 28}
+        assert events() == {("+", "Node"): count_nodes, ("+", "Port"): count_ports}
         rng = random.Random(814)
 
         def verify(running):
@@ -81,6 +93,13 @@ def run(wp, cycles=20, generic=False):
             ] + [(4, 1, j, j + 3) for j in range(5)]
             if k % 2:
                 edges.append((0, 4, 4, 1))
+            codes = [101, 102, 103, 104, 105 if k % 2 else 0, 106, 0, 0]
+            masks = {} if k % 2 else {0: (0, 47), 4: (5, 31)}
+            if direct:
+                edges = [(0, 1, j, j) for j in range(6) if j != 4 or k % 2]
+                codes = [1, 2, 3, 4, 5 if k % 2 else 0, 6]
+                if not k % 2:
+                    masks[1] = (47, 0)
             rng.shuffle(edges)
             for edge in edges:
                 f.link(*edge)
@@ -91,9 +110,11 @@ def run(wp, cycles=20, generic=False):
             result = f.measure(
                 f"cycle-{wp}-{generic}-{k}",
                 0.04,
-                {1: [101, 102, 103, 104, 105 if k % 2 else 0, 106, 0, 0]},
-                masks={} if k % 2 else {0: (0, 47), 4: (5, 31)},
+                {1: codes},
+                masks=masks,
             )
+            if capture:
+                capture(f, k, edges, result)
             clean(result, 48000, 256)
             rng.shuffle(ids)
             for oid in ids:
@@ -111,7 +132,7 @@ def run(wp, cycles=20, generic=False):
             assert idle == [ask(p, "b") for p in f.groups]
         for p in list(f.groups):
             f.close(p)
-        assert events() == {("-", "Node"): 5, ("-", "Port"): 28}
+        assert events() == {("-", "Node"): count_nodes, ("-", "Port"): count_ports}
         assert not w or w.poll() is None
         print(
             json.dumps(
