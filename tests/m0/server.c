@@ -1,6 +1,7 @@
 // Test-only private daemon. No connection to an upstream server or device enumeration.
 #include <pipewire/impl.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -42,8 +43,25 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
 
 // Synchronous audit also sees globals too short-lived for a snapshot.
 static FILE *audit;
+static atomic_uint xruns;
+static void xrun(void *data) { atomic_fetch_add(&xruns, 1); }
+static const struct pw_impl_node_rt_events node_events = {
+    .version = PW_VERSION_IMPL_NODE_RT_EVENTS, .xrun = xrun,
+};
+static struct spa_hook monitors[64];
+static size_t used;
+static int monitor(void *data, struct pw_global *global)
+{
+    if (getenv("SHOAL_AUDIO_TEST") && !strcmp(pw_global_get_type(global), PW_TYPE_INTERFACE_Node)) {
+        if (used == SPA_N_ELEMENTS(monitors))
+            exit(1);
+        pw_impl_node_add_rt_listener(pw_global_get_object(global), &monitors[used++], &node_events, NULL);
+    }
+    return 0;
+}
 static void added(void *data, struct pw_global *global)
 {
+    monitor(NULL, global);
     fprintf(audit, "+ %u %s\n", pw_global_get_id(global), pw_global_get_type(global));
 }
 static void removed(void *data, struct pw_global *global)
@@ -62,6 +80,9 @@ static void command(void *data, int fd, uint32_t mask)
     if (read(fd, &c, 1) != 1)
         exit(0);
     switch (c) {
+    case 'x':
+        printf("= %u xruns\n", atomic_load(&xruns));
+        break;
     case 'a':
         // Drain the audit synchronously between controller operations.
         rewind(audit);
@@ -174,6 +195,7 @@ int main(int argc, char **argv)
     audit = tmpfile();
     if (!audit)
         return 1;
+    pw_context_for_each_global(context, monitor, NULL);
     pw_context_add_listener(context, &hook, &events, NULL);
     pw_loop_add_io(l, STDIN_FILENO, SPA_IO_IN, false, command, NULL);
     pw_main_loop_run(loop);

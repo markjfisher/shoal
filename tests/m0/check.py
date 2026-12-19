@@ -19,12 +19,30 @@ REMOTE = "shoal-m0"
 CLI = (Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug" / "shoal").resolve()
 
 
-def fixture(stack):
+def fixture(stack, *, audio=False):
     root = Path(
         stack.enter_context(tempfile.TemporaryDirectory(prefix="shoal-", dir="/tmp"))
     )
     for config in ["client.conf", "fixture.conf"]:
         shutil.copy(HERE / config, root)
+    if audio:
+        config = root / "fixture.conf"
+        config.write_text(
+            config.read_text().replace(
+                "context.modules = [",
+                "context.modules = [\n    { name = libpipewire-module-spa-node-factory }",
+            )
+        )
+        with (root / "fixture.conf").open("a") as conf:
+            conf.write("""
+context.objects = [
+    { factory = spa-node-factory args = {
+        factory.name = support.node.driver
+        node.name = Private-Driver
+        priority.driver = 20000
+    } }
+]
+""")
     flags = sp.check_output(
         ["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], text=True
     )
@@ -52,6 +70,9 @@ def fixture(stack):
         PIPEWIRE_REMOTE=REMOTE,
         DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null",
     )
+
+    if audio:
+        env["SHOAL_AUDIO_TEST"] = "1"
 
     def start(*args, **kwargs):
         proc = stack.enter_context(
