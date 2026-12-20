@@ -1,0 +1,4 @@
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+meters manager GUI offline CPU [1.0, 95.47, 1.8]
+graph manager GUI offline CPU [0.8, 0.0, 1.8]
+PASS offline child reaped

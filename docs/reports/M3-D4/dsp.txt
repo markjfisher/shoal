@@ -1,0 +1,33 @@
+
+running 1 test
+test dsp::compile::ownership::destruction_thread_and_final_sample ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test concurrent_feedback_tracks_rendered_sequence ... ok
+test fault_latch_and_buffer_extents ... ok
+test identity_metadata_and_validation ... ok
+test reject_before_publication ... ok
+test saturation_and_explicit_commit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test allocation_audit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 7 tests
+test bypass_skips_trim_but_never_mute_or_safety ... ok
+test detect_channel_swap_lost_block_and_offset ... ok
+test isolate_fault_and_silent_default ... ok
+test metering_and_invalid_values ... ok
+test partition_and_signal_oracle ... ok
+test ramp_retarget_and_matrix ... ok
+test serial_parallel ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s

@@ -1,0 +1,22 @@
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+muted 1.275 10 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+save_target Target saved · audio application unavailable
+tones 1.877 11 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+disconnected 2.584 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+impulse 2.89 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+silence 3.194 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+invalid 3.515 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+large 4.788 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+missing 5.68 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+PASS scalar, map, temporary, cancel, impulses, nonfinite, disconnected, old generation rejected 2
+fault 6.608 23 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+recovered 7.349 32 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+PASS latched fault, explicit recovery and stable safety mute
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+manager CPU % one core 9.02 RSS MiB first/peak/end 23.77 24.05 24.05
+GUI CPU % one core 296.04 RSS MiB first/peak/end 199.29 199.48 199.48
+offline CPU % one core 2.06 RSS MiB first/peak/end 14.26 14.29 14.29
+control edits 147 duration 30.053 max GUI confirmation ms 158.9 dropped 1 skipped 0 ui skipped 0
+burst 24 durable commits, unsampled snapshots coalesced 17 stale discarded 4 renderer coalesced 0 meter overwrites 0
+limits {'adjustment_seconds': 30, 'adjustments': 4, 'clients': 12, 'disconnected_watchers': 0, 'frame': 4194304, 'history': 128, 'peak_clients': 4, 'queue': 8, 'queue_peak': 1} peak renderer queue/retire 1 1
+PASS reattach view only, full and meter ms 61.5 155.7

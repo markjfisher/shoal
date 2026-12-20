@@ -1,0 +1,5 @@
+PASS 44100 Hz 44100 frames 209 blocks 10 windows x 9 lanes, max sample 0 meter 2.275957200481571e-15
+PASS 48000 Hz 48000 frames 216 blocks 10 windows x 9 lanes, max sample 1.4901161193847656e-08 meter 1.1743744865455596e-11
+PASS first failure [237, 52800, 'Discontinuity'] latched silent blocks 6531
+PASS explicit generation recovery, old generation rejected
+PASS 96000 Hz 96000 frames 419 blocks 10 windows x 9 lanes, max sample 7.450580596923828e-09 meter 3.817723914778526e-12

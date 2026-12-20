@@ -2,7 +2,7 @@
 
 20 December 2026 · [Approved checks](../milestones/M3-D3.md#d3b--parameter-inspector-and-service--r0304-r08-r10-r1214) · [Owner walkthrough](../rack-parameters.md) · [Run transcript](M3-D3b/wayland.txt) · [100 individual saves](M3-D3b/commits.csv)
 
-**Ready for owner review of control and persistence.** D3a accepted. Stop before D3c. The real private workers enforce silence. A successful save confirms the durable target. The helper receives no parameter dispatch, reports no applied value or sequence and provides no ramp or level evidence.
+**Owner accepted D3b on automated control and persistence evidence.** The real private workers enforce silence. A successful save confirms the durable target. The helper receives no parameter dispatch, reports no applied value or sequence and provides no ramp or level evidence.
 
 ## Inspect the changes
 
