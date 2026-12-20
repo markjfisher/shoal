@@ -4,6 +4,15 @@ import random, json, hashlib, subprocess as sp
 from mixed import bundle, uri, it
 from signal_check import host, amp, pcm, err, render, job, rms
 
+if "--nested" in __import__("sys").argv:
+    __import__("sys").path.insert(0, "tests/m6")
+    from nested import nested
+    from signal_check import render as direct_render
+
+    def render(q, inputs):
+        return direct_render(nested(q), inputs)
+
+
 out = it.OUT
 sp.run(["cc", "tests/m5/reference.c", "-o", out / "reference", "-ldl"], check=True)
 sp.run(["cc", "-O3", "tests/m5/lag.c", "-o", out / "lag"], check=True)

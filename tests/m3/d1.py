@@ -105,6 +105,9 @@ def check(stack):
                     a["labels"],
                     a["routes"] == s["routes"],
                 )
+            assert {k for k in v["buttons"] if k.startswith("definition")} == {
+                f"definition{i}" for i,w in enumerate(s["muted_workers"]) if not w["binding"]
+            }
             assert len(v["positions"]) == len(nodes) and v["ports"] == len(ports)
             assert sorted(v["owned"]) == sorted(
                 l["token"]["id"] for l in s["links"] if l["owned"]
