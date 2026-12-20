@@ -138,15 +138,6 @@ impl Mini {
 }
 fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
     let depth = levels(g);
-    let mut offsets = BTreeMap::new();
-    for n in &g.nodes {
-        if v.open.contains(&n.id)
-            && let Kind::Rack(b) = &n.kind
-        {
-            let x = offsets.entry(depth[&n.id]).or_insert(0f32);
-            *x = x.max(Mini::new(b).size.x - 204.);
-        }
-    }
     let mut columns = HashMap::new();
     let mut cards = vec![];
     for i in 0..=g.nodes.len() + 1 {
@@ -200,11 +191,9 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
             depth[&id]
         };
         let y = columns.entry(col).or_insert(0.);
-        let mut xy = [
-            col as f32 * 295. + offsets.range(..col).map(|(_, x)| *x).sum::<f32>(),
-            *y,
-        ];
-        *y += size.y + 56.;
+        let mut xy = [col as f32 * 295., *y];
+        // Disclosure must not leak into the saved or draggable coordinates.
+        *y += 72. + rows as f32 * 28. + 56.;
         if n.is_some() {
             if let Some(&pos) = g
                 .positions
@@ -230,7 +219,7 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
         } else if i != 0 {
             for b in &cards {
                 let b: &Card = b;
-                xy[0] = xy[0].max(b.rect.right() + 84.);
+                xy[0] = xy[0].max(b.rect.left() + 204. + 84.);
             }
         }
         cards.push(Card {
@@ -241,6 +230,27 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
             points,
             inside,
         });
+    }
+    // Apply temporary clearance in world space, before both picking and
+    // painting. Closing the child returns every sibling to its exact slot.
+    let mut expanded: Vec<_> = cards
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| b.inside.as_ref().map(|m| (i, m.size)))
+        .collect();
+    expanded.sort_by(|a, b| cards[a.0].rect.top().total_cmp(&cards[b.0].rect.top()));
+    for (i, extra) in expanded {
+        let rect = cards[i].rect;
+        for (j, b) in cards.iter_mut().enumerate() {
+            if i == j {
+                continue;
+            }
+            if b.rect.left() >= rect.left() + 204. {
+                b.rect = b.rect.translate(vec2(extra.x - 204., 0.))
+            } else if b.rect.top() >= rect.bottom() - extra.y && b.rect.right() > rect.left() {
+                b.rect = b.rect.translate(vec2(0., extra.y))
+            }
+        }
     }
     cards
 }
