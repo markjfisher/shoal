@@ -1,0 +1,5 @@
+{"applied": 4, "first": 31157643983, "foreign_ns": 0, "generation": 1, "invalid_inputs": 0, "late": 0, "meters": {"inputs": [{"hold": 1.0, "over_range": false, "peak": 1.0, "rms": 0.07355052471620956}], "outputs": [{"hold": 0.5, "over_range": false, "peak": 0.5, "rms": 0.03677526235810478}], "window": 30}, "peak_render_ns": 27732, "queue_peak": 0, "ramping": false, "received": 4, "retired_peak": 0, "samples": 144384, "source": "private-native", "until": 31157788367}
+line 31157645007 141 2064
+generator 31157643983 142 18044
+checked line 144384 max 0.0 bad 0 nonzero 144242
+xrun delta {}

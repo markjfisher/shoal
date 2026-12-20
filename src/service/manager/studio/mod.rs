@@ -96,6 +96,23 @@ impl Studio {
             .map(|p| self.scan.catalog.resolve(&p.plugin))
             .collect()
     }
+    #[cfg(feature = "private-d5")]
+    pub(super) fn prepare_native(&self, c: &Chain, job: &mut shoal::plugins::Job) -> Result<()> {
+        if self.faults.contains_key(&c.rack) {
+            return Err("Resolve offline plugin fault before restart".into());
+        }
+        job.paths = self.paths(c)?;
+        job.network = c.network.clone();
+        job.processors = c.processors.clone();
+        if let Some(a) = self.temporary.get(&c.rack) {
+            job.processors
+                .iter_mut()
+                .find(|p| p.id == a.id)
+                .ok_or("Missing temporary control")?
+                .set(&a.key, a.value)?;
+        }
+        Ok(())
+    }
     fn start(&mut self, c: &Chain, boundary: Vec<Id>) -> Result<()> {
         let paths = self.paths(c)?;
         self.generation += 1;
@@ -132,6 +149,11 @@ impl Manager {
         }
         for c in chains {
             let id = c.rack;
+            #[cfg(feature = "private-d5")]
+            if self.muted.as_ref().is_some_and(|s| s.player(id)) {
+                st.jobs.remove(&id);
+                continue;
+            }
             if st.faults.contains_key(&id) {
                 continue;
             }

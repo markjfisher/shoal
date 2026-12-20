@@ -19,9 +19,12 @@ static atomic_bool fault;
 static char nonce[37];
 #ifdef SHOAL_QA
 static atomic_bool stall;
-static void inject(int sig) { atomic_store(&stall, true); }
+static void inject(int sig) { (void)sig; atomic_store(&stall, true); }
 #endif
 
+#ifdef SHOAL_PRIVATE_D5
+#include "diagnostic.h"
+#else
 static void process(void *data, struct spa_io_position *position) {
 #ifdef SHOAL_QA
   while (atomic_load(&stall))
@@ -60,10 +63,16 @@ static void process(void *data, struct spa_io_position *position) {
   atomic_fetch_add(&beats, 1);
 }
 
+#endif
 static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS,
                                                .process = process};
 
 static void heartbeat(void *data, uint64_t expirations) {
+  (void)data; (void)expirations;
+#ifdef SHOAL_PRIVATE_D5
+  if (!d5_poll(&state, count[0], count[1])) _exit(8);
+  atomic_store(&audio,state.audio);
+#endif
   if (atomic_load(&fault) ||
       pw_filter_get_state(filter, NULL) == PW_FILTER_STATE_ERROR)
     _exit(5);
@@ -78,7 +87,7 @@ static void heartbeat(void *data, uint64_t expirations) {
   if (send(0, reply, sizeof reply, MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof reply)
     _exit(6);
 }
-static void stop(void *data, int fd, uint32_t mask) { pw_main_loop_quit(loop); }
+static void stop(void *data, int fd, uint32_t mask) { (void)data; (void)fd; (void)mask; pw_main_loop_quit(loop); }
 
 int main(int argc, char **argv) {
   if (argc < 12 || (argc - 6) % 3 || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
@@ -163,8 +172,12 @@ int main(int argc, char **argv) {
   pw_main_loop_run(loop);
   pw_filter_set_active(filter, false);
   pw_filter_destroy(filter);
+#ifdef SHOAL_PRIVATE_D5
+  d5_finish(state);
+#endif
   pw_core_disconnect(core);
   pw_context_destroy(context);
   pw_main_loop_destroy(loop);
   pw_deinit();
+  return 0;
 }

@@ -470,3 +470,97 @@ pub fn bundle_hash(path: &std::path::Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
+
+#[cfg(feature = "private-d5")]
+pub mod diagnostic {
+    use super::*;
+    use std::{
+        io::{ErrorKind, Read, Write},
+        os::unix::net::UnixStream,
+    };
+    #[derive(Serialize, Deserialize)]
+    pub struct Request {
+        pub job: Job,
+        pub sequence: u64,
+        pub inputs: u64,
+        pub outputs: u64,
+    }
+    // Independent of the supervisor's fixed-size heartbeat. One outbound
+    // message at a time and bounded work even for a stalled peer.
+    pub struct Channel {
+        socket: UnixStream,
+        input: Vec<u8>,
+        output: Vec<u8>,
+        offset: usize,
+    }
+    impl Channel {
+        pub fn new(socket: UnixStream) -> Result<Self> {
+            socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+            Ok(Self {
+                socket,
+                input: vec![],
+                output: vec![],
+                offset: 0,
+            })
+        }
+        pub fn send(&mut self, msg: &impl Serialize) -> Result<()> {
+            if !self.output.is_empty() {
+                return Err("Diagnostic backpressure".into());
+            }
+            self.output = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
+            if self.output.len() >= 4194304 {
+                return Err("Oversize diagnostic command".into());
+            }
+            self.output.push(b'\n');
+            self.flush().map(drop)
+        }
+        pub fn flush(&mut self) -> Result<bool> {
+            if self.output.is_empty() {
+                return Ok(true);
+            }
+            match self.socket.write(&self.output[self.offset..]) {
+                Ok(0) => return Err("Closed diagnostic stream".into()),
+                Ok(n) => self.offset += n,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(false),
+                Err(e) => return Err(e.to_string()),
+            }
+            if self.offset != self.output.len() {
+                return Ok(false);
+            }
+            self.output.clear();
+            self.offset = 0;
+            Ok(true)
+        }
+        pub fn receive<T: serde::de::DeserializeOwned>(&mut self) -> Result<Option<T>> {
+            let mut buf = [0; 16384];
+            for _ in 0..16 {
+                if let Some(end) = self.input.iter().position(|&b| b == b'\n') {
+                    let msg =
+                        serde_json::from_slice(&self.input[..end]).map_err(|e| e.to_string())?;
+                    self.input.drain(..=end);
+                    return Ok(Some(msg));
+                }
+                if self.input.len() >= 4194304 {
+                    return Err("Oversize diagnostic reply".into());
+                }
+                match self.socket.read(&mut buf) {
+                    Ok(0) => return Err("Closed diagnostic stream".into()),
+                    Ok(n) => self.input.extend_from_slice(&buf[..n]),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            Ok(None)
+        }
+    }
+    pub fn compatible(old: &[Instance], new: &[Instance]) -> bool {
+        old.len() == new.len()
+            && old.iter().zip(new).all(|(a, b)| {
+                a.id == b.id
+                    && a.plugin == b.plugin
+                    && a.inputs == b.inputs
+                    && a.outputs == b.outputs
+                    && a.state == b.state
+            })
+    }
+}

@@ -1,0 +1,14 @@
+retained /home/markf/dev/rust/shoal/target/d5/failed-7lmadock
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/d5/live.py", line 103, in <module>
+    try:f.live()
+        ~~~~~~^^
+  File "/home/markf/dev/rust/shoal/tests/d5/live.py", line 77, in live
+    st=self.wait(rendered,timeout=6)
+  File "tests/m2/service.py", line 64, in wait
+    if s.get("phase") == "Live" and not s["pending"] and condition(s):
+                                                         ~~~~~~~~~^^^
+  File "/home/markf/dev/rust/shoal/tests/d5/live.py", line 75, in rendered
+    assert not w["fault"],w
+           ^^^^^^^^^^^^^^
+AssertionError: {'applied_sequence': None, 'audio_applied': None, 'binding': None, 'callbacks': None, 'coalesced': 0, 'control': None, 'fault': 'Worker terminated · exit status: 5', 'generation': None, 'id': 'a836c94e-8dea-4fbf-aa2a-9dba864de922', 'links': [], 'name': 'Voice', 'next': 'rack-restart', 'pid': None, 'ramp': 'unavailable', 'render_permitted': False, 'restart_required': True, 'safety_mute': True, 'state': 'quarantined', 'transient': None}

@@ -75,6 +75,8 @@ impl Manager {
         if &self.editor.base == draft {
             return Ok(false);
         }
+        #[cfg(feature = "private-d5")]
+        self.check_diagnostic(draft)?;
         checkpoint("before-publication");
         if let Err(e) = self.editor.stage(draft) {
             self.active = false;
@@ -85,7 +87,7 @@ impl Manager {
         Ok(true)
     }
 }
-#[cfg(feature = "service-qa")]
+#[cfg(any(feature = "private-d5", feature = "service-qa"))]
 impl Lease {
     pub(super) fn apply_to(&self, plan: &mut Rack) -> bool {
         plan.set_target(self.address, self.target, true).is_ok()

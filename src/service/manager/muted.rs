@@ -15,12 +15,15 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
+#[cfg(feature = "private-d5")]
+mod diagnostic;
 const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);
 
 pub(super) struct Supervisor {
     pub(super) routing: bool,
+    pub(super) diagnostic: bool,
     pub(super) pid: i32,
     held: HashSet<Id>,
     next: u64,
@@ -64,6 +67,9 @@ impl Supervisor {
         Ok(())
     }
     pub fn replacement(&mut self, remote: &Path) -> bool {
+        if self.diagnostic {
+            return false;
+        }
         let Ok(stream) = UnixStream::connect(remote) else {
             return false;
         };
@@ -114,6 +120,7 @@ impl Supervisor {
         Ok(Self {
             pid,
             routing,
+            diagnostic: false,
             held: HashSet::new(),
             next: 0,
             workers: HashMap::new(),
@@ -155,6 +162,21 @@ impl Supervisor {
               "audio_applied":null,"applied_sequence":null,"ramp":"unavailable",
               "next":if w.is_some(){"rack-stop"}else{"rack-restart"}}))
         }
+        #[cfg(feature = "private-d5")]
+        if self.diagnostic {
+            v["private_diagnostic"] = json!(true);
+            for row in &mut rows {
+                let id = serde_json::from_value::<Id>(row["id"].clone()).unwrap();
+                if let Some(link) = self.workers.get(&id).and_then(|w| w.native.as_ref()) {
+                    row["native"] = link.feedback.clone();
+                    row["safety_mute"] = json!(link.sent == 0);
+                    row["render_permitted"] = json!(link.sent != 0);
+                    row["applied_sequence"] = link.feedback["applied"].clone();
+                    row["requested_sequence"] = json!(link.sent);
+                    row["ramp"] = link.feedback["ramping"].clone();
+                }
+            }
+        }
         v["limits"]["adjustments"] = json!(MAX_LEASES);
         v["limits"]["adjustment_seconds"] = json!(TTL.as_secs());
         v["muted_workers"] = json!(rows);
@@ -172,7 +194,13 @@ impl Supervisor {
                 Err("Server identity lost".into())
             } else {
                 let d = s.racks.iter().flatten().find(|d| d.plan.id == *id).unwrap();
-                w.poll(view, d)
+                w.poll(view, d).and_then(|()| {
+                    #[cfg(feature = "private-d5")]
+                    if let Some(native) = &mut w.native {
+                        changed |= native.pump(w.generation)?;
+                    }
+                    Ok(())
+                })
             };
             if let Err(reason) = result {
                 self.failures.insert(*id, reason);
@@ -201,6 +229,8 @@ struct Binding {
 }
 
 struct Worker {
+    #[cfg(feature = "private-d5")]
+    native: Option<diagnostic::Link>,
     child: Child,
     channel: UnixStream,
     generation: u64,
@@ -254,9 +284,10 @@ impl Worker {
         control.set_nonblocking(true).map_err(|e| e.to_string())?;
         let key = name(&m.editor.base.uuid, d.plan.id);
         let root = m.remote.parent().unwrap();
+        let diag = m.muted.as_ref().unwrap().diagnostic;
         let path = std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("shoal-muted");
+            .with_file_name(if diag { "shoal-ladspa" } else { "shoal-muted" });
         let mut cmd = Command::new(path);
         cmd.env_clear()
             .env("XDG_RUNTIME_DIR", root)
@@ -267,7 +298,11 @@ impl Worker {
             .arg(std::process::id().to_string())
             .arg(pid.to_string())
             .arg(&key)
-            .arg(format!("Shoal · {} · muted", d.name))
+            .arg(format!(
+                "Shoal · {} · {}",
+                d.name,
+                if diag { "private diagnostic" } else { "muted" }
+            ))
             .arg(&launch);
         #[cfg(feature = "service-qa")]
         for var in [
@@ -293,6 +328,10 @@ impl Worker {
         }
         let now = Instant::now();
         Ok(Self {
+            #[cfg(feature = "private-d5")]
+            native: diag
+                .then(|| diagnostic::Link::setup(&mut cmd))
+                .transpose()?,
             child: cmd.spawn().map_err(|e| format!("Muted worker · {e}"))?,
             channel: control,
             generation,
@@ -493,7 +532,7 @@ impl Manager {
             sup.workers.insert(key, w);
         }
         Ok(format!(
-            "Started {count} muted children · inspect binding status"
+            "Started {count} supervised children · inspect binding status"
         ))
     }
 }
@@ -613,11 +652,22 @@ impl Manager {
         self.muted.as_ref().is_some_and(|s| s.routing)
     }
     pub(super) fn proofs(&self) -> Proofs {
+        self.proofs_inner(false)
+    }
+    #[cfg(feature = "private-d5")]
+    fn proofs_for_check(&self) -> Proofs {
+        self.proofs_inner(true)
+    }
+    fn proofs_inner(&self, _include_starting: bool) -> Proofs {
         let mut proofs = Proofs::default();
         if let Some(s) = &self.muted
             && s.routing
         {
             for (&id, w) in &s.workers {
+                #[cfg(feature = "private-d5")]
+                if !_include_starting && w.native.as_ref().is_some_and(|l| !l.ready()) {
+                    continue;
+                }
                 if let Some(b) = &w.binding {
                     proofs.0.insert(id, (w.launch.clone(), b.clone()));
                 }

@@ -4,12 +4,28 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_LV2").is_none() {
         return;
     }
+    compile(
+        "src/ladspa/lv2/host.c",
+        "host.o",
+        &["lilv-0", "serd-0", "json-c"],
+    );
+    if std::env::var_os("CARGO_FEATURE_PRIVATE_D5").is_some() {
+        println!("cargo:rerun-if-changed=src/service/worker");
+        compile(
+            "src/service/worker/native.c",
+            "native.o",
+            &["libpipewire-0.3"],
+        );
+    }
+}
+fn compile(src: &str, name: &str, libs: &[&str]) {
     let flags = std::process::Command::new("pkg-config")
-        .args(["--cflags", "--libs", "lilv-0", "serd-0", "json-c"])
+        .args(["--cflags", "--libs"])
+        .args(libs)
         .output()
         .expect("pkg-config");
     assert!(flags.status.success(), "lv2 requires lilv, serd and json-c");
-    let obj = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("host.o");
+    let obj = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(name);
     let mut cc = std::process::Command::new("cc");
     cc.args([
         "-std=gnu11",
@@ -19,7 +35,7 @@ fn main() {
         "-O2",
         "-fPIC",
         "-c",
-        "src/ladspa/lv2/host.c",
+        src,
         "-o",
     ])
     .arg(&obj);

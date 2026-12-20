@@ -10,7 +10,7 @@ use rtrb::{Consumer, Producer, PushError};
 use std::sync::{Arc, atomic::Ordering::*};
 
 pub enum Input<'a> {
-    /// Offline processing only. Keep pre-chain audio for metering and
+    /// Keep pre-chain audio for metering and
     /// explicitly requested dry bypass, never as a failure fallback.
     #[cfg(feature = "studio")]
     Processed(&'a [f32], &'a [f32]),
@@ -139,6 +139,11 @@ pub struct Renderer {
     meter: Meter,
 }
 impl Renderer {
+    #[cfg(feature = "private-d5")]
+    pub fn applied(&self) -> u64 {
+        self.shared.applied.load(Acquire)
+    }
+
     pub(super) fn new(
         rate: u32,
         active: Engine,

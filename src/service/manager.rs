@@ -89,6 +89,10 @@ pub fn run(
     let mut muted = fixture
         .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing))
         .transpose()?;
+    #[cfg(feature = "private-d5")]
+    if let Some(s) = &mut muted {
+        s.authorize(&remote, studio)?;
+    }
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
@@ -179,6 +183,8 @@ pub fn run(
         {
             return Err("Fixture lost · children retired · restart with a verified server".into());
         }
+        #[cfg(feature = "private-d5")]
+        m.dispatch_native();
         m.publish(&mut sent);
 
         // Handle at most one edit per iteration. A linearization point for
@@ -223,6 +229,8 @@ pub fn run(
                 }
             }
         }
+        #[cfg(feature = "private-d5")]
+        m.dispatch_native();
         m.publish(&mut sent);
         if m.stopping {
             std::thread::sleep(Duration::from_millis(40));
@@ -934,6 +942,21 @@ impl Manager {
             return self.lab_command(&msg);
         }
         if self.editor.base.schema >= 3
+            && !(self.muted.as_ref().is_some_and(|s| s.diagnostic)
+                && matches!(
+                    msg.op.as_str(),
+                    "activate"
+                        | "rack-stop"
+                        | "rack-restart"
+                        | "rack-adjust"
+                        | "rack-cancel"
+                        | "add"
+                        | "resume"
+                        | "pause"
+                        | "forget"
+                        | "manage"
+                        | "patch"
+                ))
             && !matches!(
                 msg.op.as_str(),
                 "studio-document"
@@ -1036,7 +1059,7 @@ impl Manager {
                 }
             } else if self.muted.is_some() {
                 let mut lines = session::racks::describe(&self.editor.base);
-                lines[0] = if self.fixture_routing() {
+                lines[0] = if self.muted.as_ref().is_some_and(|s|s.diagnostic) {"Private diagnostic · activation permits non-silent processing"}else if self.fixture_routing() {
                     "Safety mute enforced · activation restores eligible routes · stopping removes incident links"
                 } else {
                     "Muted fixture · links are never created or restored · stopping removes any incident links"

@@ -22,7 +22,9 @@ static uint32_t key(void *ctx, const char *s) {
 #define K(s) key(NULL, s)
 static uint64_t events[4096], result[4096];
 int main(int argc, char **argv) {
-  assert(argc == 7);
+  assert(argc == 7 || argc == 8);
+  int fixed = argc == 8 ? atoi(argv[7]) : 0;
+  assert(!fixed || fixed == 256 || fixed == 1024);
   load(units, argv[1], "amp_mono", 1, 2);
   load(units + 1, argv[1], "amp_mono", 1, 2);
   units[0].ports[0][0] = 2;
@@ -61,9 +63,10 @@ int main(int argc, char **argv) {
   int schedule[] = {256, 1024, 97, 511, 32, 480}, block = 0;
   float window[4800];
   size_t len;
-  while ((len = fread(window, 4, 4800, stdin))) {
+  while ((len = fread(window, 4, fixed ? fixed : 4800, stdin))) {
     for (int i = 0; i < len;) {
       int n = schedule[block++ % 6];
+      if (fixed) n = fixed;
       if (n > len - i)
         n = len - i;
       memcpy(units[0].ports[1], window + i, n * 4);

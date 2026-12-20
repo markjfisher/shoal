@@ -2,6 +2,8 @@
 mod abi;
 #[cfg(feature = "lv2")]
 mod lv2;
+#[cfg(feature = "private-d5")]
+mod native;
 enum Unit {
     Ladspa(abi::Unit),
     #[cfg(feature = "lv2")]
@@ -257,35 +259,16 @@ impl Engine {
             #[cfg(test)]
             let audit = stats_alloc::Region::new(ALLOC);
             let start = Instant::now();
-            if let Some(program) = &mut self.program {
-                foreign_ns += program.process(&mut lanes, n, |i, scratch| {
-                    self.units[i].process(scratch, n)
-                })?;
-            } else {
-                for unit in &mut self.units {
-                    foreign_ns += unit.process(&mut lanes, n)?;
-                }
-            }
-
-            let mut ins = data
-                .iter()
-                .zip(&lanes)
-                .map(|(raw, processed)| Input::Processed(&raw[pos..pos + n], &processed[..n]));
-            let ins: [_; dsp::MAX_PORTS] =
-                std::array::from_fn(|_| ins.next().unwrap_or(Input::Disconnected));
-            let mut planes = outputs.iter_mut();
-            let mut outs: [_; dsp::MAX_PORTS] = std::array::from_fn(|_| {
-                planes
-                    .next()
-                    .map_or(Output::Disconnected, |p| Output::Audio(&mut p[..n]))
-            });
-            dsp_result(self.renderer.render(
-                RATE,
+            foreign_ns += render_block(
+                &mut self.program,
+                &mut self.units,
+                &mut self.renderer,
+                &data,
+                pos,
+                &mut lanes,
+                &mut outputs,
                 n,
-                true,
-                &ins[..count],
-                &mut outs[..r.outputs.len()],
-            ))?;
+            )?;
             #[cfg(test)]
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             let ns = start.elapsed().as_nanos();
@@ -340,6 +323,45 @@ impl Engine {
         Ok(result)
     }
 }
+// The same borrowed, allocation-free block path for PCM verification and
+// supervised processing. Preparation, feedback and collection belong outside.
+#[allow(clippy::too_many_arguments)]
+fn render_block(
+    program: &mut Option<shoal::network::Program>,
+    units: &mut [Unit],
+    renderer: &mut dsp::Renderer,
+    raw: &[Vec<f32>],
+    pos: usize,
+    lanes: &mut [Vec<f32>],
+    outputs: &mut [Vec<f32>],
+    n: usize,
+) -> std::result::Result<u64, &'static str> {
+    let mut elapsed = 0;
+    if let Some(program) = program {
+        elapsed += program.process(lanes, n, |i, scratch| units[i].process(scratch, n))?;
+    } else {
+        for unit in units {
+            elapsed += unit.process(lanes, n)?;
+        }
+    }
+    let mut ins = raw
+        .iter()
+        .zip(lanes)
+        .map(|(r, w)| Input::Processed(&r[pos..pos + n], &w[..n]));
+    let ins: [_; dsp::MAX_PORTS] =
+        std::array::from_fn(|_| ins.next().unwrap_or(Input::Disconnected));
+    let count = outputs.len();
+    let mut planes = outputs.iter_mut();
+    let mut outs: [_; dsp::MAX_PORTS] = std::array::from_fn(|_| {
+        planes
+            .next()
+            .map_or(Output::Disconnected, |p| Output::Audio(&mut p[..n]))
+    });
+    renderer
+        .render(RATE, n, true, &ins[..raw.len()], &mut outs[..count])
+        .map_err(|_| "Mixer safety stop")?;
+    Ok(elapsed)
+}
 fn send(v: &Value) -> Result<()> {
     let mut bytes = serde_json::to_vec(v).map_err(|e| e.to_string())?;
     if bytes.len() >= LIMIT {
@@ -360,6 +382,10 @@ fn run() -> Result<()> {
         }
     }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(feature = "private-d5")]
+    if std::env::var_os("SHOAL_D5_CHILD").is_some() {
+        std::process::exit(native::worker());
+    }
     match args.as_slice() {
         #[cfg(feature = "lv2")]
         [op, path, hash] if op == "probe" && Path::new(path).is_dir() => {
