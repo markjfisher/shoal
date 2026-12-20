@@ -226,7 +226,12 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
                     if let Some(path) = word.strip_prefix('@')
                         && matches!(
                             op.as_str(),
-                            "rack-create" | "rack-edit" | "rack-preview" | "layout"
+                            "rack-create"
+                                | "rack-edit"
+                                | "rack-preview"
+                                | "rack-map-preview"
+                                | "rack-map"
+                                | "layout"
                         )
                     {
                         match store::read(Path::new(path))

@@ -115,10 +115,11 @@ pub(super) struct Editor {
     feedback: Option<(Color32, String)>,
     leave: bool,
     lease: Option<String>,
+    map: Option<mapping::Draft>,
 }
 impl Editor {
     pub fn busy(&self) -> bool {
-        self.draft.is_some() || self.pending.is_some() || self.lease.is_some()
+        self.map.is_some() || self.draft.is_some() || self.pending.is_some() || self.lease.is_some()
     }
 
     pub fn refresh(&mut self, p: &mut Patchbay, w: &Worker, current: bool) {
@@ -131,6 +132,7 @@ impl Editor {
             }
             self.draft = None;
             self.lease = None;
+            self.map = None;
             self.leave = false;
             if let Some(a) = &mut p.managed {
                 a.hold = None;
@@ -173,7 +175,7 @@ impl Editor {
         }
     }
     pub fn leave(&mut self, ctx: &Context, p: &mut Patchbay, back: bool) -> bool {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.map.is_some() {
             return false;
         }
         if !self.busy() {
@@ -256,6 +258,27 @@ impl Editor {
             && state.data["fixture_routing"] == true
             && !w.restart_required
             && matches!(w.state.as_str(), "bound" | "stopped");
+        if let Some(map) = &mut self.map {
+            match map.show(ui.ctx(), p, r, s, &state.token()) {
+                mapping::Action::Save(arg) => {
+                    self.map = None;
+                    self.send(p, "rack-map", arg);
+                }
+                mapping::Action::Cancel => self.map = None,
+                mapping::Action::Keep => {}
+            }
+            return;
+        }
+        if editable
+            && w.transient.is_none()
+            && !self.busy()
+            && !p.status.pending
+            && p.clicked(ui.button("Edit output map…"), "edit_map")
+        {
+            self.feedback = None;
+            self.map = Some(mapping::Draft::new(r, focus, state.token()));
+            return;
+        }
         if !editable || list.is_empty() {
             if w.restart_required {
                 ui.colored_label(GOLD, "Held · review restart before editing");

@@ -532,3 +532,72 @@ mod tests {
         );
     }
 }
+
+#[cfg(feature = "service")]
+mod mapping {
+    use super::*;
+    // A map can only alter paths on named outputs. Existing levels still go
+    // through the scalar control path, even when reordering a sum.
+    #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct OutputMap {
+        pub output: Id,
+        pub sends: Vec<shoal::dsp::Send>,
+        #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+        pub dry_input: Option<Id>,
+    }
+
+    #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    pub struct MapEdit {
+        pub rack: Id,
+        pub outputs: Vec<OutputMap>,
+    }
+
+    impl From<&shoal::dsp::Outlet> for OutputMap {
+        fn from(o: &shoal::dsp::Outlet) -> Self {
+            Self {
+                output: o.port.id,
+                sends: o.sends.clone(),
+                dry_input: o.dry_input,
+            }
+        }
+    }
+    impl MapEdit {
+        pub fn propose(&self, base: &Rack) -> Result<Rack> {
+            if self.rack != base.id
+                || self.outputs.is_empty()
+                || self.outputs.len() > base.outputs.len()
+            {
+                return Err("Expected changed outputs from one rack".into());
+            }
+            let mut plan = base.clone();
+            let mut seen = HashSet::new();
+            for change in &self.outputs {
+                let o = plan
+                    .outputs
+                    .iter_mut()
+                    .find(|o| o.port.id == change.output)
+                    .ok_or("Unknown output")?;
+                if !seen.insert(change.output) || *change == OutputMap::from(&*o) {
+                    return Err("Repeated or unchanged output".into());
+                }
+                for send in &change.sends {
+                    if o.sends
+                        .iter()
+                        .any(|s| s.source == send.source && s.coefficient != send.coefficient)
+                    {
+                        return Err("Use the parameter inspector to change existing levels".into());
+                    }
+                }
+                o.sends.clone_from(&change.sends);
+                o.dry_input = change.dry_input;
+            }
+            plan.plan_bytes()
+                .map_err(|e| format!("Invalid output map · {e:?}"))?;
+            Ok(plan)
+        }
+    }
+}
+#[cfg(feature = "service")]
+pub use mapping::*;

@@ -876,11 +876,57 @@ impl Manager {
         let rack = msg.op.starts_with("rack-");
         let parameter = matches!(
             msg.op.as_str(),
-            "rack-adjust" | "rack-cancel" | "rack-commit"
+            "rack-adjust" | "rack-cancel" | "rack-commit" | "rack-map"
         );
         let definition = matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove");
         if rack && self.model.is_none() && self.muted.is_none() {
             return error(2, "Requires serve-model");
+        }
+        if msg.op == "rack-map" && self.muted.is_none() {
+            return error(2, "Require private manager");
+        }
+        if msg.op == "rack-map-preview" {
+            let edit: session::racks::MapEdit = match serde_json::from_str(arg.unwrap_or("")) {
+                Ok(m) => m,
+                Err(e) => return error(2, &e.to_string()),
+            };
+            if let Err(e) = self.map_draft(&edit) {
+                return error(2, &e);
+            }
+            let plan = &self
+                .editor
+                .base
+                .racks
+                .iter()
+                .flatten()
+                .find(|d| d.plan.id == edit.rack)
+                .unwrap()
+                .plan;
+            let mut lines = vec![
+                "Safety mute enforced · review dry sources, including active bypass".to_string(),
+            ];
+            for m in &edit.outputs {
+                let o = plan.outputs.iter().find(|o| o.port.id == m.output).unwrap();
+                lines.push(format!(
+                    "{} · bypass {} · mute {} · trim {} dB",
+                    o.port.label, o.bypass, o.mute, o.trim_db
+                ));
+                lines.push(format!(
+                    "Before {}",
+                    json!(session::racks::OutputMap::from(o))
+                ));
+                lines.push(format!("After {}", json!(m)));
+            }
+            let token = self.expect();
+            let mut v = self.snapshot(None);
+            v["plan"] = json!(lines);
+            if serde_json::to_vec(&v).unwrap().len() >= ipc::FRAME {
+                return error(2, "Map review too large");
+            }
+            let sup = self.muted.as_mut().unwrap();
+            sup.review(&token);
+            sup.map_review = Some((token, edit));
+            return v;
         }
         if msg.op == "rack-preview" {
             if self.muted.is_some() && (arg.is_some() || !self.live()) {
@@ -1018,7 +1064,9 @@ impl Manager {
         }
         self.sequence += 1;
         let result = if self.muted.is_some() && (rack || msg.op == "activate") {
-            if parameter {
+            if msg.op == "rack-map" {
+                self.map_edit(&msg)
+            } else if parameter {
                 self.muted_parameter(&msg, reply)
             } else {
                 self.muted_edit(&msg)

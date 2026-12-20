@@ -61,6 +61,33 @@ impl Authority {
         }
         Ok(reply)
     }
+    pub fn preview_map(
+        &self,
+        ctx: &Context,
+        map: &crate::session::racks::MapEdit,
+        token: String,
+    ) -> mpsc::Receiver<Result<()>> {
+        let msg = self.message(
+            "rack-map-preview",
+            Some(serde_json::to_string(map).unwrap()),
+            None,
+            false,
+        );
+        let (tx, rx) = mpsc::sync_channel(1);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let result = ipc::exchange(msg, |v| {
+                if v["expect"] != token || v["code"].as_u64().unwrap_or(4) > 1 {
+                    return Err(v["message"].as_str().unwrap_or("Review expired").into());
+                }
+                Ok(())
+            })
+            .map(|_| ());
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        rx
+    }
     pub fn save(&self, draft: &Session, token: String, rack_edit: bool) -> Result<u64> {
         let data = serde_json::to_string(draft).map_err(|e| e.to_string())?;
         let mut msg = self.message("layout", Some(data), Some(token), false);
@@ -199,8 +226,14 @@ impl Attachment {
             .authority
             .message(op, arg, Some(token.clone()), release);
         msg.edit = state.racks.is_some();
-        let review = (msg.edit && (op.starts_with("rack-") || op == "activate"))
-            .then(|| self.authority.message("rack-preview", None, None, false));
+        let review = (msg.edit && (op.starts_with("rack-") || op == "activate")).then(|| {
+            if op == "rack-map" {
+                self.authority
+                    .message("rack-map-preview", msg.argument.clone(), None, false)
+            } else {
+                self.authority.message("rack-preview", None, None, false)
+            }
+        });
         let result = self.authority.message("result", Some(token), None, false);
         let (tx, rx) = mpsc::sync_channel(1);
         self.request = Some(rx);
@@ -210,17 +243,21 @@ impl Attachment {
             let run = || {
                 if let Some(preview) = review {
                     let mut matches = false;
+                    let mut reason = None;
                     let code = ipc::exchange(preview, |r| {
+                        reason = r["message"].as_str().map(str::to_owned);
                         matches = r["expect"].as_str() == msg.expect.as_deref();
                         Ok(())
                     })?;
                     if code > 1 || !matches {
-                        return Err("Session changed · review the operation again".into());
+                        return Err(reason.unwrap_or_else(|| {
+                            "Session changed · review the operation again".into()
+                        }));
                     }
                 }
                 if matches!(
                     msg.op.as_str(),
-                    "rack-adjust" | "rack-commit" | "rack-cancel"
+                    "rack-adjust" | "rack-commit" | "rack-cancel" | "rack-map"
                 ) {
                     // Parameter transactions complete synchronously on the manager.
                     // Retain only an accepted adjustment socket, never block paint.
@@ -251,6 +288,7 @@ impl Attachment {
                         v["message"].as_str().unwrap_or("Parameter refused").into()
                     } else {
                         match msg.op.as_str() {
+                            "rack-map" => "Output map saved · audio application unavailable",
                             "rack-adjust" => "Temporary target accepted",
                             "rack-cancel" => "Temporary target cancelled",
                             _ => "Target saved · audio application unavailable",

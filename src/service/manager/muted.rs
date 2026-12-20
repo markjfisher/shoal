@@ -27,6 +27,7 @@ pub(super) struct Supervisor {
     workers: HashMap<Id, Worker>,
     failures: HashMap<Id, String>,
     reviewed: Option<String>,
+    pub(super) map_review: Option<(String, session::racks::MapEdit)>,
 }
 
 fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
@@ -118,6 +119,7 @@ impl Supervisor {
             workers: HashMap::new(),
             failures: HashMap::new(),
             reviewed: None,
+            map_review: None,
         })
     }
     pub fn report(&self, s: &Session, v: &mut Value) {
@@ -722,33 +724,13 @@ impl Manager {
             .flatten()
             .find(|d| d.plan.id == id)
             .ok_or("Unknown rack")?;
-        let g = self.view.graph.as_deref().ok_or("Missing graph")?;
-        let index = self.proofs().index(base, g);
         let running = sup.workers.get(&id);
-        if let Some(w) = running {
-            index
-                .unique(&session::Selector::Rack { id })
-                .map_err(|_| "Wait for a verified binding")?;
-            if temporary && w.adjustment.is_some() {
-                return Err("Temporary target already held".into());
-            }
-        } else if temporary
-            || sup.failures.contains_key(&id)
-            || sup.held.contains(&id)
-            || !named(g, &name(&base.uuid, id)).is_empty()
-        {
-            return Err("Requires a verified worker or a clean stopped definition".into());
-        }
         change.apply(
             &mut d.plan,
             temporary,
             running.and_then(|w| w.adjustment.as_ref()),
         )?;
-        self.preflight(&draft)?;
-        let risks = session::resolve::rack_feedback(&draft, g, &index);
-        if !risks.is_empty() {
-            return Err(risks.join(" / "));
-        }
+        self.validate_paths(&draft, id, temporary, false)?;
         if temporary {
             if sup
                 .workers
@@ -776,5 +758,69 @@ impl Manager {
             "Unchanged · temporary target cleared"
         }
         .into())
+    }
+
+    fn validate_paths(&self, draft: &Session, id: Id, temporary: bool, map: bool) -> Result<()> {
+        let sup = self.muted.as_ref().unwrap();
+        let base = &self.editor.base;
+        let g = self.view.graph.as_deref().ok_or("Missing graph")?;
+        let index = self.proofs().index(base, g);
+        let running = sup.workers.get(&id);
+        if let Some(w) = running {
+            index
+                .unique(&session::Selector::Rack { id })
+                .map_err(|_| "Wait for a verified binding")?;
+            if (temporary || map) && w.adjustment.is_some() {
+                return Err("Temporary target already held".into());
+            }
+        } else if temporary
+            || sup.failures.contains_key(&id)
+            || sup.held.contains(&id)
+            || !named(g, &name(&base.uuid, id)).is_empty()
+        {
+            return Err("Requires a verified worker or a clean stopped definition".into());
+        }
+        self.preflight(draft)?;
+        let risks = session::resolve::rack_feedback(draft, g, &index);
+        if !risks.is_empty() {
+            return Err(risks.join(" / "));
+        }
+
+        Ok(())
+    }
+    pub(super) fn map_draft(&self, edit: &session::racks::MapEdit) -> Result<Session> {
+        let sup = self.muted.as_ref().ok_or("Require private fixture")?;
+        if !sup.routing
+            || !self.live()
+            || self.verified != sup.pid
+            || self.view.generation != self.connected
+            || self.fault.is_some()
+        {
+            return Err("Require verified private edit manager".into());
+        }
+        socket(&self.remote, sup.pid)?;
+        let mut draft = self.editor.base.clone();
+        let d = draft
+            .racks
+            .iter_mut()
+            .flatten()
+            .find(|d| d.plan.id == edit.rack)
+            .ok_or("Unknown rack")?;
+        d.plan = edit.propose(&d.plan)?;
+        self.validate_paths(&draft, edit.rack, false, true)?;
+        Ok(draft)
+    }
+    pub(super) fn map_edit(&mut self, msg: &Message) -> Result<String> {
+        let edit = serde_json::from_str(msg.argument.as_deref().ok_or("Missing map")?)
+            .map_err(|e| e.to_string())?;
+        let Some((token, review)) = &self.muted.as_ref().unwrap().map_review else {
+            return Err("Review map first".into());
+        };
+        if Some(token) != msg.expect.as_ref() || review != &edit {
+            return Err("Map changed · review again".into());
+        }
+        let draft = self.map_draft(&edit)?;
+        self.publish_plan(&draft)?;
+        Ok("Output map saved · audio application unavailable".into())
     }
 }

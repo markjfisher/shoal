@@ -1,5 +1,6 @@
 //! Saved rack plan and proposed parameter targets. No renderer or link authority.
 mod controls;
+mod mapping;
 use super::{
     canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
     managed::State,
