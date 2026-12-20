@@ -1,12 +1,12 @@
 # M3 Slice D · Attached rack controls and live acceptance
 
-**Approved · 20 December 2026 · [D1 evidence](../reports/M3-D1.md) accepted after Hyprland review · [D2 evidence](../reports/M3-D2.md) awaiting owner review**
+**Approved · 20 December 2026 · [D1 evidence](../reports/M3-D1.md) accepted after Hyprland review · [D2 evidence](../reports/M3-D2.md) functionally accepted**
 
 R04, R08–10, R13 with R01–03 and R12 safeguards. [Original D criteria](M3.md#d--attached-controls-and-continuous-processing--r04-r0810-r13), [signal and parameter contracts](M3.md#signal-contract) and [live gates](M3-C.md#live-acceptance-held-separately) remain binding. This plan changes delivery order and separates the evidence. Stop for owner review after each checkpoint.
 
 ## Delivery sequence
 
-Deliver the rack inspector, editing and managed patching against genuine private workers with enforced silence. Prove the control path separately using deterministic offline rendering. Hold native non-silent application and continuity for a separate decision. **Only D1 is authorised.** No dependency on upstream feedback for D1–D4.
+Deliver the rack inspector, editing and managed patching against genuine private workers with enforced silence. Prove the control path separately using deterministic offline rendering. Hold native non-silent application and continuity for a separate decision. **D1 and D2 complete. [D3 workspace proposal](M3-D3.md) awaiting review before implementation.** No dependency on upstream feedback for D1–D4.
 
 | Checkpoint | Evidence sufficient for this checkpoint | Still unproven |
 | --- | --- | --- |
