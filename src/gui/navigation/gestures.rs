@@ -254,6 +254,7 @@ impl Navigation {
     }
     fn release(&mut self, ui: &Ui, g: &Graph, pos: Pos2) {
         self.motion(pos);
+        let previous = self.last_click.take();
         let p = self.press.take().unwrap();
         self.ws.release();
         if self.marquee.take().is_some() {
@@ -303,6 +304,22 @@ impl Navigation {
                 toggle,
             );
         } else if let Some(t) = hit {
+            if t.port.is_none()
+                && p.mods.is_none()
+                && p.button == PointerButton::Primary
+                && let Some(id) = self.rack_key(t.node)
+            {
+                if previous == Some(t.node)
+                    && ui.input(|i| {
+                        i.pointer.button_double_clicked(p.button)
+                            || i.pointer.button_triple_clicked(p.button)
+                    })
+                {
+                    self.enter_rack(ui.ctx(), id);
+                    return;
+                }
+                self.last_click = Some(t.node);
+            }
             self.ws.select(t, toggle && t.port.is_none());
             if !toggle || t.port.is_some() {
                 let opening = !self.inspector && !self.search;
@@ -328,7 +345,7 @@ impl Navigation {
             self.cancel_press();
         }
         for event in ui.input(|i| i.events.clone()) {
-            if self.menu.is_some() || self.patch.busy() {
+            if self.mixer.is_some() || self.menu.is_some() || self.patch.busy() {
                 break;
             }
             match event {

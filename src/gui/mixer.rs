@@ -1,0 +1,536 @@
+//! A read-only view of the saved rack plan. No renderer or link authority.
+use super::{
+    canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
+    managed::State,
+    navigation::Navigation,
+    patchbay::Patchbay,
+};
+use crate::{
+    feed::{Phase, View},
+    model::Token,
+};
+use eframe::egui::*;
+use shoal::dsp::{Id as KeyId, Rack, Send, Stage};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "gui-qa", derive(serde::Serialize))]
+pub(super) enum Focus {
+    Source(KeyId),
+    Cell(KeyId, KeyId),
+    Output(KeyId),
+}
+
+pub struct Page {
+    pub id: KeyId,
+    snapshot: Arc<State>,
+    pub(super) focus: Option<Focus>,
+}
+
+impl Navigation {
+    pub fn rack_key(&self, node: Token) -> Option<KeyId> {
+        Some(self.patch.rack_state()?.racks.as_ref()?.worker(node)?.id)
+    }
+    pub fn enter_rack(&mut self, ctx: &Context, id: KeyId) {
+        if let Some(snapshot) = self.patch.managed.as_mut().and_then(|a| {
+            a.open = false;
+            a.state.clone()
+        }) {
+            self.mixer = Some(Page {
+                id,
+                snapshot,
+                focus: None,
+            });
+            self.hover = None;
+            self.patch.hovered = None;
+            ctx.request_repaint();
+        }
+    }
+    pub fn show_mixer(&mut self, ui: &mut Ui, v: &View) {
+        let mut page = self.mixer.take().unwrap();
+        let current = matches!(v.phase, Phase::Live);
+        if current && let Some(s) = self.patch.managed.as_ref().and_then(|a| a.state.clone()) {
+            page.snapshot = s;
+        }
+        let id = page.id;
+        let patch = &mut self.patch;
+        let state = &page.snapshot;
+        let Some((i, d)) = state
+            .doc
+            .racks
+            .iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, d)| d.plan.id == id)
+        else {
+            patch.warn(ui.ctx(), "Rack removed · returned to system graph".into());
+            self.rack_detail = None;
+            self.rack_list = true;
+            ui.ctx().request_repaint();
+            return;
+        };
+        let worker = &state.racks.as_ref().unwrap().workers[i];
+        let plan = &d.plan;
+        let area = ui.max_rect();
+        let p = ui.painter();
+        p.rect_filled(area, 0, BG);
+        let top = area.with_max_y(area.top() + 62.);
+        p.rect_filled(top, 0, PANEL);
+        mark(p, top.left_center() + vec2(22., 0.));
+        let mut back = false;
+        let mut bar = ui.new_child(
+            UiBuilder::new()
+                .max_rect(top.shrink2(vec2(65., 8.)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        bar.spacing_mut().button_padding = vec2(12., 8.);
+        bar.label(RichText::new("Shoal").size(23.).color(TEXT));
+        bar.separator();
+        back |= patch.clicked(
+            bar.button(RichText::new("‹  System graph").color(MINT))
+                .on_hover_text("Return to the patchbay   Esc"),
+            "back_graph",
+        );
+        bar.label("/");
+        let title = bar.available_rect_before_wrap().shrink2(vec2(6., 0.));
+        bar.painter()
+            .with_clip_rect(title.with_max_x(title.right() - 180.))
+            .text(
+                title.left_center(),
+                Align2::LEFT_CENTER,
+                &d.name,
+                FontId::proportional(18.),
+                TEXT,
+            );
+        bar.painter().text(
+            title.right_center(),
+            Align2::RIGHT_CENTER,
+            "Safety mute · silent",
+            FontId::proportional(16.),
+            GOLD,
+        );
+        back |= !patch.busy()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(Key::Escape));
+        let body = area.with_min_y(top.bottom());
+        let side = body.with_min_x(body.right() - (body.width() * 0.26).clamp(236., 414.));
+        ui.painter().rect_filled(side, 0, PANEL);
+        let mut main = pane(ui, body.with_max_x(side.left()).shrink(22.), "processing");
+        main.style_mut().override_font_id = Some(FontId::proportional(16.));
+        let mut inspector = pane(ui, side.shrink(20.), "parameter");
+        inspector.style_mut().override_font_id = Some(FontId::proportional(16.));
+        if !current {
+            main.colored_label(
+                Color32::LIGHT_RED,
+                "Stale snapshot · return to System graph for connection status",
+            );
+        }
+        main.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Mixer").size(27.).strong());
+            ui.colored_label(
+                DIM,
+                format!(
+                    "{} inputs   /   {} outputs",
+                    plan.inputs.len(),
+                    plan.outputs.len()
+                ),
+            );
+            if current
+                && patch.enabled
+                && patch.clicked(
+                    ui.add_enabled(!patch.status.pending, Button::new("External ports…")),
+                    "mixer_ports",
+                )
+            {
+                patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
+            }
+        });
+        main.colored_label(MINT, "Saved processing targets   /   Read only");
+        let sources = Sources::new(plan);
+        if !sources.valid(plan, page.focus) {
+            page.focus = None
+        }
+        let mut focus = page.focus.unwrap_or(Focus::Output(plan.outputs[0].port.id));
+        let before = focus;
+        matrix(&mut main, patch, plan, &sources, &mut focus);
+        outputs(&mut main, patch, plan, &sources, &mut focus);
+        ScrollArea::vertical()
+            .id_salt(("inspect", id))
+            .show(&mut inspector, |ui| {
+                ui.colored_label(DIM, "INSPECTOR");
+                inspect(ui, plan, &sources, focus);
+                ui.separator();
+                ui.colored_label(GOLD, "Safety mute enforced");
+                if current {
+                    ui.label(format!("Worker   /   {}", worker.state));
+                    if let Some(fault) = &worker.fault {
+                        ui.colored_label(Color32::LIGHT_RED, fault);
+                    }
+                } else {
+                    ui.colored_label(Color32::LIGHT_RED, "Worker status unknown");
+                }
+                ui.colored_label(DIM, "Applied values and levels unavailable");
+                ui.collapsing("Rack identity", |ui| {
+                    ui.label(id.to_string());
+                });
+            });
+        if before != focus || back {
+            ui.ctx().request_repaint();
+        }
+        if !back {
+            page.focus = Some(focus);
+            self.mixer = Some(page);
+        }
+    }
+}
+
+fn pane(ui: &mut Ui, area: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Ui {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(id)
+            .max_rect(area)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.set_clip_rect(area.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing = vec2(10., 12.);
+    child.spacing_mut().button_padding = vec2(10., 7.);
+    child.visuals_mut().override_text_color = Some(TEXT);
+    child.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgb(35, 49, 64);
+    child.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(35, 49, 64);
+    child
+}
+
+struct Source {
+    id: KeyId,
+    name: String,
+    color: Color32,
+    gain: String,
+}
+struct Sources(Vec<Source>);
+impl Sources {
+    fn new(r: &Rack) -> Self {
+        let inputs = r.inputs.iter().enumerate().map(|(i, x)| Source {
+            id: x.port.id,
+            name: if r
+                .inputs
+                .iter()
+                .filter(|p| p.port.label == x.port.label)
+                .count()
+                > 1
+            {
+                format!("{} (input {})", x.port.label, i + 1)
+            } else {
+                x.port.label.clone()
+            },
+            color: channel_color(x.port.channel.as_deref()),
+            gain: format!("{} dB", x.gain_db),
+        });
+        let stages = r.stages.iter().enumerate().map(|(i, x)| {
+            let (kind, gain) = match x.stage {
+                Stage::Gain { db, .. } => ("Gain", format!("{db} dB")),
+                Stage::Mix(_) => ("Mix", "Sum".into()),
+            };
+            Source {
+                id: x.id,
+                name: format!("{kind} {}", i + 1),
+                color: TEXT,
+                gain,
+            }
+        });
+        Self(inputs.chain(stages).collect())
+    }
+    fn name(&self, id: KeyId) -> &str {
+        &self
+            .0
+            .iter()
+            .find(|s| s.id == id)
+            .expect("validated source")
+            .name
+    }
+    fn valid(&self, r: &Rack, f: Option<Focus>) -> bool {
+        let src = |id| self.0.iter().any(|s| s.id == id);
+        let out = |id| r.outputs.iter().any(|o| o.port.id == id);
+        match f {
+            Some(Focus::Source(s)) => src(s),
+            Some(Focus::Cell(s, o)) => src(s) && out(o),
+            Some(Focus::Output(o)) => out(o),
+            None => false,
+        }
+    }
+    fn sum(&self, sends: &[Send]) -> String {
+        if sends.is_empty() {
+            return "Silence · unmapped".into();
+        }
+        sends
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let sign = if s.coefficient < 0. {
+                    "− "
+                } else if i > 0 {
+                    "+ "
+                } else {
+                    ""
+                };
+                format!("{sign}{} × {}", self.name(s.source), s.coefficient.abs())
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    }
+}
+fn destination(r: &Rack, index: usize) -> String {
+    let label = &r.outputs[index].port.label;
+    if r.outputs.iter().filter(|o| o.port.label == *label).count() > 1 {
+        format!("{label} (output {})", index + 1)
+    } else {
+        label.clone()
+    }
+}
+
+fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
+    let key = match focus {
+        Focus::Source(id) => {
+            ui.heading(s.name(id));
+            if let Some(input) = r.inputs.iter().find(|x| x.port.id == id) {
+                ui.label(format!("Input gain   {} dB", input.gain_db));
+                ui.label(format!(
+                    "Channel   {}",
+                    input.port.channel.as_deref().unwrap_or("None")
+                ));
+            } else if let Some(p) = r.stages.iter().find(|p| p.id == id) {
+                ui.colored_label(MINT, "Built-in stage");
+                match &p.stage {
+                    Stage::Gain { source, db } => {
+                        ui.label(format!("{}   /   {db} dB", s.name(*source)))
+                    }
+                    Stage::Mix(sends) => ui.label(s.sum(sends)),
+                };
+            }
+            id
+        }
+        Focus::Cell(src, id) => {
+            let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
+            ui.heading(s.name(src));
+            ui.label(format!(
+                "To   /   {}",
+                destination(r, r.outputs.iter().position(|x| x.port.id == id).unwrap())
+            ));
+            if let Some(send) = o.sends.iter().find(|v| v.source == src) {
+                ui.label(format!("Signed send    {:+}", send.coefficient));
+            } else {
+                ui.colored_label(DIM, "No send");
+            }
+            ui.label("Source identity");
+            ui.small(src.to_string());
+            id
+        }
+        Focus::Output(id) => {
+            let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
+            ui.heading(destination(
+                r,
+                r.outputs.iter().position(|x| x.port.id == id).unwrap(),
+            ));
+            ui.colored_label(DIM, "Output");
+            ui.colored_label(MINT, "Wet sum");
+            ui.label(s.sum(&o.sends));
+            ui.label(format!("Trim   {} dB", o.trim_db));
+            ui.label(format!(
+                "Dry source   {}",
+                o.dry_input.map(|k| s.name(k)).unwrap_or("Silence")
+            ));
+            ui.label(if o.bypass {
+                "Bypass on · skips gain, sum and trim"
+            } else {
+                "Bypass off"
+            });
+            ui.label(if o.mute {
+                "Mute on"
+            } else {
+                "Mute off · safety mute still applies"
+            });
+            id
+        }
+    };
+    ui.collapsing("Processor identity", |ui| {
+        ui.label(key.to_string());
+    });
+}
+
+fn item(ui: &mut Ui, rect: Rect, label: &str, color: Color32, selected: bool) -> Response {
+    ui.put(
+        rect.shrink2(vec2(5., 6.)),
+        Button::new(RichText::new(label).size(16.).color(color))
+            .truncate()
+            .selected(selected),
+    )
+    .on_hover_text(label)
+}
+fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
+    let row = if s.0.len() <= 6 { 72. } else { 54. };
+    let height =
+        (row * (s.0.len() as f32 + 1.) + 24.).min((ui.available_height() * 0.60).max(128.));
+    let area = ui.allocate_space(vec2(ui.available_width(), height)).1;
+    ui.painter().rect_filled(area, 9, PANEL);
+    let area = area.shrink(10.);
+    let left = (area.width() * 0.36).clamp(142., 380.);
+    let col = ((area.width() - left) / r.outputs.len() as f32).max(172.);
+    let body = area
+        .with_min_x(area.left() + left)
+        .with_min_y(area.top() + row);
+    let mut grid = pane(ui, body, "cells");
+    let mut target = None;
+    if !patch.busy() && !ui.ctx().egui_wants_keyboard_input() {
+        ui.input(|i| {
+            let mut y =
+                s.0.iter()
+                    .position(|v| matches!(*focus,Focus::Cell(k,_)|Focus::Source(k) if k==v.id))
+                    .unwrap_or_default();
+            let mut x = r
+                .outputs
+                .iter()
+                .position(|o| matches!(*focus,Focus::Cell(_,k)|Focus::Output(k) if k==o.port.id))
+                .unwrap_or_default();
+            if i.key_pressed(Key::End) {
+                y = s.0.len() - 1;
+                x = r.outputs.len() - 1
+            } else if i.key_pressed(Key::Home) {
+                x = 0;
+                y = 0
+            } else if i.key_pressed(Key::ArrowUp) {
+                y = y.saturating_sub(1)
+            } else if i.key_pressed(Key::ArrowDown) {
+                y = (y + 1).min(s.0.len() - 1)
+            } else if i.key_pressed(Key::ArrowLeft) {
+                x = x.saturating_sub(1)
+            } else if i.key_pressed(Key::ArrowRight) {
+                x = (x + 1).min(r.outputs.len() - 1)
+            } else {
+                return;
+            }
+            *focus = Focus::Cell(s.0[y].id, r.outputs[x].port.id);
+            target = Some(vec2(x as f32 * col, y as f32 * row));
+        });
+    }
+    let mut scroll = ScrollArea::both().id_salt(r.id).auto_shrink([false, false]);
+    if let Some(offset) = target {
+        scroll = scroll.scroll_offset(offset);
+    }
+    let mut offset = Vec2::ZERO;
+    scroll.show_viewport(&mut grid, |ui, visible| {
+        offset = visible.min.to_vec2();
+        let origin = ui.min_rect().min;
+        ui.set_min_size(vec2(col * r.outputs.len() as f32, row * s.0.len() as f32));
+        for (j, out) in r.outputs.iter().enumerate() {
+            let x = col * j as f32;
+            if x + col < visible.left() || x > visible.right() {
+                continue;
+            }
+            for (i, source) in s.0.iter().enumerate() {
+                let y = row * i as f32;
+                if y + row < visible.top() || y > visible.bottom() {
+                    continue;
+                }
+                let rect = Rect::from_min_size(origin + vec2(x, y), vec2(col, row));
+                let cell = Focus::Cell(source.id, out.port.id);
+                let send = out.sends.iter().find(|v| v.source == source.id);
+                let label = send
+                    .map(|v| format!("{:+}", v.coefficient))
+                    .unwrap_or("—".into());
+                if item(
+                    ui,
+                    rect,
+                    &label,
+                    if send.is_some() { TEXT } else { DIM },
+                    *focus == cell,
+                )
+                .clicked()
+                {
+                    *focus = cell;
+                }
+            }
+        }
+    });
+
+    let mut header = pane(
+        ui,
+        area.with_min_x(body.left()).with_max_y(body.top()),
+        "outputs",
+    );
+    for (j, out) in r.outputs.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            header.clip_rect().min + vec2(col * j as f32 - offset.x, 0.),
+            vec2(col, row),
+        );
+        let key = Focus::Output(out.port.id);
+        if rect.intersects(header.clip_rect())
+            && item(
+                &mut header,
+                rect,
+                &format!("To   /   {}", destination(r, j)),
+                channel_color(out.port.channel.as_deref()),
+                *focus == key,
+            )
+            .clicked()
+        {
+            *focus = key
+        }
+    }
+    ui.painter().text(
+        area.left_top() + vec2(10., row / 2.),
+        Align2::LEFT_CENTER,
+        "SOURCE   /   GAIN",
+        FontId::proportional(13.),
+        DIM,
+    );
+    let mut labels = pane(
+        ui,
+        area.with_max_x(body.left()).with_min_y(body.top()),
+        "inputs",
+    );
+    for (i, src) in s.0.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            labels.clip_rect().min + vec2(0., row * i as f32 - offset.y),
+            vec2(left, row),
+        );
+        let key = Focus::Source(src.id);
+        if rect.intersects(labels.clip_rect())
+            && patch.clicked(
+                item(
+                    &mut labels,
+                    rect,
+                    &format!("{}    /    {}", src.name, src.gain),
+                    src.color,
+                    *focus == key,
+                ),
+                &format!("source{i}"),
+            )
+        {
+            *focus = key;
+        }
+    }
+}
+fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
+    ui.colored_label(DIM, "OUTPUTS    /    Ordered wet sums");
+    let scroll = ScrollArea::vertical().id_salt(("sums", r.id));
+    scroll.show(ui, |ui| {
+        for (i, out) in r.outputs.iter().enumerate() {
+            let key = Focus::Output(out.port.id);
+            let mode = if out.bypass { "Dry" } else { "Wet" };
+            let mute = if out.mute { "Muted" } else { "Mute off" };
+            let rect = ui.allocate_space(vec2(ui.available_width(), 68.)).1;
+            if !ui.is_rect_visible(rect) { continue; }
+            ui.painter().rect_filled(rect, 7, PANEL);
+            let name = rect.with_max_x(rect.left() + (rect.width() * 0.25).min(256.));
+            let color = channel_color(out.port.channel.as_deref());
+            let button = item(ui, name, &destination(r, i), color, key == *focus);
+            if patch.clicked(button, &format!("output{i}")) { *focus = key; }
+            let mut line = pane(ui, rect.with_min_x(name.right()+8.).shrink(7.), ("sum", i));
+            line.spacing_mut().item_spacing.y = 3.;
+            let sum=s.sum(&out.sends);
+            line.add(Label::new(&sum).truncate()).on_hover_text(&sum);
+            let status = format!("Trim  {} dB   ·   {mode}   ·   {mute}", out.trim_db);
+            line.add(Label::new(RichText::new(status).color(DIM)).truncate());
+        }
+        ui.colored_label(DIM,"—   No send      /      Arrow keys inspect sends      /      Home and End jump to the first and last cells");
+    });
+}

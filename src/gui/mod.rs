@@ -1,6 +1,7 @@
 mod boundary;
 mod canvas;
 mod managed;
+mod mixer;
 mod navigation;
 mod patchbay;
 #[cfg(feature = "gui-qa")]
@@ -109,8 +110,14 @@ impl eframe::App for App {
         self.nav
             .patch
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
-        let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav, &mut self.library);
-        self.nav.routes(ui.ctx(), &self.view);
+        let retry = if self.nav.mixer.is_some() {
+            self.nav.show_mixer(ui, &self.view);
+            false
+        } else {
+            let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav, &mut self.library);
+            self.nav.routes(ui.ctx(), &self.view);
+            retry
+        };
         if let Some(g) = self.view.graph.as_deref() {
             self.nav.patch.boundary_dialog(ui.ctx(), g);
         }
@@ -123,6 +130,7 @@ impl eframe::App for App {
             d.painted(ui, &self.view, &self.nav, &self.library);
         }
         if matches!(self.view.phase, Phase::Disconnected(_))
+            && self.nav.mixer.is_none()
             && !self.nav.patch.busy()
             && !self.library.visible()
             && (retry || ui.input(|i| i.key_pressed(Key::R)))

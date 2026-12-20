@@ -239,7 +239,20 @@ impl Navigation {
         }
         if let Some(Member::Node(k)) = set.primary() {
             let c = g.cards.iter().find(|c| c.node.key == k).unwrap();
-            ui.label(format!("{} #{}", friendly(g, c), k.id));
+            ui.label(format!(
+                "{} #{}",
+                self.patch
+                    .rack_name(k)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| friendly(g, c)),
+                k.id
+            ));
+            if let Some(id) = self.rack_key(k)
+                && self.patch.clicked(ui.button("Open rack"), "menu_open")
+            {
+                self.enter_rack(ui.ctx(), id);
+                return false;
+            }
         }
         if ui.button("Inspect primary").clicked() {
             self.ws.port = None;

@@ -57,6 +57,15 @@ impl Navigation {
         };
         let Some(racks) = &state.racks else { return };
         let defs = state.doc.racks.as_deref().unwrap();
+        if let Some(id) = self.patch.created {
+            if defs.iter().any(|d| d.plan.id == id) {
+                self.rack_list = false;
+                self.rack_detail = Some(id);
+                self.patch.created = None;
+            } else if !self.patch.status.pending {
+                self.patch.created = None;
+            }
+        }
         let mut jump = None;
         ScrollArea::vertical()
             .id_salt(("racks", self.rack_detail))
@@ -85,14 +94,22 @@ impl Navigation {
                     heading(ui, "SESSION RACKS");
                     for (i, (w, d)) in racks.workers.iter().zip(defs).enumerate() {
                         let (label, color) = status(w);
-                        let button = Button::new(RichText::new(&d.name).size(16.).color(TEXT))
-                            .min_size(vec2(ui.available_width(), 38.))
-                            .wrap();
-                        if self.patch.clicked(ui.add(button), &format!("rack{i}")) {
-                            self.rack_detail = Some(w.id);
-                            self.rack_list = false;
-                            jump = w.binding.as_ref().map(|b| Target::node(b.node));
-                        }
+                        ui.horizontal(|ui| {
+                            let button = Button::new(RichText::new(&d.name).size(16.).color(TEXT))
+                                .min_size(vec2((ui.available_width() - 110.).max(70.), 38.))
+                                .wrap();
+                            if self.patch.clicked(ui.add(button), &format!("rack{i}")) {
+                                self.rack_detail = Some(w.id);
+                                self.rack_list = false;
+                                jump = w.binding.as_ref().map(|b| Target::node(b.node));
+                            }
+                            if self
+                                .patch
+                                .clicked(ui.button("Open rack"), &format!("open_rack{i}"))
+                            {
+                                self.enter_rack(ui.ctx(), d.plan.id);
+                            }
+                        });
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(color, label);
                             ui.colored_label(DIM, shape(d));
@@ -183,6 +200,9 @@ impl Navigation {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(color, state);
             ui.label(shape(d));
+            if self.patch.clicked(ui.button("Open rack"), "inspect_open") {
+                self.enter_rack(ui.ctx(), d.plan.id);
+            }
             if let Some(b) = live
                 && ui.button("Centre node").clicked()
             {

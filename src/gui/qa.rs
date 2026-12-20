@@ -94,9 +94,8 @@ impl Driver {
             "ctrl" => Modifiers::CTRL,
             "subtract" => Modifiers::CTRL | Modifiers::SHIFT,
             "add" | "unadd" => Modifiers::SHIFT,
-            "save" | "new" | "open" | "import" | "export" | "all" | "find" | "undo" | "redo" => {
-                Modifiers::COMMAND
-            }
+            "larger" | "save" | "new" | "open" | "import" | "export" | "all" | "find" | "undo"
+            | "redo" => Modifiers::COMMAND,
             _ => Modifiers::NONE,
         };
         let events = &mut input.events;
@@ -138,6 +137,8 @@ impl Driver {
             _ => {
                 let key = match action {
                     "delete" | "hold_delete" => Key::Delete,
+                    "last_cell" => Key::End,
+                    "larger" => Key::Plus,
                     "save" => Key::S,
                     "new" => Key::N,
                     "open" => Key::O,
@@ -234,7 +235,7 @@ impl Driver {
         let Some(graph) = &view.graph else { return };
         let ws = &nav.ws;
         let mut data = serde_json::json!({
-            "session":library.state(),"disabled":nav.patch.disabled,"seq":self.sequence,"generation":view.generation,"revision":view.revision,
+            "mixer_focus":nav.mixer.as_ref().and_then(|p|p.focus),"scale":ui.ctx().zoom_factor(),"workspace":nav.mixer.as_ref().map(|p|p.id),"session":library.state(),"disabled":nav.patch.disabled,"seq":self.sequence,"generation":view.generation,"revision":view.revision,
             "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
             "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
             "selected":ws.selected.nodes().map(|k|k.id).collect::<Vec<_>>(),

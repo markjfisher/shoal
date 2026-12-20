@@ -17,6 +17,8 @@ use menu::Menu;
 
 #[derive(Default)]
 pub struct Navigation {
+    pub mixer: Option<super::mixer::Page>,
+    last_click: Option<Token>,
     pub patch: super::patchbay::Patchbay,
     pub ws: Workspace,
     #[cfg(feature = "gui-qa")]
