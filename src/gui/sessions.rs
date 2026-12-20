@@ -171,6 +171,7 @@ impl Library {
                 draft.revision = next.revision;
                 draft.routes = next.routes.clone();
                 draft.racks.clone_from(&next.racks);
+                draft.chains.clone_from(&next.chains);
                 draft.nodes.retain(|n| {
                     !matches!(n.selector, Selector::Rack { .. })
                         || next.nodes.iter().any(|b| b.selector == n.selector)

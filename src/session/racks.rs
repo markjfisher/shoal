@@ -105,7 +105,7 @@ impl Session {
 
     pub fn upgraded(&self) -> Result<Self> {
         let mut next = self.clone();
-        next.schema = 2;
+        next.schema = next.schema.max(2);
         next.racks.get_or_insert_default();
         next.encode()?;
         Ok(next)
@@ -189,6 +189,20 @@ pub fn describe(s: &Session) -> Vec<String> {
                 p.channel.as_deref().unwrap_or("no channel label")
             ))
         }
+        if let Some(chain) = s.chains.iter().flatten().find(|c| c.rack == r.id) {
+            for (n, i) in chain.processors.iter().enumerate() {
+                lines.push(format!(
+                    "  Wet {} · LADSPA {} {} · instance {} · {} to {} · saved {}",
+                    n + 1,
+                    i.plugin.uid,
+                    i.plugin.label,
+                    i.id,
+                    serde_json::json!(i.inputs),
+                    serde_json::json!(i.outputs),
+                    serde_json::json!(i.controls)
+                ));
+            }
+        }
         for input in &r.inputs {
             lines.push(format!("  {} · gain {} dB", input.port.id, input.gain_db));
         }
@@ -258,8 +272,12 @@ fn boundary(r: &Rack) -> Vec<(Id, bool, &Option<String>)> {
 }
 
 pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
-    if old.schema != 2 || new.schema != 2 || old.uuid != new.uuid || old.revision != new.revision {
-        return Err("Expected two schema 2 documents with the same identity and revision".into());
+    if old.schema < 2
+        || new.schema != old.schema
+        || old.uuid != new.uuid
+        || old.revision != new.revision
+    {
+        return Err("Expected two rack documents with the same identity and revision".into());
     }
     let mut lines = preview(new);
     let mut next = new
@@ -381,6 +399,9 @@ pub(crate) fn configure(
         propose(&mut draft, at, d);
     } else {
         defs.remove(at.ok_or("Unknown rack")?);
+        if let Some(c) = &mut draft.chains {
+            c.retain(|x| x.rack != id);
+        }
         draft.nodes.retain(|n| n.selector != Selector::Rack { id });
     }
     diff(base, &draft)?;

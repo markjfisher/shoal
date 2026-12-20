@@ -34,11 +34,41 @@ fn run() -> Result<(), String> {
     }
     #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
+        #[cfg(feature = "studio")]
+        [op, name, rest @ ..]
+            if op == "--preview-studio" && rest.is_empty()
+                || op == "--upgrade-studio" && rest.len() == 2 =>
+        {
+            let path = session::store::session_path(name)?;
+            let s = session::store::load(&path)?;
+            if s.schema != 2 {
+                return Err("Expected schema 2".into());
+            }
+            if rest.is_empty() {
+                println!(
+                    "Schema 2 to 3 · add empty processor chains · offline studio only · preserve previous document"
+                );
+                println!("--upgrade-studio {name} {} {}", s.uuid, s.revision);
+            } else {
+                if rest[0] != s.uuid || rest[1] != s.revision.to_string() {
+                    return Err("Stale upgrade · preview again".into());
+                }
+                let mut draft = s.clone();
+                draft.schema = 3;
+                draft.chains = Some(vec![]);
+                let mut editor = session::store::Editor::open(path, s)?;
+                if editor.interrupted()? {
+                    return Err("Review recovery first".into());
+                }
+                editor.stage(&draft)?;
+            }
+            return Ok(());
+        }
         [op, name] if op == "--preview-upgrade" => {
             let s = session::store::load(&session::store::session_path(name)?)?;
             s.upgraded()?;
-            if s.schema == 2 {
-                println!("Already schema 2 · no changes");
+            if s.schema >= 2 {
+                println!("Already schema {} · no changes", s.schema);
             } else {
                 let revision = s.revision.checked_add(1).ok_or("Revision exhausted")?;
                 println!(
@@ -58,8 +88,8 @@ fn run() -> Result<(), String> {
             if id != &base.uuid || rev != &base.revision.to_string() {
                 return Err("Stale upgrade · preview again".into());
             }
-            if base.schema == 2 {
-                println!("Already schema 2 · no changes");
+            if base.schema >= 2 {
+                println!("Already schema {} · no changes", base.schema);
                 return Ok(());
             }
             let mut editor = session::store::Editor::open(path, base)?;

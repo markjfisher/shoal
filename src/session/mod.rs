@@ -139,6 +139,12 @@ pub struct Session {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "chains"
+    )]
+    pub chains: Option<Vec<shoal::plugins::Chain>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "racks::collection"
     )]
     pub racks: Option<Vec<racks::Definition>>,
@@ -148,11 +154,17 @@ pub struct Session {
     pub routes: Vec<Route>,
     pub bookmarks: Vec<Bookmark>,
 }
+fn chains<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<shoal::plugins::Chain>>, D::Error> {
+    Vec::deserialize(d).map(Some)
+}
 impl Session {
     pub fn new() -> Result<Self> {
         Ok(Self {
             schema: 1,
             racks: None,
+            chains: None,
             uuid: uuid()?,
             revision: 0,
             nodes: vec![],
@@ -161,7 +173,10 @@ impl Session {
         })
     }
     pub fn validate(&self) -> Result<()> {
-        if !matches!((self.schema, &self.racks), (1, None) | (2, Some(_))) {
+        if !matches!(
+            (self.schema, &self.racks, &self.chains),
+            (1, None, None) | (2, Some(_), None) | (3, Some(_), Some(_))
+        ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
                 self.schema
@@ -221,6 +236,33 @@ impl Session {
             }
         }
         racks::validate(self)?;
+        let mut racks_seen = HashSet::new();
+        let mut processors = HashSet::new();
+        for chain in self.chains.iter().flatten() {
+            let plan = &self
+                .racks
+                .iter()
+                .flatten()
+                .find(|d| d.plan.id == chain.rack)
+                .ok_or("Missing processor rack")?
+                .plan;
+            if !racks_seen.insert(chain.rack)
+                || chain.processors.is_empty()
+                || chain.processors.len() > shoal::plugins::MAX_INSTANCES
+            {
+                return Err("Empty, duplicate or oversized chain".into());
+            }
+            for i in &chain.processors {
+                if !processors.insert(i.id)
+                    || plan.id == i.id
+                    || racks::ports(plan).any(|(_, p)| p.id == i.id)
+                    || plan.stages.iter().any(|p| p.id == i.id)
+                {
+                    return Err("Duplicate processor identity".into());
+                }
+                i.validate(plan)?;
+            }
+        }
         let mut names = HashSet::new();
         for b in &self.bookmarks {
             text(&b.name)?;
@@ -258,6 +300,7 @@ impl Session {
             || self.routes != other.routes
             || self.schema != other.schema
             || self.racks != other.racks
+            || self.chains != other.chains
         {
             return false;
         }

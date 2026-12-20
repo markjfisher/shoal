@@ -10,6 +10,10 @@ use rtrb::{Consumer, Producer, PushError};
 use std::sync::{Arc, atomic::Ordering::*};
 
 pub enum Input<'a> {
+    /// Offline processing only. Keep pre-chain audio for metering and
+    /// explicitly requested dry bypass, never as a failure fallback.
+    #[cfg(feature = "studio")]
+    Processed(&'a [f32], &'a [f32]),
     Audio(&'a [f32]),
     Disconnected,
     Missing,
@@ -218,6 +222,8 @@ impl Renderer {
             return Err(Error::InvalidBlock);
         }
         if ins.iter().any(|i| match i {
+            #[cfg(feature = "studio")]
+            Input::Processed(a, b) => a.len() < n || b.len() < n,
             Input::Missing => true,
             Input::Audio(b) => b.len() < n,
             _ => false,
@@ -257,14 +263,17 @@ impl Renderer {
         self.boundary();
         let mut raw = [0.; MAX_PORTS];
         let raw = &mut raw[..ins.len()];
+        #[cfg(feature = "studio")]
+        let mut wet = [0.; MAX_PORTS];
         let mut bad_inputs = 0;
         let mut bad_outputs = 0;
         for frame in 0..n {
             for (i, input) in ins.iter().enumerate() {
-                let x = if let Input::Audio(b) = input {
-                    b[frame]
-                } else {
-                    0.
+                let x = match input {
+                    #[cfg(feature = "studio")]
+                    Input::Processed(b, _) => b[frame],
+                    Input::Audio(b) => b[frame],
+                    _ => 0.,
                 };
                 raw[i] = if x.is_finite() {
                     f64::from(x)
@@ -273,11 +282,26 @@ impl Renderer {
                     0.
                 };
                 self.meter.sample(i, raw[i]);
+                #[cfg(feature = "studio")]
+                {
+                    wet[i] = match input {
+                        Input::Processed(_, b) if b[frame].is_finite() => f64::from(b[frame]),
+                        Input::Processed(_, _) => {
+                            bad_inputs += 1;
+                            0.
+                        }
+                        _ => raw[i],
+                    };
+                }
             }
             self.start.tick();
-            self.active.tick(raw);
+            #[cfg(not(feature = "studio"))]
+            let wet = &*raw;
+            #[cfg(feature = "studio")]
+            let wet = &wet[..raw.len()];
+            self.active.tick(wet);
             if let Some(old) = &mut self.previous {
-                old.tick(raw)
+                old.tick(wet)
             }
             let old_weight = f64::from(self.fade_left.saturating_sub(1)) / f64::from(self.duration);
             for (i, o) in outs.iter_mut().enumerate() {
