@@ -69,24 +69,44 @@ impl Layout {
         Ok(())
     }
     /// Restore each new incarnation once, before placing unmatched newcomers.
+    #[cfg(test)]
     pub fn reconcile(&mut self, g: &Graph, ws: &mut Workspace, size: Point) {
+        self.reconcile_indexed(g, ws, size, Index::new(g))
+    }
+
+    pub fn reconcile_indexed(
+        &mut self,
+        g: &Graph,
+        ws: &mut Workspace,
+        size: Point,
+        index: Index<'_>,
+    ) {
         // Navigation may already have placed arrivals. Place them again only
         // after the saved positions have reserved their world-space bounds.
         if let Some(known) = &self.known {
             ws.positions.retain(|k, _| known.contains(k));
         }
         self.known = Some(g.cards.iter().map(|c| c.node.key).collect());
-        let index = Index::new(g);
+        let racks: HashMap<_, _> = index
+            .eligible()
+            .filter(|(s, _)| matches!(s, Selector::Rack { .. }))
+            .map(|(s, k)| (k, s.clone()))
+            .collect();
         let saved = self.draft.layouts();
         let mut bound = HashMap::new();
         self.blocked = index
             .weak
             .iter()
+            .filter(|(k, _)| !racks.contains_key(k))
             .map(|(k, e)| format!("#{} · {e}", k.id))
             .collect();
         for c in &g.cards {
             let k = c.node.key;
-            let Ok(s) = resolve::candidate(g, c) else {
+            let Ok(s) = racks
+                .get(&k)
+                .cloned()
+                .map_or_else(|| resolve::candidate(g, c), Ok)
+            else {
                 continue;
             };
             if let Err(e) = index.unique(&s) {

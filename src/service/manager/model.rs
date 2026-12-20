@@ -2,7 +2,10 @@
 //! Apply is synchronous on the sole manager thread. A later queued edit must
 //! present a fresh ticket even if the first client has already disconnected.
 use super::*;
-use session::{Node, Selector, racks::Definition};
+use session::{
+    Selector,
+    racks::{Definition, propose},
+};
 use shoal::dsp::{Address, Id, Value as Target};
 
 // At most six watches and four transient sockets. Leave capacity for
@@ -345,20 +348,5 @@ impl Manager {
         }
         w.ack = Some(applied);
         Ok("Saved and acknowledged by model · safety muted".into())
-    }
-}
-
-fn propose(s: &mut Session, index: Option<usize>, d: Definition) {
-    let id = d.plan.id;
-    let defs = s.racks.as_mut().expect("model only accepts schema 2");
-    if let Some(i) = index {
-        defs[i] = d
-    } else {
-        s.nodes.push(Node {
-            key: id.to_string(),
-            selector: Selector::Rack { id },
-            position: None,
-        });
-        defs.push(d);
     }
 }

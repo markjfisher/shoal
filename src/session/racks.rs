@@ -237,6 +237,22 @@ pub fn preview(s: &Session) -> Vec<String> {
     lines
 }
 
+#[cfg(feature = "service")]
+pub(crate) fn propose(s: &mut Session, index: Option<usize>, d: Definition) {
+    let id = d.plan.id;
+    let defs = s.racks.as_mut().expect("model only accepts schema 2");
+    if let Some(i) = index {
+        defs[i] = d
+    } else {
+        s.nodes.push(Node {
+            key: id.to_string(),
+            selector: Selector::Rack { id },
+            position: None,
+        });
+        defs.push(d);
+    }
+}
+
 fn boundary(r: &Rack) -> Vec<(Id, bool, &Option<String>)> {
     ports(r).map(|(out, p)| (p.id, out, &p.channel)).collect()
 }
@@ -310,6 +326,66 @@ pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
         lines.push(format!("Add {id} · muted and unrouted"))
     }
     Ok(lines)
+}
+
+// D2 may re-order surviving ports and change display text, but cannot use a
+// definition edit to send control changes or rewrite a processing stage.
+#[cfg(feature = "service")]
+pub(crate) fn configure(
+    base: &Session,
+    id: Id,
+    replacement: Option<Definition>,
+    create: bool,
+) -> Result<(Session, bool)> {
+    let mut draft = base.clone();
+    let defs = draft.racks.as_mut().ok_or("Upgrade first")?;
+    let at = defs.iter().position(|d| d.plan.id == id);
+    if create == at.is_some() {
+        return Err(if create {
+            "Rack already exists"
+        } else {
+            "Unknown rack"
+        }
+        .into());
+    }
+    let mut disruptive = true;
+    if let Some(d) = replacement {
+        if d.plan.id != id {
+            return Err("Rack identity changed".into());
+        }
+        let old = at.map(|i| &defs[i].plan);
+        if let Some(old) = old {
+            disruptive = boundary(old) != boundary(&d.plan);
+        }
+        if d.plan.stages.as_slice() != old.map_or(&[][..], |r| r.stages.as_slice()) {
+            return Err("Processing stages are outside port configuration".into());
+        }
+        for i in &d.plan.inputs {
+            let gain = old
+                .and_then(|r| r.inputs.iter().find(|x| x.port.id == i.port.id))
+                .map_or(0., |x| x.gain_db);
+            if gain != i.gain_db {
+                return Err("Input gain cannot be changed here".into());
+            }
+        }
+        for o in &d.plan.outputs {
+            let mut allowed = old
+                .and_then(|r| r.outputs.iter().find(|x| x.port.id == o.port.id))
+                .cloned()
+                .unwrap_or_else(|| shoal::dsp::Outlet::muted(o.port.clone()));
+            allowed.port.label.clone_from(&o.port.label);
+            if allowed != *o {
+                return Err("Keep processing unchanged and new outputs muted and unmapped".into());
+            }
+        }
+        propose(&mut draft, at, d);
+    } else {
+        defs.remove(at.ok_or("Unknown rack")?);
+        draft.nodes.retain(|n| n.selector != Selector::Rack { id });
+    }
+    diff(base, &draft)?;
+    draft.validate()?;
+    Ok((draft, disruptive))
 }
 
 #[cfg(test)]

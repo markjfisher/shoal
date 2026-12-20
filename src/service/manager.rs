@@ -939,7 +939,9 @@ impl Manager {
         }
         if self.muted.is_some()
             && (!msg.edit
-                || (!self.fixture_routing() || rack)
+                || (!self.fixture_routing()
+                    || rack
+                        && !matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove"))
                     && !matches!(
                         (msg.op.as_str(), arg),
                         ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
@@ -1018,7 +1020,9 @@ impl Manager {
         } else {
             self.edit(&msg, &ticket)
         };
-        if self.model.is_some()
+        if (self.model.is_some()
+            || self.fixture_routing()
+                && matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove"))
             && self.fault.is_none()
             && let Err(e) = &result
         {

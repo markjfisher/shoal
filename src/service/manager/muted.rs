@@ -385,6 +385,9 @@ impl Worker {
 
 impl Manager {
     pub(super) fn muted_edit(&mut self, msg: &Message) -> Result<String> {
+        if matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove") {
+            return self.configure(msg);
+        }
         let id = msg
             .argument
             .as_ref()
@@ -608,5 +611,59 @@ impl Manager {
         } else {
             plan::rows(s, g, &self.owned)
         }
+    }
+}
+
+impl Manager {
+    fn configure(&mut self, msg: &Message) -> Result<String> {
+        let sup = self.muted.as_ref().unwrap();
+        if !sup.routing || self.verified != sup.pid || self.view.generation != self.connected {
+            return Err("Require verified private edit manager".into());
+        }
+        socket(&self.remote, sup.pid)?;
+        let arg = msg.argument.as_deref().ok_or("Missing definition")?;
+        let (id, d) = if msg.op == "rack-remove" {
+            (
+                serde_json::from_value(json!(arg)).map_err(|_| "Expected rack UUID")?,
+                None,
+            )
+        } else {
+            let d: Definition = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+            (d.plan.id, Some(d))
+        };
+        let base = &self.editor.base;
+        let (draft, disruptive) = session::racks::configure(base, id, d, msg.op == "rack-create")?;
+        let g = self.view.graph.as_deref().ok_or("No snapshot")?;
+        let named_now = !named(g, &name(&base.uuid, id)).is_empty();
+        if disruptive && (sup.workers.contains_key(&id) || named_now) {
+            return Err("Stop the rack and verify the old ports have disappeared first".into());
+        }
+        if !disruptive
+            && (sup.workers.contains_key(&id) || named_now)
+            && self
+                .proofs()
+                .index(base, g)
+                .unique(&session::Selector::Rack { id })
+                .is_err()
+        {
+            return Err("Wait for a verified binding".into());
+        }
+        self.preflight(&draft)?;
+        if let Err(e) = self.editor.stage(&draft) {
+            self.active = false;
+            self.fault = Some(e.clone());
+            return Err(e);
+        }
+        if msg.op == "rack-remove" {
+            let sup = self.muted.as_mut().unwrap();
+            sup.held.remove(&id);
+            sup.failures.remove(&id);
+            if let Err(e) = sup.save_holds(&self.editor) {
+                self.active = false;
+                self.fault = Some(e.clone());
+                return Err(e);
+            }
+        }
+        Ok("Rack configuration saved".into())
     }
 }

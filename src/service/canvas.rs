@@ -123,9 +123,9 @@ pub fn addition(
 
 // Hover validation must never read /proc or allocate permanent identities.
 #[cfg(feature = "gui")]
-pub fn preview(s: &Session, g: &Graph, plan: &Plan, claim: bool) -> Result<()> {
+pub fn preview(s: &Session, g: &Graph, plan: &Plan, claim: bool, index: &Index) -> Result<()> {
     let mut id = 0;
-    prepare(s, g, plan, claim, &Index::new(g), || {
+    prepare(s, g, plan, claim, index, || {
         loop {
             id += 1;
             let key = format!("preview-{id}");
