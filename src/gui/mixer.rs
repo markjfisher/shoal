@@ -1,6 +1,8 @@
 //! Saved rack plan and proposed parameter targets. No renderer or link authority.
 mod controls;
 mod mapping;
+#[cfg(feature = "service-qa")]
+mod meters;
 use super::{
     canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
     managed::State,
@@ -27,6 +29,8 @@ pub struct Page {
     pub id: KeyId,
     snapshot: Arc<State>,
     controls: controls::Editor,
+    #[cfg(feature = "service-qa")]
+    pub(super) offline: Option<meters::Panel>,
     pub(super) focus: Option<Focus>,
 }
 
@@ -41,6 +45,9 @@ impl Navigation {
         }) {
             self.mixer = Some(Page {
                 id,
+                #[cfg(feature = "service-qa")]
+                offline: (snapshot.data["offline_rack"] == id.to_string())
+                    .then(|| meters::Panel::new(ctx, self.patch.managed.as_ref().unwrap())),
                 snapshot,
                 focus: None,
                 controls: Default::default(),
@@ -165,6 +172,10 @@ impl Navigation {
         if !sources.valid(plan, page.focus) {
             page.focus = None
         }
+        #[cfg(feature = "service-qa")]
+        if let Some(panel) = &mut page.offline {
+            panel.show(&mut main, state, worker, plan, current);
+        }
         let mut focus = page.focus.unwrap_or(Focus::Output(plan.outputs[0].port.id));
         let before = focus;
         matrix(&mut main, patch, plan, &sources, &mut focus);
@@ -196,7 +207,7 @@ impl Navigation {
                 } else {
                     ui.colored_label(Color32::LIGHT_RED, "Worker status unknown");
                 }
-                ui.colored_label(DIM, "Applied values and levels unavailable");
+                ui.colored_label(DIM, "Live applied values and levels unavailable");
                 ui.collapsing("Rack identity", |ui| {
                     ui.label(id.to_string());
                 });

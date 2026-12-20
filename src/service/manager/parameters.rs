@@ -85,3 +85,9 @@ impl Manager {
         Ok(true)
     }
 }
+#[cfg(feature = "service-qa")]
+impl Lease {
+    pub(super) fn apply_to(&self, plan: &mut Rack) -> bool {
+        plan.set_target(self.address, self.target, true).is_ok()
+    }
+}

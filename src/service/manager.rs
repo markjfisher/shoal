@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "service-qa")]
+mod lab;
 mod model;
 mod muted;
 mod parameters;
@@ -32,6 +34,8 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    #[cfg(feature = "service-qa")]
+    lab: Option<lab::Lab>,
     muted: Option<muted::Supervisor>,
     model: Option<model::Model>,
     remote: PathBuf,
@@ -109,6 +113,8 @@ pub fn run(
     }
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        #[cfg(feature = "service-qa")]
+        lab: lab::Lab::start(muted.as_ref().is_some_and(|s| s.routing))?,
         muted,
         model: model.map(model::Model::new),
         remote,
@@ -145,6 +151,8 @@ pub fn run(
         listener.accept();
         m.peak = listener.peak;
         m.poll();
+        #[cfg(feature = "service-qa")]
+        m.lab_poll();
         if m.muted.is_some()
             && !m.fixture_routing()
             && matches!(m.view.phase, Phase::Disconnected(_))
@@ -161,6 +169,15 @@ pub fn run(
             listener.requests.try_recv().inspect(|_| stats.0 -= 1)
         };
         if let Ok((msg, reply)) = next {
+            #[cfg(feature = "service-qa")]
+            if msg.op == "offline-watch"
+                && msg.remote == m.remote
+                && msg.session == m.name
+                && let Some(lab) = &mut m.lab
+            {
+                lab.subscribe(reply);
+                continue;
+            }
             let watch = matches!(msg.op.as_str(), "watch" | "canvas");
             let response = m.command(msg, &reply);
             let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
@@ -755,6 +772,10 @@ impl Manager {
         self.remember(ticket, batch.lines.join(" / "), kind);
     }
     fn canvas(&self, mut v: Value) -> Value {
+        #[cfg(feature = "service-qa")]
+        if let Some(lab) = &self.lab {
+            v["offline_rack"] = json!(lab.id);
+        }
         v["document"] = json!(self.editor.base);
         v["projection"] = self
             .view
@@ -871,6 +892,10 @@ impl Manager {
     fn command(&mut self, msg: Message, reply: &Reply) -> Value {
         if msg.remote != self.remote || msg.session != self.name {
             return error(2, "Wrong remote or session");
+        }
+        #[cfg(feature = "service-qa")]
+        if matches!(msg.op.as_str(), "offline" | "offline-test") {
+            return self.lab_command(&msg);
         }
         let arg = msg.argument.as_deref();
         let rack = msg.op.starts_with("rack-");

@@ -9,6 +9,8 @@ mod graph;
 mod gui;
 mod model;
 mod observe;
+#[cfg(feature = "service-qa")]
+mod offline;
 #[cfg(any(feature = "gui", feature = "service"))]
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod patch;
@@ -26,6 +28,10 @@ use std::{env, path::Path, process::ExitCode, time::Duration};
 fn run() -> Result<(), String> {
     const USAGE: &str = "usage: shoal --remote /absolute/socket/path [--watch SECONDS (1..3600)]\nwith gui: --remote PATH --gui [--session NAME [--attach]]\nwith gui or service: --remote PATH --dry-run FILE | --validate FILE | --import FILE NAME | --export NAME FILE\n--preview-upgrade NAME | --upgrade NAME UUID REVISION | --preview-racks FILE [DRAFT]\nwith service: --remote PATH --session NAME serve|status|watch|explain|result|activate|pause|resume|forget|add|stop [ARG] [--expect TOKEN] [--release] [--json]\nprivate fixture: --remote PATH --session NAME serve-muted SERVER_PID [--edit] | rack-map-preview MAP | rack-map MAP --edit --expect TOKEN\ncontrol model: --remote PATH --session NAME serve-model|rack-preview|rack-create|rack-edit|rack-adjust|rack-cancel|rack-commit|rack-stop|rack-restart|rack-recover|rack-remove [ARG] [--edit] [--expect TOKEN] [--json]";
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(feature = "service-qa")]
+    if args == ["--offline-render"] {
+        return offline::run();
+    }
     #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
         [op, name] if op == "--preview-upgrade" => {

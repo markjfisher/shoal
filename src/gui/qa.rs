@@ -253,6 +253,10 @@ impl Driver {
             "query":nav.query,"search":nav.search,
             "links":graph.wires.len(),"ports":graph.cards.iter().map(|c|c.inputs.len()+c.outputs.len()).sum::<usize>(),
         });
+        #[cfg(feature = "service-qa")]
+        if let Some(panel) = nav.mixer.as_ref().and_then(|page| page.offline.as_ref()) {
+            data["offline"] = panel.shown.clone();
+        }
         if let Some(state) = nav.patch.rack_state() {
             let racks = state.racks.as_ref().unwrap();
             let labels = racks

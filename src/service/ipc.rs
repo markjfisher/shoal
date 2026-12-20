@@ -68,7 +68,7 @@ fn verify_uid(peer: u32, own: u32) -> Result<()> {
     }
     Ok(())
 }
-fn read(reader: &mut impl BufRead) -> Result<Vec<u8>> {
+pub(crate) fn read(reader: &mut impl BufRead) -> Result<Vec<u8>> {
     let mut bytes = vec![];
     reader
         .take(FRAME as u64 + 1)
@@ -247,7 +247,10 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
     let mut stream = UnixStream::connect(path(&msg.remote)?)
         .map_err(|e| format!("Service unavailable · {e}"))?;
     peer(&stream)?;
-    let watch = matches!(msg.op.as_str(), "watch" | "canvas" | "rack-adjust");
+    let watch = matches!(
+        msg.op.as_str(),
+        "watch" | "canvas" | "rack-adjust" | "offline-watch"
+    );
     if !watch {
         stream
             .set_read_timeout(Some(Duration::from_secs(6)))
@@ -283,7 +286,10 @@ pub(crate) fn parameter(msg: &Message) -> Result<(Value, UnixStream)> {
 
 pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
     let mut reader = connect(&msg)?;
-    let watch = matches!(msg.op.as_str(), "watch" | "canvas" | "rack-adjust");
+    let watch = matches!(
+        msg.op.as_str(),
+        "watch" | "canvas" | "rack-adjust" | "offline-watch"
+    );
     let mut last = None;
     loop {
         let value: Value =

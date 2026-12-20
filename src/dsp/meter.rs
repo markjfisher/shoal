@@ -3,7 +3,7 @@
 use super::MAX_PORTS;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize)]
 pub struct Levels {
     pub peak: f64,
     pub rms: f64,

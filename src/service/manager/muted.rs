@@ -824,3 +824,12 @@ impl Manager {
         Ok("Output map saved · audio application unavailable".into())
     }
 }
+
+#[cfg(feature = "service-qa")]
+impl Supervisor {
+    pub(super) fn offline_source(&self, id: Id) -> Option<(u64, Option<&Lease>)> {
+        let w = self.workers.get(&id)?;
+        w.binding.as_ref()?;
+        Some((w.generation, w.adjustment.as_ref()))
+    }
+}

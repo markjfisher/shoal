@@ -15,8 +15,16 @@ def stop(signum, frame):
     raise SystemExit(0)
 
 
-def studio(repo, stack, server, root, env, start, run, remote, source):
+def studio(repo, stack, server, root, env, start, run, remote, source, offline):
     gui = repo / "target/release/shoal"
+    if offline:
+        gui = repo / "target/debug/shoal"
+        env["SHOAL_OFFLINE_RACK"] = "c1000000-0000-4000-8000-00000000001e"
+        source = repo / "tests/m3/sessions/studio.json"
+        if not gui.is_file() or not gui.with_name("shoal-muted").is_file():
+            raise SystemExit(
+                "Build the gui,service-qa debug binary and scripts/build-muted-worker --qa first."
+            )
     if not gui.is_file() or not gui.with_name("shoal-muted").is_file():
         raise SystemExit("Build the release GUI and scripts/build-muted-worker first.")
     display = os.environ.get("WAYLAND_DISPLAY")
@@ -52,6 +60,9 @@ def studio(repo, stack, server, root, env, start, run, remote, source):
         if time.monotonic() >= deadline:
             raise SystemExit("No verified private manager")
         time.sleep(0.05)
+    if offline:
+        offline_demo(base + session, env, start, manager, server)
+        return
     print("Private studio ready. Safety mute enforced. This session is disposable.")
     print(
         "Close windows before exiting. Export a saved copy outside", root, "to keep it."
@@ -68,6 +79,48 @@ def studio(repo, stack, server, root, env, start, run, remote, source):
     raise SystemExit("Studio stopped unexpectedly")
 
 
+def offline_demo(manager_args, env, start, manager, server):
+    def call(*args):
+        result = subprocess.run(
+            [*manager_args, *args, "--json"],
+            env=env,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        return json.loads(result.stdout)
+
+    if call("offline").get("source") != "offline":
+        raise SystemExit("Rebuild with --features gui,service-qa for the offline demo.")
+    print("QA offline Matrix · synthetic inputs only. Native workers enforce silence.")
+    print("Enable editing, review activation, then open Matrix. Disposable session.")
+    command = ""
+    while manager.poll() is None and server.poll() is None:
+        if command == "":
+            start(*manager_args[:3], "--gui", *manager_args[3:], "--attach")
+        elif command == "quit":
+            return
+        elif command in {
+            "tones",
+            "silence",
+            "impulse",
+            "invalid",
+            "disconnected",
+            "trip",
+        }:
+            token = call("status")["expect"]
+            reply = call("offline-test", command, "--edit", "--expect", token)
+            print(reply.get("message", "Input request refused"))
+        command = (
+            input(
+                "Enter opens a view · tones / silence / impulse / invalid / disconnected / trip / quit > "
+            )
+            .strip()
+            .lower()
+        )
+    raise SystemExit("Studio stopped unexpectedly")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -80,7 +133,14 @@ def main():
         type=Path,
         help="Start the studio from a saved schema 2 export",
     )
+    parser.add_argument(
+        "--offline-demo",
+        action="store_true",
+        help="Run the D4 QA-only Matrix diagnostic in a disposable private studio",
+    )
     args = parser.parse_args()
+    if args.offline_demo and (args.rack_studio or args.import_session):
+        parser.error("--offline-demo uses a fixed private studio")
     if args.import_session and not args.rack_studio:
         parser.error("--import-session requires --rack-studio")
     if not __debug__:
@@ -101,9 +161,18 @@ def main():
             run("pw-link", "-r", remote, *pair)
         m0["manifest"](m0["normalize"](dump()), 0)
 
-        if args.rack_studio:
+        if args.rack_studio or args.offline_demo:
             return studio(
-                repo, stack, server, root, env, start, run, remote, args.import_session
+                repo,
+                stack,
+                server,
+                root,
+                env,
+                start,
+                run,
+                remote,
+                args.import_session,
+                args.offline_demo,
             )
         print(
             "Private PipeWire fixture ready. Keep this terminal open. Ctrl+C stops it.\n"

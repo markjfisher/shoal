@@ -25,7 +25,7 @@ pub struct Authority {
     pub name: String,
 }
 impl Authority {
-    fn message(
+    pub(super) fn message(
         &self,
         op: &str,
         argument: Option<String>,
