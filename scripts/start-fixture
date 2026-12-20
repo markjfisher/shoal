@@ -4,6 +4,7 @@
 import argparse
 from contextlib import ExitStack
 from pathlib import Path
+import os, json, time, subprocess
 import runpy
 import shlex
 import signal
@@ -14,8 +15,74 @@ def stop(signum, frame):
     raise SystemExit(0)
 
 
+def studio(repo, stack, server, root, env, start, run, remote, source):
+    gui = repo / "target/release/shoal"
+    if not gui.is_file() or not gui.with_name("shoal-muted").is_file():
+        raise SystemExit("Build the release GUI and scripts/build-muted-worker first.")
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not display:
+        raise SystemExit("Run the studio in a Wayland terminal.")
+    if not os.path.isabs(display):
+        display = os.path.join(os.environ["XDG_RUNTIME_DIR"], display)
+    env.update(WAYLAND_DISPLAY=display, XDG_DATA_HOME=root / "data")
+    if os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1":
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    run(gui, "--import", source or repo / "tests/m3/sessions/empty.json", "studio")
+    base = [gui, "--remote", root / remote]
+    session = ["--session", "studio"]
+    manager = start(*base, *session, "serve-muted", str(server.pid), "--edit")
+    deadline = time.monotonic() + 5
+    while True:
+        if manager.poll() is not None:
+            raise SystemExit(manager.stdout.read().decode())
+        result = subprocess.run(
+            [*base, *session, "status", "--json"],
+            env=env,
+            capture_output=True,
+            timeout=5,
+        )
+        if result.returncode in (0, 1) and result.stdout:
+            status = json.loads(result.stdout)
+            if (
+                status.get("fixture_pid") == server.pid
+                and status.get("fixture_routing")
+                and status.get("service") == "inactive"
+            ):
+                break
+        if time.monotonic() >= deadline:
+            raise SystemExit("No verified private manager")
+        time.sleep(0.05)
+    print("Private studio ready. Safety mute enforced. This session is disposable.")
+    print(
+        "Close windows before exiting. Export a saved copy outside", root, "to keep it."
+    )
+    while manager.poll() is None and server.poll() is None:
+        start(*base, "--gui", *session, "--attach")
+        if (
+            input("Enter opens another view. Type quit to delete this fixture. ")
+            .strip()
+            .lower()
+            == "quit"
+        ):
+            return
+    raise SystemExit("Studio stopped unexpectedly")
+
+
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--rack-studio",
+        action="store_true",
+        help="Launch a disposable private muted manager and attached release GUI",
+    )
+    parser.add_argument(
+        "--import-session",
+        type=Path,
+        help="Start the studio from a saved schema 2 export",
+    )
+    args = parser.parse_args()
+    if args.import_session and not args.rack_studio:
+        parser.error("--import-session requires --rack-studio")
     if not __debug__:
         raise SystemExit(
             "The fixture requires Python assertions. Disable PYTHONOPTIMIZE."
@@ -29,11 +96,15 @@ def main():
     m0 = runpy.run_path(str(repo / "tests/m0/check.py"))
     remote = m0["REMOTE"]
     with ExitStack() as stack:
-        server, _, run, _, dump, root, _, _ = m0["fixture"](stack)
+        server, _, run, start, dump, root, env, _ = m0["fixture"](stack)
         for pair in m0["PAIRS"]:
             run("pw-link", "-r", remote, *pair)
         m0["manifest"](m0["normalize"](dump()), 0)
 
+        if args.rack_studio:
+            return studio(
+                repo, stack, server, root, env, start, run, remote, args.import_session
+            )
         print(
             "Private PipeWire fixture ready. Keep this terminal open. Ctrl+C stops it.\n"
             "In another terminal at the repository root, run\n\n"
@@ -52,5 +123,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         pass
