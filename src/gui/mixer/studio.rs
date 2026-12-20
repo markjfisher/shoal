@@ -608,6 +608,8 @@ impl Panel {
                         }
                     };
                     self.candidate = Some(Instance {
+                        state: Default::default(),
+                        presets: Default::default(),
                         id,
                         plugin: d.clone(),
                         controls: Instance::defaults(d),

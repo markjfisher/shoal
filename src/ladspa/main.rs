@@ -1,5 +1,48 @@
 //! Disposable, pipe-only LADSPA host. No graph or session access.
 mod abi;
+#[cfg(feature = "lv2")]
+mod lv2;
+enum Unit {
+    Ladspa(abi::Unit),
+    #[cfg(feature = "lv2")]
+    Lv2(lv2::Unit),
+}
+impl Unit {
+    fn new(path: &Path, p: &Instance, plan: &dsp::Rack) -> Result<Self> {
+        if p.plugin.lv2.is_some() {
+            #[cfg(feature = "lv2")]
+            return lv2::Unit::new(path, p, plan).map(Self::Lv2);
+            #[cfg(not(feature = "lv2"))]
+            return Err("Rebuild with --features lv2".into());
+        }
+        abi::Unit::new(path, p, plan).map(Self::Ladspa)
+    }
+    fn set(&mut self, p: &Instance) {
+        match self {
+            Self::Ladspa(u) => u.set(p),
+            #[cfg(feature = "lv2")]
+            Self::Lv2(u) => u.set(p),
+        }
+    }
+    fn process(
+        &mut self,
+        lanes: &mut [Vec<f32>],
+        n: usize,
+    ) -> std::result::Result<u64, &'static str> {
+        match self {
+            Self::Ladspa(u) => u.process(lanes, n),
+            #[cfg(feature = "lv2")]
+            Self::Lv2(u) => u.process(lanes, n),
+        }
+    }
+    fn readings(&mut self, _p: &Instance) -> Result<Controls> {
+        match self {
+            Self::Ladspa(u) => Ok(u.readings()),
+            #[cfg(feature = "lv2")]
+            Self::Lv2(u) => u.readings(_p),
+        }
+    }
+}
 use serde_json::{Value, json};
 use shoal::{
     dsp::{self, Input, MAX_FRAMES, Output},
@@ -16,7 +59,7 @@ struct Engine {
     renderer: dsp::Renderer,
     plan: dsp::Rack,
     processors: Vec<Instance>,
-    units: Vec<abi::Unit>,
+    units: Vec<Unit>,
     generation: u64,
     frame: u64,
     block: usize,
@@ -38,7 +81,7 @@ impl Engine {
             .processors
             .iter()
             .zip(&q.paths)
-            .map(|(p, path)| abi::Unit::new(path, p, &q.plan))
+            .map(|(p, path)| Unit::new(path, p, &q.plan))
             .collect::<Result<_>>()?;
         Ok(Self {
             control,
@@ -78,6 +121,9 @@ impl Engine {
             .zip(&mut self.units)
         {
             new.validate(&q.plan)?;
+            // The coordinator retires this generation on preset recall.
+            current.presets.clone_from(&new.presets);
+            current.state.clone_from(&new.state);
             current.controls.clone_from(&new.controls);
             if *current != new {
                 return Err("Chain changed without new generation".into());
@@ -185,10 +231,10 @@ impl Engine {
             .map(|m| json!({"window":m.window,"inputs":m.inputs,"outputs":m.outputs}));
         let readings = self
             .units
-            .iter()
+            .iter_mut()
             .zip(&self.processors)
-            .map(|(u, p)| (p.id.to_string(), u.readings()))
-            .collect::<std::collections::BTreeMap<_, _>>();
+            .map(|(u, p)| Ok((p.id.to_string(), u.readings(p)?)))
+            .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
         Ok(
             json!({"generation":self.generation,"offline":true,"frames":self.frame,"meters":meters,"readings":readings,
             "sequence":self.sequence,"foreign_ns":foreign_ns,"run_ns":run_ns as u64,"max_ns":max_ns as u64,"sizes":sizes,"wet":wet,"output":final_audio}),
@@ -216,8 +262,17 @@ fn run() -> Result<()> {
     }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.as_slice() {
+        #[cfg(feature = "lv2")]
+        [op, path, hash] if op == "probe" && Path::new(path).is_dir() => {
+            send(&json!(lv2::probe(Path::new(path), hash)?))
+        }
+        #[cfg(feature = "lv2")]
+        [op, path] if op == "inspect-lv2" => {
+            let p = Path::new(path);
+            send(&json!(lv2::probe(p, &bundle_hash(p)?)?))
+        }
         [op, path, hash] if op == "probe" => send(&json!(abi::probe(Path::new(path), hash)?)),
-        [op] if op == "render" => {
+        [op] if op == "render" || op == "prepare" => {
             let mut state = None;
             let mut input = io::stdin().lock();
             loop {
@@ -238,7 +293,31 @@ fn run() -> Result<()> {
                 if state.is_none() {
                     state = Some(Engine::new(&job)?);
                 }
-                send(&state.as_mut().unwrap().window(job)?)?;
+                let engine = state.as_mut().unwrap();
+                #[cfg(feature = "lv2")]
+                let restore = (op == "prepare").then(|| Job {
+                    plan: job.plan.clone(),
+                    processors: job.processors.clone(),
+                    generation: job.generation,
+                    rate: job.rate,
+                    paths: job.paths.clone(),
+                    samples: None,
+                });
+                let frame = engine.window(job)?;
+                #[cfg(feature = "lv2")]
+                if let Some(mut verify) = restore {
+                    let [Unit::Lv2(unit)] = engine.units.as_slice() else {
+                        return Err("Expected one LV2 instance".into());
+                    };
+                    let captured = unit.capture()?;
+                    verify.processors[0].state = captured.clone();
+                    let mut second = Engine::new(&verify)?;
+                    second
+                        .window(verify)
+                        .map_err(|e| format!("Restore · {e}"))?;
+                    return send(&json!({"state":captured,"readings":frame["readings"]}));
+                }
+                send(&frame)?;
             }
         }
         _ => Err("Internal offline helper".into()),
@@ -280,6 +359,8 @@ fn offline_blocks() {
     strip.mute = false;
     strip.dry_input = Some(lane);
     let instance = Instance {
+        state: Default::default(),
+        presets: Default::default(),
         id: dsp::Id(55),
         plugin,
         inputs: vec![Some(lane)],
@@ -314,5 +395,26 @@ fn offline_blocks() {
         }
     }
     assert_eq!(engine.frame, 480000);
-    println!("{} audited plugin + mixer blocks", engine.block)
+    println!("{} audited plugin + mixer blocks", engine.block);
+    #[cfg(feature = "lv2")]
+    if let Some(path) = std::env::var_os("RN_LV2") {
+        let path = std::path::PathBuf::from(path);
+        let plugin = lv2::probe(&path, &bundle_hash(&path).unwrap())
+            .unwrap()
+            .remove(0);
+        let mut p = job.processors[0].clone();
+        p.id = dsp::Id(56);
+        p.controls = Instance::defaults(&plugin);
+        p.plugin = plugin;
+        job.processors.push(p);
+        job.paths.push(path);
+        let mut engine = Engine::new(&job).unwrap();
+        for _ in 0..100 {
+            engine
+                .window(serde_json::from_value(json!(job)).unwrap())
+                .unwrap();
+        }
+        assert!(engine.block >= 1200);
+        println!("{} audited mixed blocks", engine.block);
+    }
 }

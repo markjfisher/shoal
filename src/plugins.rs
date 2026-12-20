@@ -37,6 +37,8 @@ impl Port {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lv2: Option<Lv2>,
     pub format: String,
     pub sha256: String,
     pub uid: u64,
@@ -45,7 +47,122 @@ pub struct Descriptor {
     pub maker: String,
     pub ports: Vec<Port>,
 }
+pub type Controls = BTreeMap<String, f32>;
+pub type State = BTreeMap<String, Property>;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Property {
+    pub kind: String,
+    pub value: serde_json::Value,
+}
+impl Property {
+    fn valid(&self) -> bool {
+        let Some(kind) = self.kind.strip_prefix("http://lv2plug.in/ns/ext/atom#") else {
+            return false;
+        };
+        match kind {
+            "Bool" => self.value.is_boolean(),
+            "Int" => self
+                .value
+                .as_i64()
+                .is_some_and(|v| i32::try_from(v).is_ok()),
+            "Long" => self.value.is_i64(),
+            "Float" => self.value.as_f64().is_some_and(|v| (v as f32).is_finite()),
+            "Double" => self.value.is_f64() || self.value.is_number(),
+            "String" => self
+                .value
+                .as_str()
+                .is_some_and(|s| s.len() <= 16384 && !s.contains('\0')),
+            _ => false,
+        }
+    }
+}
+fn uri(s: &str) -> bool {
+    s.len() <= 512
+        && (s.starts_with("http://") || s.starts_with("https://") || s.starts_with("urn:"))
+        && !s.chars().any(char::is_whitespace)
+}
+pub fn check_state(s: &State) -> Result<()> {
+    if s.len() > 128
+        || s.iter().any(|(k, v)| !uri(k) || !v.valid())
+        || serde_json::to_vec(s).unwrap().len() > 32768
+    {
+        return Err("Non-portable or oversized LV2 state".into());
+    }
+    Ok(())
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub controls: Controls,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state: State,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Pin {
+    pub key: String,
+    pub kind: String,
+    pub designation: String,
+    pub group: String,
+    pub unit: String,
+    pub choices: Vec<(f32, String)>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lv2 {
+    pub pins: Vec<Pin>,
+    pub factory: BTreeMap<String, Snapshot>,
+    pub stateful: bool,
+}
+pub const RN: &str = "https://github.com/werman/noise-suppression-for-voice#mono";
+
 impl Descriptor {
+    pub fn key(&self, i: usize) -> String {
+        self.lv2
+            .as_ref()
+            .map_or_else(|| format!("p{i}"), |l| l.pins[i].key.clone())
+    }
+    pub fn editable(&self, i: usize) -> bool {
+        self.ports[i].editable()
+            && self.lv2.as_ref().is_none_or(|l| {
+                l.pins[i].kind != "sequence" && !l.pins[i].designation.ends_with("#freeWheeling")
+            })
+    }
+    pub fn valid(&self, i: usize, x: f32) -> bool {
+        // RNNoise 1.10 rounds to whole percentages and 10 ms ticks.
+        // Refuse an unrepresentable edit before it reaches a running owner.
+        if self.label == RN && self.lv2.is_some() {
+            match self.key(i).strip_prefix(RN) {
+                Some(":vad_threshold") if (x * 100.).round() / 100. != x => return false,
+                Some(":vad_grace_period" | ":vad_retroactive_grace_period") if x.fract() != 0. => {
+                    return false;
+                }
+                _ => (),
+            }
+        }
+        self.ports[i].valid(x)
+            && self.lv2.as_ref().is_none_or(|l| {
+                l.pins[i].choices.is_empty() || l.pins[i].choices.iter().any(|(v, _)| *v == x)
+            })
+    }
+    pub fn check_snapshot(&self, c: &Controls, s: &State) -> Result<()> {
+        if c.len() != (0..self.ports.len()).filter(|&i| self.editable(i)).count()
+            || self.ports.iter().enumerate().any(|(i, _)| {
+                self.editable(i) && !c.get(&self.key(i)).is_some_and(|v| self.valid(i, *v))
+            })
+            || !s.is_empty() && !self.lv2.as_ref().is_some_and(|l| l.stateful)
+        {
+            return Err(format!(
+                "Invalid processor snapshot · {} controls / {} properties · {}",
+                c.len(),
+                s.len(),
+                self.name
+            ));
+        }
+        check_state(s)
+    }
+
     pub fn audio(&self, input: bool) -> impl Iterator<Item = &Port> {
         self.ports
             .iter()
@@ -54,8 +171,27 @@ impl Descriptor {
     pub fn validate(&self) -> Result<()> {
         let text =
             |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
-        if self.format != "LADSPA"
-            || self.uid == 0
+        if let Some(l) = &self.lv2 {
+            let mut keys = HashSet::new();
+            if self.format != "LV2"
+                || self.uid != 0
+                || !uri(&self.label)
+                || l.pins.len() != self.ports.len()
+                || l.pins
+                    .iter()
+                    .any(|p| !text(&p.key) || !keys.insert(&p.key) || p.choices.len() > 128)
+                || l.factory.len() > 64
+            {
+                return Err("Invalid LV2 descriptor".into());
+            }
+            for (name, preset) in &l.factory {
+                if !text(name) {
+                    return Err("Invalid preset name".into());
+                }
+                self.check_snapshot(&preset.controls, &preset.state)?;
+            }
+        }
+        if (self.lv2.is_none() && (self.format != "LADSPA" || self.uid == 0))
             || !text(&self.label)
             || !text(&self.name)
             || self.maker.len() > 256
@@ -77,6 +213,10 @@ impl Descriptor {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Instance {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub state: State,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presets: BTreeMap<String, Snapshot>,
     pub id: Id,
     pub plugin: Descriptor,
     // Ordered audio pins read and replace named wet lanes. None supplies silence.
@@ -89,21 +229,15 @@ impl Instance {
         d.ports
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.editable())
-            .map(|(i, p)| (format!("p{i}"), p.default))
+            .filter(|(i, _)| d.editable(*i))
+            .map(|(i, p)| (d.key(i), p.default))
             .collect()
     }
     pub fn set(&mut self, key: &str, value: f32) -> Result<()> {
-        let i = key
-            .strip_prefix('p')
-            .and_then(|s| s.parse::<usize>().ok())
+        let i = (0..self.plugin.ports.len())
+            .find(|&i| self.plugin.key(i) == key)
             .ok_or("Invalid port key")?;
-        if !self
-            .plugin
-            .ports
-            .get(i)
-            .is_some_and(|p| p.editable() && p.valid(value))
-        {
+        if !self.plugin.editable(i) || !self.plugin.valid(i, value) {
             return Err("Invalid value or read-only control".into());
         }
         *self.controls.get_mut(key).ok_or("Unknown port")? = value;
@@ -121,16 +255,16 @@ impl Instance {
         {
             return Err("Select input lanes and distinct output lanes".into());
         }
-        if self.controls.len() != Self::defaults(&self.plugin).len()
-            || self.plugin.ports.iter().enumerate().any(|(i, p)| {
-                p.editable()
-                    && !self
-                        .controls
-                        .get(&format!("p{i}"))
-                        .is_some_and(|x| p.valid(*x))
-            })
-        {
-            return Err("Missing or invalid plugin target".into());
+        self.plugin.check_snapshot(&self.controls, &self.state)?;
+        if self.presets.len() > 16 {
+            return Err("Preset limit".into());
+        }
+        for (name, preset) in &self.presets {
+            if name.trim().is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+                return Err("Invalid preset name".into());
+            }
+            self.plugin
+                .check_snapshot(&preset.controls, &preset.state)?;
         }
         Ok(())
     }
@@ -150,6 +284,16 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn resolve(&self, d: &Descriptor) -> Result<PathBuf> {
+        if d.lv2.is_some()
+            && self
+                .entries
+                .iter()
+                .filter(|(_, p)| p.lv2.is_some() && p.label == d.label)
+                .count()
+                > 1
+        {
+            return Err(format!("Ambiguous URI · {}", d.label));
+        }
         let mut files = self.entries.iter().filter(|(_, p)| p == d);
         let path = files
             .next()
@@ -248,4 +392,43 @@ pub fn can_map(r: &Rack) -> bool {
                             .count()
                             == 1))
         })
+}
+
+// LV2 support is deliberately restricted to self-contained flat bundles.
+// Every regular file participates, including metadata, UI and resources.
+#[cfg(feature = "lv2")]
+pub fn bundle_files(path: &std::path::Path) -> Result<Vec<PathBuf>> {
+    if !path.is_absolute() || path.canonicalize().as_deref().ok() != Some(path) {
+        return Err("Missing or redirected LV2 bundle".into());
+    }
+    let mut files = vec![];
+    for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
+        let f = entry.map_err(|e| e.to_string())?;
+        if !f.file_type().map_err(|e| e.to_string())?.is_file()
+            || f.file_name().to_str().is_none()
+            || files.len() >= 256
+        {
+            return Err("Expected a flat bundle without symlinks".into());
+        }
+        files.push(f.path())
+    }
+    files.sort();
+    Ok(files)
+}
+#[cfg(feature = "lv2")]
+pub fn bundle_hash(path: &std::path::Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut size = 0;
+    for f in bundle_files(path)? {
+        let mut file = std::fs::File::open(&f).map_err(|e| e.to_string())?;
+        size += file.metadata().map_err(|e| e.to_string())?.len();
+        if size > 256 * 1024 * 1024 {
+            return Err("Bundle too large".into());
+        }
+        hash.update(f.file_name().unwrap().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(fingerprint(&mut file)?);
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }

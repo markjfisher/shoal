@@ -175,12 +175,22 @@ impl Session {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             (self.schema, &self.racks, &self.chains),
-            (1, None, None) | (2, Some(_), None) | (3, Some(_), Some(_))
+            (1, None, None) | (2, Some(_), None) | (3 | 4, Some(_), Some(_))
         ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
                 self.schema
             ));
+        }
+        if self.schema == 3
+            && self
+                .chains
+                .iter()
+                .flatten()
+                .flat_map(|c| &c.processors)
+                .any(|p| p.plugin.lv2.is_some() || !p.presets.is_empty() || !p.state.is_empty())
+        {
+            return Err("LV2 and presets require schema 4".into());
         }
         if self.uuid == "00000000-0000-0000-0000-000000000000"
             || self.uuid.len() != 36

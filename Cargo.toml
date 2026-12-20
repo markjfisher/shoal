@@ -17,6 +17,7 @@ rustix = { version = "1.1", features = ["net", "process"], optional = true }
 rtrb = "=0.4.1"
 
 [features]
+lv2 = ["studio"]
 studio = ["gui", "dep:sha2", "dep:libloading"]
 service = ["dep:rustix"]
 service-qa = ["service"]
