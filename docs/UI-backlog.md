@@ -15,7 +15,7 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 
 | Item | Review and verification |
 | --- | --- |
-| Inspector text | Allow selection and copying of labels, values and raw identifiers. Check keyboard and context-menu copy without changing canvas selection. |
+| Inspector text | Still reproduced during D1 Hyprland review. Inspector text cannot be selected and copied with Ctrl+C. Allow selection and copying of labels, values and raw identifiers. Verify Ctrl+C and context-menu copy without changing canvas selection. |
 | Layout and named view persistence | Make it clear when a view exists only in the draft, which action persists it and what Save layout includes. Verify save, discard and reopening. |
 | Named view recall | Keep the views management panel open after recall so the owner can compare several views without reopening it. Preserve explicit dismissal. |
 | Unsaved changes | Use familiar desktop presentation and action placement for Save, Discard and Cancel. Verify keyboard focus, Escape and safe cancellation on close. |

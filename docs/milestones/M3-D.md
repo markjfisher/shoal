@@ -1,6 +1,6 @@
 # M3 Slice D · Attached rack controls and live acceptance
 
-**Approved · 20 December 2026 · [D1 evidence](../reports/M3-D1.md) awaiting owner review**
+**Approved · 20 December 2026 · [D1 evidence](../reports/M3-D1.md) accepted after Hyprland review · [D2 evidence](../reports/M3-D2.md) awaiting owner review**
 
 R04, R08–10, R13 with R01–03 and R12 safeguards. [Original D criteria](M3.md#d--attached-controls-and-continuous-processing--r04-r0810-r13), [signal and parameter contracts](M3.md#signal-contract) and [live gates](M3-C.md#live-acceptance-held-separately) remain binding. This plan changes delivery order and separates the evidence. Stop for owner review after each checkpoint.
 

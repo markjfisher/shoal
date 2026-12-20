@@ -1,0 +1,79 @@
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+create0 1.335 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+create1 2.315 4 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+create2 4.469 6 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+activation 5.222 8 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Started 3 muted children · inspect binding status
+active 5.847 11 [144] None None [1.25, -645.25, -778.5]
+pair 6.579 13 [26] 29 154 [1.0780141353607178, 117.5223388671875, 116.0]
+patch 2 ['Service · #158 · active · Games sink #26 / monitor_FL [FL] #29 to Shoal · Music · muted #153 / port-4b31cc83573b43eca2ea0071cbec5f9c [FL] #154 / Service · #159 · active · Games sink #26 / monitor_FR [FR] #30 to Shoal · Music · muted #153 / port-e980f2ddf24f489ab9d874da84c06052 [FR] #155']
+patch 3 ['Service · #160 · active · Games sink #26 / monitor_FL [FL] #29 to Shoal · Music · muted #153 / port-e980f2ddf24f489ab9d874da84c06052 [FR] #155']
+patch 4 ['Service · #161 · active · Shoal · Music · muted #153 / port-c16b6824516944dfa9a961e27bafcaeb [FL] #156 to Shoal · Main mix · muted #144 / port-8541da2280be4971bf8b034f9e32d811 [AUX0] #147']
+patch 5 ['Service · #162 · active · Shoal · Music · muted #153 / port-aa67c7d7418f4f5696cb7d481526cab9 [FR] #157 to Shoal · Main mix · muted #144 / port-8541da2280be4971bf8b034f9e32d811 [AUX0] #147']
+patch 6 ['Service · #163 · active · Shoal · Music · muted #153 / port-c16b6824516944dfa9a961e27bafcaeb [FL] #156 to Shoal · Main mix · muted #144 / port-94083b6037aa45439b581cbe601c01bf [AUX0] #145']
+patch 7 ['Service · #164 · active · Shoal · Voice · muted #150 / port-566bda8c497a44abbd86ddf5e77914dc [?] #152 to Shoal · Main mix · muted #144 / port-34fc10eb75304914a2a6ee740119f8ef [?] #146']
+rename 8.984 38 [144] None None [1.25, -340.25, -603.5]
+apply_boundary Rack configuration saved
+patched 9.479 40 [144] None None [1.25, -340.25, -603.5]
+remove #158 · Removed #158 · absent · Games sink #26 / monitor_FL [FL] #29 to Shoal · Music · mut
+export 10.432 43 [] None None [1.25, -827.75, -523.5]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+apply_boundary Started 3 muted children · inspect binding status
+reopened 1.866 17 [156] None None [1.25, -660.25, -783.5]
+PASS build
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+apply_boundary Rack configuration saved
+apply_boundary Started 1 muted children · inspect binding status
+split 2.682 7 [142] None None [1.25, -1019.6309814453125, -578.5]
+stale 3.304 8 [142] None None [1.25, -1019.6309814453125, -578.5]
+apply_boundary Stopped and reaped
+reshape 4.928 11 [] None None [1.25, -1019.6309814453125, -578.5]
+apply_boundary Rack configuration saved
+apply_boundary Started 1 muted children · inspect binding status
+apply_boundary Stopped and reaped
+apply_boundary Rack configuration saved
+remove 7.252 20 [] None None [1.25, -1019.6309814453125, -578.5]
+apply_boundary Rack configuration saved
+PASS shapes
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+foreign 1.691 14 [152] None None [1.25, -1147.75, -753.5]
+blocked 2.482 20 [] None None [1.25, -1147.75, -753.5]
+PASS references
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+apply_boundary Rack configuration saved
+apply_boundary Started 1 muted children · inspect binding status
+spaced 2.566 7 [26] 29 143 [1.2459015846252441, 31.322021484375, 116.0]
+PASS non-adjacent stereo
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+apply_boundary Started 3 muted children · inspect binding status
+routespause5 3.237 10 [144] None None [1.716312050819397, -209.85107421875, -738.723388671875]
+pause5 pause committed
+review-stop 4.404 12 [144] None None [1.716312050819397, -209.85107421875, -738.723388671875]
+apply_boundary Stopped and reaped
+stopped 5.085 14 [] None None [1.716312050819397, -209.85107421875, -738.723388671875]
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 328.12
+recovery 6.374 19 [144] 160 None [1.716312050819397, -1234.66650390625, -944.6807861328125]
+routesresume5 7.341 19 [144] 160 None [1.716312050819397, -1234.66650390625, -944.6807861328125]
+resume5 resume committed
+routespause5 8.674 23 [144] 160 None [1.716312050819397, -1234.66650390625, -944.6807861328125]
+pause5 pause committed
+quarantine 8.76 26 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 311.61
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 316.06
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 321.77
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 322.09
+apply_boundary Started 1 muted children · inspect binding status
+restored one ms 313.16
+routesresume5 14.461 55 [] None None [1.716312050819397, -1234.66650390625, -944.6807861328125]
+resume5 resume committed
+mixed 15.882 59 [] None None [1.6079734563827515, 224.6976318359375, 116.0]
+PASS recovery

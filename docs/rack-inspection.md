@@ -1,5 +1,7 @@
 # Inspect the private studio · M3 D1
 
+For D1 leave **Enable editing** off. For the D2 editor follow [Create and reconnect a rack](rack-configuration.md).
+
 Use Bash in three terminals at the repository root. This walkthrough uses the real muted workers. Only the manager CLI changes the private graph. Both windows are viewers. No sound should come from the racks.
 
 ## 1. Start the studio
