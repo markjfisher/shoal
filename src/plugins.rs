@@ -278,6 +278,8 @@ pub struct Chain {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct Catalog {
+    #[serde(default)]
+    pub lv2_folders: Vec<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub entries: Vec<(PathBuf, Descriptor)>,
     pub diagnostics: Vec<String>,
@@ -308,6 +310,25 @@ impl Catalog {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Edit {
+    Lv2Folder {
+        folder: PathBuf,
+        forget: bool,
+    },
+    Upgrade {
+        uuid: String,
+        revision: u64,
+    },
+    SavePreset {
+        rack: Id,
+        id: Id,
+        name: String,
+    },
+    ApplyPreset {
+        rack: Id,
+        id: Id,
+        name: String,
+        factory: bool,
+    },
     Insert {
         rack: Id,
         instance: Box<Instance>,

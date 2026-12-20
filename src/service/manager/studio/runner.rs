@@ -23,7 +23,15 @@ pub(super) struct Runner {
 }
 fn stamps(paths: &[PathBuf]) -> Result<Vec<(u64, i64, i64)>> {
     use std::os::unix::fs::MetadataExt;
-    paths
+    let mut files = Vec::new();
+    for p in paths {
+        files.push(p.clone());
+        #[cfg(feature = "lv2")]
+        if p.is_dir() {
+            files.extend(shoal::plugins::bundle_files(p)?)
+        }
+    }
+    files
         .iter()
         .map(|p| {
             fs::metadata(p)
@@ -52,9 +60,37 @@ impl Runner {
         self.child.id()
     }
     pub fn start(generation: u64, paths: Vec<PathBuf>, boundary: Vec<Id>) -> Result<Self> {
+        Self::spawn(generation, paths, boundary, "render")
+    }
+    pub fn prepare(job: Job) -> Result<Self> {
+        let mut r = Self::spawn(0, job.paths.clone(), vec![], "prepare")?;
+        r.tx.try_send(job).map_err(|_| "Preparation unavailable")?;
+        r.waiting = Some((Instant::now(), 0));
+        Ok(r)
+    }
+    pub fn capture(&mut self) -> Option<Result<shoal::plugins::State>> {
+        if self.waiting?.0.elapsed() > Duration::from_secs(2) {
+            return Some(Err("Preparation timeout · 2 s".into()));
+        }
+        let data = match self.rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(_) => return Some(Err("Preparation disconnected".into())),
+            Ok(result) => result,
+        };
+        Some(data.and_then(|v| {
+            if let Some(e) = v["error"].as_str() {
+                return Err(e.chars().take(240).collect());
+            }
+            if stamps(&self.paths)? != self.stamps {
+                return Err("Changed bundle".into());
+            }
+            serde_json::from_value(v["state"].clone()).map_err(|e| e.to_string())
+        }))
+    }
+    fn spawn(generation: u64, paths: Vec<PathBuf>, boundary: Vec<Id>, op: &str) -> Result<Self> {
         let stamps = stamps(&paths)?;
         let mut child = helper()?
-            .arg("render")
+            .arg(op)
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;

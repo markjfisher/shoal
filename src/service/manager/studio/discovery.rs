@@ -31,7 +31,7 @@ pub(super) enum Folder {
 
 // Imported sessions and per-session caches have no authority to extend the
 // search path. Re-read under a short lock to merge concurrent studio changes.
-fn preferences(edit: Option<Folder>) -> Result<Vec<PathBuf>> {
+fn preferences(edit: Option<Folder>, lv2: bool) -> Result<Vec<PathBuf>> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let root = ["SHOAL_PLUGIN_CONFIG_HOME", "XDG_CONFIG_HOME"]
         .into_iter()
@@ -46,7 +46,11 @@ fn preferences(edit: Option<Folder>) -> Result<Vec<PathBuf>> {
         })
         .ok_or("Missing plugin configuration directory")?
         .join("shoal");
-    let file = root.join("ladspa-folders.json");
+    let file = root.join(if lv2 {
+        "lv2-folders.json"
+    } else {
+        "ladspa-folders.json"
+    });
     let _lock = if edit.is_some() {
         fs::DirBuilder::new()
             .recursive(true)
@@ -117,23 +121,28 @@ impl Scan {
             cache,
             pending: None,
         };
-        s.start(None, false)?;
+        s.start(None, false, false)?;
         Ok(s)
     }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
-    pub fn start(&mut self, folder: Option<Folder>, retry: bool) -> Result<()> {
+    pub fn start(&mut self, folder: Option<Folder>, retry: bool, lv2: bool) -> Result<()> {
         if self.busy() {
             return Err("Scan already running".into());
         }
-        self.catalog.folders = preferences(folder)?;
+        let (a, b) = if lv2 { (None, folder) } else { (folder, None) };
+        self.catalog.folders = preferences(a, false)?;
+        if cfg!(feature = "lv2") {
+            self.catalog.lv2_folders = preferences(b, true)?
+        }
+        let lv2_folders = self.catalog.lv2_folders.clone();
         let mut cache = std::mem::take(&mut self.cache);
         if retry {
             cache.retain(|_, r| r.is_ok());
         }
         let folders = self.catalog.folders.clone();
-        self.pending = Some(thread::spawn(move || scan(folders, cache)));
+        self.pending = Some(thread::spawn(move || scan(folders, lv2_folders, cache)));
         Ok(())
     }
     pub fn poll(&mut self) -> bool {
@@ -145,6 +154,7 @@ impl Scan {
             (
                 Catalog {
                     folders,
+                    lv2_folders: self.catalog.lv2_folders.clone(),
                     diagnostics: vec!["Discovery interrupted".into()],
                     entries: vec![],
                 },
@@ -164,7 +174,7 @@ fn home() -> Result<PathBuf> {
         .map(PathBuf::from)
         .ok_or("Missing HOME".into())
 }
-fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
+fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
     let mut files = BTreeSet::new();
     let mut dirs = folders.clone();
     if let Ok(p) = home() {
@@ -183,6 +193,7 @@ fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
     );
     let mut c = Catalog {
         folders,
+        lv2_folders,
         ..Default::default()
     };
     for dir in dirs.into_iter().filter(|p| p.is_absolute()).take(128) {
@@ -210,6 +221,56 @@ fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
             }
         }
     }
+    #[cfg(feature = "lv2")]
+    {
+        let mut roots = c.lv2_folders.clone();
+        if let Ok(p) = home() {
+            roots.push(p.join(".lv2"))
+        }
+        if let Some(v) = env::var_os("LV2_PATH") {
+            roots.extend(env::split_paths(&v))
+        }
+        roots.extend(["/usr/lib/lv2", "/usr/local/lib/lv2", "/usr/lib64/lv2"].map(PathBuf::from));
+        for root in roots.into_iter().filter(|p| p.is_absolute()).take(128) {
+            let custom = c.lv2_folders.contains(&root);
+            if custom && (root.canonicalize().ok().as_ref() != Some(&root) || !root.is_dir()) {
+                c.diagnostics.push(format!(
+                    "Missing or redirected LV2 folder · {}",
+                    root.display()
+                ));
+                continue;
+            }
+            let Ok(root) = root.canonicalize() else {
+                continue;
+            };
+            let bundles = if root.extension().is_some_and(|s| s == "lv2") {
+                vec![root]
+            } else {
+                fs::read_dir(root)
+                    .into_iter()
+                    .flatten()
+                    .take(4096)
+                    .flatten()
+                    .map(|f| f.path())
+                    .collect()
+            };
+            for path in bundles {
+                if path.extension().is_some_and(|s| s == "lv2")
+                    && path.to_str().is_some_and(|s| s.len() <= 1024)
+                    && !path.is_symlink()
+                    && (custom
+                        || fs::read_dir(&path)
+                            .into_iter()
+                            .flatten()
+                            .take(256)
+                            .flatten()
+                            .any(|f| f.path().extension().is_some_and(|s| s == "so")))
+                {
+                    files.insert(path);
+                }
+            }
+        }
+    }
     let mut seen = HashSet::new();
     let mut used = 0;
     let mut kept = Cache::new();
@@ -217,10 +278,20 @@ fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
         c.diagnostics.push("Scan limited to 256 libraries".into())
     }
     for path in files.into_iter().take(256) {
-        let Ok(hash) = fs::File::open(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|mut f| fingerprint(&mut f))
-        else {
+        let Ok(hash) = (if path.is_dir() {
+            #[cfg(feature = "lv2")]
+            {
+                shoal::plugins::bundle_hash(&path)
+            }
+            #[cfg(not(feature = "lv2"))]
+            {
+                continue;
+            }
+        } else {
+            fs::File::open(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|mut f| fingerprint(&mut f))
+        }) else {
             c.diagnostics.push(format!("Unreadable {}", path.display()));
             continue;
         };
@@ -240,7 +311,11 @@ fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
                 .push(format!("Quarantined {} · {reason}", path.display())),
             Ok(list) => {
                 for d in list {
-                    if !seen.insert(d.uid) {
+                    if !seen.insert(if d.lv2.is_some() {
+                        d.label.clone()
+                    } else {
+                        d.uid.to_string()
+                    }) {
                         c.diagnostics.push(format!(
                             "Shared ID {} · verify label and file · {}",
                             d.uid, d.label

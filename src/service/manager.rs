@@ -92,11 +92,14 @@ pub fn run(
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    if studio && !muted.as_ref().is_some_and(|s| s.routing) || (editor.base.schema == 3) != studio {
-        return Err("Schema 3 requires serve-studio PID --edit and vice versa".into());
+    if editor.base.schema == 4 && !cfg!(feature = "lv2") {
+        return Err("Schema 4 requires --features lv2".into());
+    }
+    if studio && !muted.as_ref().is_some_and(|s| s.routing) || (editor.base.schema >= 3) != studio {
+        return Err("Schema 3 or 4 requires serve-studio PID --edit and vice versa".into());
     }
     if (model.is_some() || muted.is_some())
-        && (editor.base.schema != if studio { 3 } else { 2 }
+        && (!studio && editor.base.schema != 2
             || (!muted.as_ref().is_some_and(|s| s.routing) && editor.interrupted()?))
     {
         return Err(
@@ -164,7 +167,10 @@ pub fn run(
         let before = m.sequence;
         m.poll();
         #[cfg(feature = "studio")]
-        m.studio_poll(before);
+        {
+            m.studio_poll(before);
+            m.finish_capture();
+        }
         #[cfg(feature = "service-qa")]
         m.lab_poll();
         if m.muted.is_some()
@@ -203,6 +209,9 @@ pub fn run(
             }
             let watch = matches!(msg.op.as_str(), "watch" | "canvas");
             let response = m.command(msg, &reply);
+            if response.is_null() {
+                continue;
+            }
             let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
             m.watchers.retain(|w| w.client.strong_count() != 0);
             if watch && valid && m.watchers.len() >= ipc::CLIENTS / 2 {
@@ -924,7 +933,7 @@ impl Manager {
         if matches!(msg.op.as_str(), "offline" | "offline-test") {
             return self.lab_command(&msg);
         }
-        if self.editor.base.schema == 3
+        if self.editor.base.schema >= 3
             && !matches!(
                 msg.op.as_str(),
                 "studio-document"
@@ -949,10 +958,10 @@ impl Manager {
             return error(2, "Offline studio · native operation unavailable");
         }
         let plugin = matches!(msg.op.as_str(), "rack-plugin" | "rack-plugin-adjust");
-        if plugin && self.editor.base.schema != 3 {
+        if plugin && self.editor.base.schema < 3 {
             return error(2, "Requires offline studio");
         }
-        if msg.op == "studio-document" && self.editor.base.schema == 3 {
+        if msg.op == "studio-document" && self.editor.base.schema >= 3 {
             return json!({"version":1,"code":0,"document":self.editor.base});
         }
         let arg = msg.argument.as_deref();
@@ -1113,6 +1122,10 @@ impl Manager {
         {
             return error(3, "Run rack-preview before authorising");
         }
+        #[cfg(feature = "studio")]
+        if self.studio.as_ref().is_some_and(|s| s.capture.is_some()) {
+            return error(3, "Preparing plugin · retry after confirmation");
+        }
         if msg.op == "stop" {
             if let Some(s) = &self.muted
                 && !msg.release
@@ -1169,6 +1182,10 @@ impl Manager {
         } else {
             self.edit(&msg, &ticket)
         };
+        #[cfg(feature = "studio")]
+        if plugin && self.studio.as_ref().is_some_and(|s| s.capture.is_some()) {
+            return Value::Null;
+        }
         if (self.model.is_some() || self.fixture_routing() && (definition || parameter))
             && self.fault.is_none()
             && let Err(e) = &result

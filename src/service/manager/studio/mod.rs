@@ -27,7 +27,20 @@ struct Adjustment {
     started: Instant,
     ticket: String,
 }
+// A fresh disposable owner verifies restore, processing and capture while
+// all live offline renderers keep advancing on their last committed plans.
+pub(super) struct Capture {
+    runner: Runner,
+    draft: Session,
+    rack: Id,
+    key: Id,
+    structural: bool,
+    reply: Reply,
+    ticket: String,
+    expected: String,
+}
 pub(super) struct Studio {
+    pub(super) capture: Option<Capture>,
     scan: discovery::Scan,
     generation: u64,
     jobs: HashMap<Id, Runner>,
@@ -46,6 +59,7 @@ impl Studio {
             HashMap::new()
         };
         Ok(Self {
+            capture: None,
             scan: discovery::Scan::new(path)?,
             jobs: HashMap::new(),
             temporary: HashMap::new(),
@@ -66,7 +80,7 @@ impl Studio {
         }
     }
     pub fn report(&self) -> Value {
-        let mut v = json!({"catalog":self.scan.catalog,"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
+        let mut v = json!({"lv2":cfg!(feature="lv2"),"catalog":self.scan.catalog,"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
         for (k, r) in &self.jobs {
             v["runners"][k.to_string()] = json!({"pid":r.pid(),"generation":r.generation});
         }
@@ -193,15 +207,52 @@ impl Manager {
         {
             return Err("Wrong adjustment lifetime".into());
         }
+        let expected = self.expect();
         let st = self.studio.as_mut().unwrap();
         let id = match edit {
+            Edit::Upgrade { uuid, revision } => {
+                let mut draft = self.editor.base.clone();
+                if !cfg!(feature = "lv2")
+                    || draft.schema != 3
+                    || draft.uuid != uuid
+                    || draft.revision != revision
+                    || !st.temporary.is_empty()
+                {
+                    return Err("Review session upgrade first".into());
+                }
+                draft.schema = 4;
+                self.preflight(&draft)?;
+                if let Err(e) = self.editor.stage(&draft) {
+                    self.active = false;
+                    self.fault = Some(e.clone());
+                    return Err(e);
+                }
+                return Ok("Session upgraded · previous revision backed up".into());
+            }
+            Edit::Lv2Folder { folder, forget } => {
+                if !cfg!(feature = "lv2") {
+                    return Err("Rebuild with --features lv2".into());
+                }
+                st.scan.start(
+                    Some(if forget {
+                        discovery::Folder::Forget(folder)
+                    } else {
+                        discovery::Folder::Trust(folder)
+                    }),
+                    false,
+                    true,
+                )?;
+                return Ok("LV2 preferences updated · rescanning".into());
+            }
+            Edit::SavePreset { rack, .. } | Edit::ApplyPreset { rack, .. } => rack,
             Edit::ForgetFolder { folder } => {
                 st.scan
-                    .start(Some(discovery::Folder::Forget(folder)), false)?;
+                    .start(Some(discovery::Folder::Forget(folder)), false, false)?;
                 return Ok("Removed custom folder · rescanning".into());
             }
             Edit::Scan { folder, retry } => {
-                st.scan.start(folder.map(discovery::Folder::Trust), retry)?;
+                st.scan
+                    .start(folder.map(discovery::Folder::Trust), retry, false)?;
                 return Ok("Scanning trusted folders".into());
             }
             Edit::Insert { rack, .. }
@@ -239,9 +290,48 @@ impl Manager {
         {
             return Err("Cancel temporary adjustment first".into());
         }
-        let structural = !matches!(edit, Edit::Set { .. });
+        let structural = !matches!(edit, Edit::Set { .. } | Edit::SavePreset { .. });
+        let prepare = match &edit {
+            Edit::Insert { instance, .. } => Some(instance.id),
+            Edit::ApplyPreset { id, .. } | Edit::Set { id, .. } => Some(*id),
+            _ => None,
+        };
         match edit {
-            Edit::Scan { .. } | Edit::ForgetFolder { .. } => unreachable!(),
+            Edit::SavePreset { id: key, name, .. } => {
+                let i = index(key)?;
+                let p = &mut list[i];
+                if p.presets.contains_key(&name) {
+                    return Err("Choose a new preset name".into());
+                }
+                p.presets.insert(
+                    name,
+                    shoal::plugins::Snapshot {
+                        controls: p.controls.clone(),
+                        state: p.state.clone(),
+                    },
+                );
+            }
+            Edit::ApplyPreset {
+                id: key,
+                name,
+                factory,
+                ..
+            } => {
+                let i = index(key)?;
+                let p = &mut list[i];
+                let snap = if factory {
+                    p.plugin.lv2.as_ref().and_then(|l| l.factory.get(&name))
+                } else {
+                    p.presets.get(&name)
+                }
+                .ok_or("Unknown preset")?;
+                p.controls.clone_from(&snap.controls);
+                p.state.clone_from(&snap.state);
+            }
+            Edit::Lv2Folder { .. }
+            | Edit::Upgrade { .. }
+            | Edit::Scan { .. }
+            | Edit::ForgetFolder { .. } => unreachable!(),
             Edit::Cancel { .. } => {
                 st.temporary.remove(&id);
                 return Ok("Restored saved target".into());
@@ -321,8 +411,103 @@ impl Manager {
                 }
             }
         }
+        let job = if let Some(p) = list
+            .iter()
+            .find(|p| Some(p.id) == prepare && p.plugin.lv2.is_some())
+        {
+            if st.scan.busy() {
+                return Err("Wait for discovery".into());
+            }
+            Some((
+                p.id,
+                shoal::plugins::Job {
+                    plan: plan.clone(),
+                    processors: vec![p.clone()],
+                    paths: vec![st.scan.catalog.resolve(&p.plugin)?],
+                    generation: 1,
+                    rate: RATE,
+                    samples: None,
+                },
+            ))
+        } else {
+            None
+        };
         chains.retain(|c| !c.processors.is_empty());
         self.validate_paths(&draft, id, false, true)?;
+        if let Some((key, job)) = job {
+            self.studio.as_mut().unwrap().capture = Some(Capture {
+                runner: Runner::prepare(job)?,
+                draft,
+                rack: id,
+                key,
+                structural,
+                expected,
+                ticket: msg.expect.clone().unwrap(),
+                reply: Reply {
+                    client: reply.client.clone(),
+                    queue: reply.queue.clone(),
+                    canvas: false,
+                },
+            });
+            return Ok(String::new());
+        }
+        self.save_chain(draft, id, structural)
+    }
+    pub(super) fn finish_capture(&mut self) {
+        let Some(s) = self.studio.as_mut() else {
+            return;
+        };
+        let Some(state) = s.capture.as_mut().and_then(|c| c.runner.capture()) else {
+            return;
+        };
+        let Capture {
+            mut draft,
+            rack,
+            key,
+            structural,
+            reply,
+            ticket,
+            expected,
+            ..
+        } = s.capture.take().unwrap();
+        let result = (|| {
+            if reply.client.strong_count() == 0
+                || self.expect() != expected
+                || !self.live()
+                || self.fault.is_some()
+            {
+                return Err("Stale preparation · review and retry".into());
+            }
+            self.verify_fixture()?;
+            draft
+                .chains
+                .iter_mut()
+                .flatten()
+                .find(|c| c.rack == rack)
+                .unwrap()
+                .processors
+                .iter_mut()
+                .find(|p| p.id == key)
+                .unwrap()
+                .state = state?;
+            self.validate_paths(&draft, rack, false, true)?;
+            self.save_chain(draft, rack, structural)
+        })();
+        self.sequence += 1;
+        self.refresh();
+        let v = match result {
+            Ok(text) => {
+                self.remember(ticket.clone(), text.clone(), Outcome::Complete);
+                json!({"version":1,"code":0,"id":ticket,"message":text,"revision":self.editor.base.revision,"instance":self.instance})
+            }
+            Err(e) => {
+                self.remember(ticket, e.clone(), Outcome::Failed);
+                error(if self.fault.is_some() { 4 } else { 2 }, &e)
+            }
+        };
+        let _ = reply.queue.try_send(ipc::frame(&v));
+    }
+    fn save_chain(&mut self, draft: Session, id: Id, structural: bool) -> Result<String> {
         let changed = self.publish_plan(&draft)?;
         let st = self.studio.as_mut().unwrap();
         st.temporary.remove(&id);
