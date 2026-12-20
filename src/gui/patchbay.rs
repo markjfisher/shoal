@@ -14,6 +14,7 @@ use eframe::egui::*;
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
+    pub boundary: Option<super::boundary::Dialog>,
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,
     pub status: Status,
@@ -44,7 +45,11 @@ pub struct Patchbay {
 }
 impl Patchbay {
     pub fn busy(&self) -> bool {
-        self.enable_prompt || self.close || self.details || self.review.is_some()
+        self.boundary.is_some()
+            || self.enable_prompt
+            || self.close
+            || self.details
+            || self.review.is_some()
     }
     pub fn begin(&mut self, v: &View, client: Option<&Client>, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
@@ -94,6 +99,7 @@ impl Patchbay {
         }
         self.revision = v.revision;
         if !matches!(v.phase, Phase::Live) {
+            self.boundary = None;
             self.drag = None;
             self.review = None;
             self.enable_prompt = false;
@@ -152,7 +158,7 @@ impl Patchbay {
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
             .on_hover_text(if self.rack_state().is_some() {
-                "View saved routes · rack inspection is read-only"
+                "Manage routes · enable editing from Racks"
             } else if self.managed.is_some() {
                 "Managed routing · toggle saved edits"
             } else {
@@ -187,6 +193,9 @@ impl Patchbay {
         if self.status.pending || self.outgoing.is_some() {
             return Err("Another patch is pending".into());
         }
+        if self.rack_state().is_some_and(|s| !s.active()) {
+            return Err("Activate the session in Racks first".into());
+        }
         let plan = patch::gesture(g, pair, self.stereo)?;
         if let (Some(a), Some(p)) = (&self.managed, &plan) {
             crate::service::canvas::preview(
@@ -194,6 +203,7 @@ impl Patchbay {
                 g,
                 p,
                 false,
+                &self.rack_index(g),
             )?;
         }
         Ok(plan)
@@ -286,7 +296,7 @@ impl Patchbay {
             || !self.diagnostics.is_empty()
     }
     pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: Option<&Client>) {
-        if self.busy() {
+        if self.busy() && self.boundary.is_none() {
             Modal::new(Id::unique("patch"))
                 .frame(Frame::new().fill(PANEL).inner_margin(20.))
                 .show(ctx, |ui| {
@@ -300,7 +310,7 @@ impl Patchbay {
             let plan = self.outgoing.take();
             if plan.is_some() || a.action.is_some() {
                 self.sequence += 1;
-                if let Err(e) = a.dispatch(ctx, plan.as_ref(), self.sequence) {
+                if let Err(e) = a.dispatch(ctx, plan.as_ref(), self.sequence, self.enabled) {
                     self.pending.clear();
                     self.warn(ctx, e)
                 } else {
@@ -436,18 +446,21 @@ impl Patchbay {
                 };
                 ui.label(format!("{label}   {title}"));
             }
-            ui.colored_label(
-                MINT,
-                if self.status.owned.contains(&key) {
-                    "Managed by Shoal"
-                } else {
-                    "External connection"
-                },
-            );
-            return;
+            if !self.enabled {
+                ui.colored_label(
+                    MINT,
+                    if self.status.owned.contains(&key) {
+                        "Managed by Shoal"
+                    } else {
+                        "External connection"
+                    },
+                );
+                return;
+            }
+        } else {
+            ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
+            ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         }
-        ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
-        ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         if self.status.owned.contains(&key) {
             ui.colored_label(
                 MINT,
@@ -499,7 +512,13 @@ impl Patchbay {
                 if let Ok(plan) =
                     patch::plan(g, Pair(w.from, w.to), false, None, &self.status.owned)
                 {
-                    match crate::service::canvas::preview(&s.doc, g, &plan, true) {
+                    match crate::service::canvas::preview(
+                        &s.doc,
+                        g,
+                        &plan,
+                        true,
+                        &self.rack_index(g),
+                    ) {
                         Ok(_) if single => {
                             ui.label(format!(
                                 "Save {} to {}",

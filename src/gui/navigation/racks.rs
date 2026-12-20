@@ -66,6 +66,7 @@ impl Navigation {
                     ui.colored_label(GOLD, "Safety mute");
                     ui.colored_label(DIM, "All rack outputs are silent");
                 });
+                self.rack_controls(ui, &state);
                 if let Some(i) = racks
                     .workers
                     .iter()
@@ -108,10 +109,16 @@ impl Navigation {
                     }
                     ui.colored_label(
                         DIM,
-                        if state.data["service"] == "active" {
+                        if state.data["fixture_routing"] != true {
+                            "Observation only · use the manager CLI."
+                        } else if !self.patch.enabled {
+                            "View only. Enable editing in this window to manage racks and routes."
+                        } else if defs.is_empty() {
+                            "Create a rack to declare its inputs and outputs."
+                        } else if state.data["service"] == "active" {
                             "Choose a rack to inspect its ports and saved routes."
                         } else {
-                            "Manager inactive. Review and activate the session in the CLI."
+                            "Review activation to start the racks and restore eligible routes."
                         },
                     );
                 }
@@ -120,6 +127,40 @@ impl Navigation {
             self.inspector = true;
             self.pending_center = Some(t);
             ui.ctx().request_repaint();
+        }
+    }
+    fn rack_controls(&mut self, ui: &mut Ui, state: &State) {
+        let ready = !self.patch.status.pending && !self.patch.busy();
+        if state.data["fixture_routing"] == true {
+            if !self.patch.enabled {
+                let button=ui.add_enabled(ready,Button::new("Enable editing")).on_hover_text("Allow rack changes and managed routing in this window. Changes save immediately.");
+                if self.patch.clicked(button, "rack_enable") {
+                    self.patch.enabled = true;
+                }
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    if self
+                        .patch
+                        .clicked(ui.add_enabled(ready, Button::new("+ New rack")), "new_rack")
+                    {
+                        self.patch
+                            .open_boundary(state, "rack-create", None, ui.ctx());
+                    }
+                    if !state.active()
+                        && self.patch.clicked(
+                            ui.add_enabled(ready, Button::new("Review activation…")),
+                            "rack_activate",
+                        )
+                    {
+                        self.patch.open_boundary(state, "activate", None, ui.ctx());
+                    }
+                });
+                ui.colored_label(
+                    DIM,
+                    "Racks and routes save immediately. Save positions with Ctrl+S.",
+                );
+            }
+            ui.separator();
         }
     }
     fn rack_info(
@@ -148,6 +189,41 @@ impl Navigation {
                 jump = Some(Target::node(b.node));
             }
         });
+        if self.patch.enabled {
+            let ready = !self.patch.status.pending && !self.patch.busy() && w.state != "starting";
+            ui.horizontal_wrapped(|ui| {
+                let buttons = if live.is_some() {
+                    [("rack-edit", "Configure ports"), ("rack-stop", "Stop…")]
+                } else {
+                    [("rack-edit", "Configure ports"), ("rack-remove", "Remove…")]
+                };
+                for (op, title) in buttons {
+                    if self
+                        .patch
+                        .clicked(ui.add_enabled(ready, Button::new(title)), op)
+                    {
+                        self.patch.open_boundary(s, op, Some(d), ui.ctx());
+                    }
+                }
+                if live.is_none()
+                    && s.active()
+                    && self.patch.clicked(
+                        ui.add_enabled(
+                            ready,
+                            Button::new(if w.restart_required {
+                                "Restart…"
+                            } else {
+                                "Start…"
+                            }),
+                        ),
+                        "rack-restart",
+                    )
+                {
+                    self.patch
+                        .open_boundary(s, "rack-restart", Some(d), ui.ctx());
+                }
+            });
+        }
         if let Some(f) = &w.fault {
             ui.colored_label(Color32::LIGHT_RED, f);
         }
@@ -155,9 +231,9 @@ impl Navigation {
             ui.label(if w.state == "starting" {
                 "Waiting for a verified boundary."
             } else if w.restart_required {
-                "Review the cause, then explicitly restart this rack in the CLI."
+                "Review the cause before an explicit restart."
             } else {
-                "Review the session in the CLI before activation."
+                "Review activation or start this rack in edit mode."
             });
         }
         let pins = || {
@@ -303,7 +379,7 @@ impl Navigation {
                 ui.colored_label(DIM, reason.replace(&key, &d.name))
                     .on_hover_text(reason);
                 if r.paused.is_some() {
-                    ui.label("Review before explicit Resume in the CLI.");
+                    ui.label("Review this route in Routes before choosing Resume.");
                 } else if live.is_some() {
                     ui.label(row["next"].as_str().unwrap_or_default());
                 }

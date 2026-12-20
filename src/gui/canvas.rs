@@ -140,7 +140,9 @@ pub fn draw(
         14.,
         DIM,
     );
-    if let Some(state) = nav.patch.rack_state() {
+    if let Some(state) = nav.patch.rack_state()
+        && !nav.patch.enabled
+    {
         label(
             &p,
             pos2(bottom.left() + 206., y),

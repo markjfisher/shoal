@@ -1,3 +1,4 @@
+mod boundary;
 mod canvas;
 mod managed;
 mod navigation;
@@ -110,6 +111,9 @@ impl eframe::App for App {
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
         let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav, &mut self.library);
         self.nav.routes(ui.ctx(), &self.view);
+        if let Some(g) = self.view.graph.as_deref() {
+            self.nav.patch.boundary_dialog(ui.ctx(), g);
+        }
         self.library.show(ui.ctx(), &mut self.nav, &self.view);
         self.nav
             .patch

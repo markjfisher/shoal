@@ -26,8 +26,8 @@ impl Navigation {
         )
     }
     fn removal(&self, g: &Graph) -> Result<Plan, String> {
-        if self.patch.rack_state().is_some() {
-            return Err("Rack inspection is read-only".into());
+        if self.patch.rack_state().is_some() && !self.patch.enabled {
+            return Err("View only · enable editing in Racks".into());
         }
         if !self.patch.enabled {
             return Err("Read only · enable patching".into());

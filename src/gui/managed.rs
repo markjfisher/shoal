@@ -61,9 +61,11 @@ impl Authority {
         }
         Ok(reply)
     }
-    pub fn save(&self, draft: &Session, token: String) -> Result<u64> {
+    pub fn save(&self, draft: &Session, token: String, rack_edit: bool) -> Result<u64> {
         let data = serde_json::to_string(draft).map_err(|e| e.to_string())?;
-        Self::call(self.message("layout", Some(data), Some(token), false))?["revision"]
+        let mut msg = self.message("layout", Some(data), Some(token), false);
+        msg.edit = rack_edit;
+        Self::call(msg)?["revision"]
             .as_u64()
             .ok_or("Layout save unconfirmed".into())
     }
@@ -82,7 +84,7 @@ impl State {
     pub fn token(&self) -> String {
         self.data["expect"].as_str().unwrap().into()
     }
-    fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.data["service"] == "active" && self.data["fault"].is_null()
     }
     fn decode(mut v: Value) -> Result<Update> {
@@ -189,13 +191,13 @@ impl Attachment {
             return Err("Operation pending".into());
         }
         let state = self.state.as_ref().ok_or("Disconnected")?;
-        if state.racks.is_some() {
-            return Err("Rack inspection is read-only".into());
-        }
         let token = state.token();
-        let msg = self
+        let mut msg = self
             .authority
             .message(op, arg, Some(token.clone()), release);
+        msg.edit = state.racks.is_some();
+        let review = (msg.edit && (op.starts_with("rack-") || op == "activate"))
+            .then(|| self.authority.message("rack-preview", None, None, false));
         let result = self.authority.message("result", Some(token), None, false);
         let (tx, rx) = mpsc::sync_channel(1);
         self.request = Some(rx);
@@ -203,6 +205,16 @@ impl Attachment {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let run = || {
+                if let Some(preview) = review {
+                    let mut matches = false;
+                    let code = ipc::exchange(preview, |r| {
+                        matches = r["expect"].as_str() == msg.expect.as_deref();
+                        Ok(())
+                    })?;
+                    if code > 1 || !matches {
+                        return Err("Session changed · review the operation again".into());
+                    }
+                }
                 Authority::call(msg)?;
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 loop {
@@ -234,7 +246,21 @@ impl Attachment {
         });
         Ok(())
     }
-    pub fn dispatch(&mut self, ctx: &Context, plan: Option<&Plan>, id: u64) -> Result<()> {
+    pub fn dispatch(
+        &mut self,
+        ctx: &Context,
+        plan: Option<&Plan>,
+        id: u64,
+        enabled: bool,
+    ) -> Result<()> {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.racks.is_some() && (!enabled || s.data["fixture_routing"] != true))
+        {
+            self.action = None;
+            return Err("Require explicit rack editing".into());
+        }
         if let Some(plan) = plan {
             self.submit(
                 ctx,
@@ -304,7 +330,6 @@ impl App {
         match update {
             Some(Ok(FrameUpdate::Incomplete(reason))) => {
                 self.view.phase = Phase::Incomplete(reason);
-                self.nav.patch.enabled = false;
                 a.open = false;
                 a.confirm = None;
             }
@@ -318,10 +343,8 @@ impl App {
                     self.library.reconnect();
                 }
                 a.confirm = None;
-                if u.state.racks.is_none() {
-                    self.library
-                        .observe(&a.authority, &u.state, &mut self.nav.ws);
-                }
+                self.library
+                    .observe(&a.authority, &u.state, &mut self.nav.ws);
                 // A stop can withdraw the binding before PipeWire removes the
                 // card. Keep inspecting the definition, never the retiring token.
                 if let Some(id) = self.nav.rack_detail
@@ -438,7 +461,7 @@ impl Navigation {
             ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
             ui.push_id(v.revision,|ui|{
                 if s.racks.is_some(){
-                    ui.colored_label(MINT,"Viewing muted racks · routing is controlled by the manager CLI");
+                    ui.colored_label(MINT,if patch.enabled {"Safety mute · routing changes save immediately"}else{"View only · use Racks to enable editing"});
                 }else if !s.active() {
                     ui.label("Review the routes below. Activation restores enabled routes, including future arrivals.");
                     let activate=ui.add_enabled(ready,Button::new("Activate reviewed routes"));

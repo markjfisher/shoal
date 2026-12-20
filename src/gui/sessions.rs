@@ -6,7 +6,7 @@ use super::{
 use crate::{
     feed::{Phase, View},
     graph::Graph,
-    session::{layout::Layout, resolve::Index, store::Editor, *},
+    session::{layout::Layout, store::Editor, *},
 };
 use eframe::egui::*;
 use std::{path::PathBuf, time::Duration};
@@ -87,7 +87,11 @@ impl Document {
             let (authority, token) = self.editor.remote.as_ref().ok_or(
                 "Layout changed elsewhere or disconnected · review and discard or reconnect",
             )?;
-            let rev = authority.save(&self.layout.draft, token.clone())?;
+            let rack = nav.patch.rack_state().is_some();
+            if rack && !nav.patch.enabled {
+                return Err("Enable editing in Racks before saving".into());
+            }
+            let rev = authority.save(&self.layout.draft, token.clone(), rack)?;
             self.editor.base = self.layout.draft.clone();
             self.editor.base.revision = rev;
         }
@@ -166,13 +170,19 @@ impl Library {
                 let draft = &mut d.layout.draft;
                 draft.revision = next.revision;
                 draft.routes = next.routes.clone();
+                draft.racks.clone_from(&next.racks);
+                draft.nodes.retain(|n| {
+                    !matches!(n.selector, Selector::Rack { .. })
+                        || next.nodes.iter().any(|b| b.selector == n.selector)
+                });
                 for n in &next.nodes {
                     if let Some(local) = draft.nodes.iter_mut().find(|m| m.selector == n.selector) {
                         local.key.clone_from(&n.key)
-                    } else if next
-                        .routes
-                        .iter()
-                        .any(|r| r.output.node == n.key || r.input.node == n.key)
+                    } else if matches!(n.selector, Selector::Rack { .. })
+                        || next
+                            .routes
+                            .iter()
+                            .any(|r| r.output.node == n.key || r.input.node == n.key)
                     {
                         let mut n = n.clone();
                         n.position = None;
@@ -240,7 +250,8 @@ impl Library {
             if first && doc.restore {
                 nav.ws = Default::default();
             }
-            doc.layout.reconcile(g, &mut nav.ws, size);
+            doc.layout
+                .reconcile_indexed(g, &mut nav.ws, size, nav.patch.rack_index(g));
             if first {
                 if doc.restore {
                     if let Some(view) = doc.last.or_else(|| store::camera(&doc.editor.base).ok()) {
@@ -275,6 +286,10 @@ impl Library {
     pub fn track(&mut self, ctx: &Context, nav: &Navigation) {
         let Some(doc) = &mut self.active else { return };
         if doc.synced.is_none() || nav.ws.dragging() {
+            return;
+        }
+        if nav.patch.rack_state().is_some() && !nav.patch.enabled {
+            doc.edit = nav.ws.edit;
             return;
         }
         if doc.edit != nav.ws.edit {
@@ -330,19 +345,22 @@ impl Library {
         }
         ui.separator();
         ui.colored_label(MINT, "Restore preview   /   No link changes");
-        for line in resolve::preview(&doc.layout.draft, g, &nav.patch.status.owned) {
-            ui.label(line);
+        let index = nav.patch.rack_index(g);
+        if let Some(state) = nav.patch.rack_state() {
+            let layout = doc.layout.draft.layouts();
+            let matched = layout.keys().filter(|s| index.unique(s).is_ok()).count();
+            ui.label(format!("Layout {matched}/{} matched · {} saved routes. Review routing separately in Routes.",layout.len(),state.doc.routes.len()));
+        } else {
+            for line in resolve::preview(&doc.layout.draft, g, &nav.patch.status.owned) {
+                ui.label(line);
+            }
         }
-        let index = Index::new(g);
         ui.collapsing("Review live identities and positions", |ui| {
-            for c in &g.cards {
-                let k = c.node.key;
-                if let Ok(s) = resolve::candidate(g, c)
-                    && index.unique(&s).is_ok()
-                {
-                    let [x, y] = nav.ws.positions[&k];
-                    ui.label(format!("#{}   {x:.1}, {y:.1}   {s:?}", k.id));
-                }
+            let mut entries: Vec<_> = index.eligible().collect();
+            entries.sort_by_key(|(_, k)| k.id);
+            for (s, k) in entries {
+                let [x, y] = nav.ws.positions[&k];
+                ui.label(format!("#{}   {x:.1}, {y:.1}   {s:?}", k.id));
             }
         });
         for reason in &doc.layout.blocked {
@@ -651,7 +669,8 @@ impl Library {
             {
                 doc.layout.discard(&doc.editor.base, &mut nav.ws);
                 if let Some(g) = v.graph.as_deref() {
-                    doc.layout.reconcile(g, &mut nav.ws, nav.size);
+                    doc.layout
+                        .reconcile_indexed(g, &mut nav.ws, nav.size, nav.patch.rack_index(g));
                 }
             } else {
                 return Ok(());
@@ -695,7 +714,8 @@ impl Library {
                     let d = self.active.as_mut().unwrap();
                     d.editor.conflict = false;
                     d.layout.discard(&d.editor.base, &mut nav.ws);
-                    d.layout.reconcile(g, &mut nav.ws, nav.size);
+                    d.layout
+                        .reconcile_indexed(g, &mut nav.ws, nav.size, nav.patch.rack_index(g));
                     ui.ctx().request_repaint();
                     self.remap = None;
                     self.message.clear();

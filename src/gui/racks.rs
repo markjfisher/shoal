@@ -108,6 +108,17 @@ impl Racks {
 }
 
 impl Patchbay {
+    pub fn rack_index<'g>(&self, g: &'g Graph) -> session::resolve::Index<'g> {
+        let mut index = session::resolve::Index::new(g);
+        if let Some(racks) = self.rack_state().and_then(|s| s.racks.as_ref()) {
+            for c in &g.cards {
+                if let Some(w) = racks.worker(c.node.key) {
+                    index.bind(w.id, c)
+                }
+            }
+        }
+        index
+    }
     pub fn rack_state(&self) -> Option<&State> {
         self.managed
             .as_ref()?
