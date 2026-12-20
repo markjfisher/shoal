@@ -3,6 +3,8 @@ mod controls;
 mod mapping;
 #[cfg(feature = "service-qa")]
 mod meters;
+#[cfg(feature = "studio")]
+mod studio;
 use super::{
     canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
     managed::State,
@@ -26,6 +28,8 @@ pub(super) enum Focus {
 }
 
 pub struct Page {
+    #[cfg(feature = "studio")]
+    pub(super) studio: Option<studio::Panel>,
     pub id: KeyId,
     snapshot: Arc<State>,
     controls: controls::Editor,
@@ -44,6 +48,9 @@ impl Navigation {
             a.state.clone()
         }) {
             self.mixer = Some(Page {
+                #[cfg(feature = "studio")]
+                studio: (snapshot.doc.schema == 3)
+                    .then(|| studio::Panel::new(ctx, self.patch.managed.as_ref().unwrap())),
                 id,
                 #[cfg(feature = "service-qa")]
                 offline: (snapshot.data["offline_rack"] == id.to_string())
@@ -82,7 +89,7 @@ impl Navigation {
         };
         let worker = &state.racks.as_ref().unwrap().workers[i];
         let plan = &d.plan;
-        page.controls.refresh(patch, worker, current);
+
         let area = ui.max_rect();
         let p = ui.painter();
         p.rect_filled(area, 0, BG);
@@ -137,6 +144,40 @@ impl Navigation {
                 "Stale snapshot · return to System graph for connection status",
             );
         }
+        #[cfg(feature = "studio")]
+        if let Some(st) = &mut page.studio {
+            main.horizontal(|ui| {
+                if patch.clicked(
+                    ui.add_enabled(
+                        !page.controls.busy(),
+                        Button::new("Processors").selected(!st.mixer),
+                    ),
+                    "tab_processors",
+                ) {
+                    st.mixer = false
+                }
+                if patch.clicked(
+                    ui.add_enabled(
+                        state.data["studio"]["temporary"][id.to_string()].is_null(),
+                        Button::new("Mixer").selected(st.mixer),
+                    ),
+                    "tab_mixer",
+                ) {
+                    st.mixer = true
+                }
+                ui.colored_label(MINT, "Offline studio   /   48 kHz   /   Synthetic input");
+            });
+            if !st.mixer {
+                st.show(&mut main, &mut inspector, patch, state, plan, current);
+                if back {
+                    patch.managed.as_mut().unwrap().hold = None;
+                } else {
+                    self.mixer = Some(page)
+                }
+                return;
+            }
+        }
+        page.controls.refresh(patch, worker, current);
         main.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Mixer").size(27.).strong());
             ui.colored_label(

@@ -41,7 +41,12 @@ impl Navigation {
         let r = ui
             .selectable_label(
                 self.rack_list || self.rack_detail.is_some(),
-                RichText::new(format!("Racks   {bound}/{}", workers.len())).color(color),
+                RichText::new(if s.doc.schema == 3 {
+                    format!("Racks   {}   ·   Offline", workers.len())
+                } else {
+                    format!("Racks   {bound}/{}", workers.len())
+                })
+                .color(color),
             )
             .on_hover_text("Inspect racks and verified ports");
         if self.patch.clicked(r, "racks") {
@@ -132,6 +137,8 @@ impl Navigation {
                             "View only. Enable editing in this window to manage racks and routes."
                         } else if defs.is_empty() {
                             "Create a rack to declare its inputs and outputs."
+                        } else if state.doc.schema == 3 {
+                            "Open a rack for offline processing · native audio disabled"
                         } else if state.data["service"] == "active" {
                             "Choose a rack to inspect its ports and saved routes."
                         } else {
@@ -163,7 +170,8 @@ impl Navigation {
                         self.patch
                             .open_boundary(state, "rack-create", None, ui.ctx());
                     }
-                    if !state.active()
+                    if state.doc.schema != 3
+                        && !state.active()
                         && self.patch.clicked(
                             ui.add_enabled(ready, Button::new("Review activation…")),
                             "rack_activate",
@@ -248,7 +256,9 @@ impl Navigation {
             ui.colored_label(Color32::LIGHT_RED, f);
         }
         if live.is_none() {
-            ui.label(if w.state == "starting" {
+            ui.label(if s.doc.schema == 3 {
+                "Open rack to add processors and inspect synthetic levels."
+            } else if w.state == "starting" {
                 "Waiting for a verified boundary."
             } else if w.restart_required {
                 "Review the cause before an explicit restart."

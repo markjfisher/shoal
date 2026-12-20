@@ -257,6 +257,10 @@ impl Driver {
         if let Some(panel) = nav.mixer.as_ref().and_then(|page| page.offline.as_ref()) {
             data["offline"] = panel.shown.clone();
         }
+        #[cfg(feature = "studio")]
+        if let Some(panel) = nav.mixer.as_ref().and_then(|page| page.studio.as_ref()) {
+            data["plugin_feedback"] = panel.shown.clone();
+        }
         if let Some(state) = nav.patch.rack_state() {
             let racks = state.racks.as_ref().unwrap();
             let labels = racks
@@ -266,7 +270,7 @@ impl Driver {
                 .collect::<std::collections::BTreeMap<_, _>>();
             data["racks"] = serde_json::json!({
                 "workers":racks.workers, "labels":labels,
-                "saved":state.doc.racks, "revision":state.doc.revision,
+                "chains":state.doc.chains,"studio":state.data.get("studio"),"saved":state.doc.racks, "revision":state.doc.revision,
                 "instance":state.data["instance"], "routes":state.data["routes"],
                 "detail":nav.rack_detail, "list":nav.rack_list
             });

@@ -257,7 +257,12 @@ impl Attachment {
                 }
                 if matches!(
                     msg.op.as_str(),
-                    "rack-adjust" | "rack-commit" | "rack-cancel" | "rack-map"
+                    "rack-adjust"
+                        | "rack-commit"
+                        | "rack-cancel"
+                        | "rack-map"
+                        | "rack-plugin"
+                        | "rack-plugin-adjust"
                 ) {
                     // Parameter transactions complete synchronously on the manager.
                     // Retain only an accepted adjustment socket, never block paint.
@@ -289,14 +294,22 @@ impl Attachment {
                     } else {
                         match msg.op.as_str() {
                             "rack-map" => "Output map saved · audio application unavailable",
-                            "rack-adjust" => "Temporary target accepted",
+                            "rack-plugin" => v["message"]
+                                .as_str()
+                                .unwrap_or("Saved")
+                                .split(" · result")
+                                .next()
+                                .unwrap(),
+                            "rack-adjust" | "rack-plugin-adjust" => "Temporary target accepted",
                             "rack-cancel" => "Temporary target cancelled",
                             _ => "Target saved · audio application unavailable",
                         }
                         .into()
                     };
                     return Ok(Completion {
-                        hold: (accepted && msg.op == "rack-adjust").then_some((ticket, socket)),
+                        hold: (accepted
+                            && matches!(msg.op.as_str(), "rack-adjust" | "rack-plugin-adjust"))
+                        .then_some((ticket, socket)),
                         line,
                         failed: !accepted,
                         unknown,

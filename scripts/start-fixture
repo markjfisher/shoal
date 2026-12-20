@@ -15,8 +15,15 @@ def stop(signum, frame):
     raise SystemExit(0)
 
 
-def studio(repo, stack, server, root, env, start, run, remote, source, offline):
+def studio(
+    repo, stack, server, root, env, start, run, remote, source, offline, plugins
+):
     gui = repo / "target/release/shoal"
+    if plugins:
+        if not gui.is_file() or not gui.with_name("shoal-ladspa").is_file():
+            raise SystemExit(
+                "Run cargo build --release --locked --features studio first."
+            )
     if offline:
         gui = repo / "target/debug/shoal"
         env["SHOAL_OFFLINE_RACK"] = "c1000000-0000-4000-8000-00000000001e"
@@ -25,7 +32,9 @@ def studio(repo, stack, server, root, env, start, run, remote, source, offline):
             raise SystemExit(
                 "Build the gui,service-qa debug binary and scripts/build-muted-worker --qa first."
             )
-    if not gui.is_file() or not gui.with_name("shoal-muted").is_file():
+    if not plugins and (
+        not gui.is_file() or not gui.with_name("shoal-muted").is_file()
+    ):
         raise SystemExit("Build the release GUI and scripts/build-muted-worker first.")
     display = os.environ.get("WAYLAND_DISPLAY")
     if not display:
@@ -35,34 +44,112 @@ def studio(repo, stack, server, root, env, start, run, remote, source, offline):
     env.update(WAYLAND_DISPLAY=display, XDG_DATA_HOME=root / "data")
     if os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1":
         env["LIBGL_ALWAYS_SOFTWARE"] = "1"
-    run(gui, "--import", source or repo / "tests/m3/sessions/empty.json", "studio")
+
+    def studio_call(*args):
+        result = subprocess.run(
+            args, env=env, capture_output=True, text=True, timeout=6
+        )
+        # A preview may report unresolved routes while retaining its token.
+        if result.returncode != 1 or args[-2:] != ("rack-preview", "--json"):
+            result.check_returncode()
+        return result.stdout
+
+    if plugins:
+        env["HOME"] = str(Path.home())
+        if "LADSPA_PATH" in os.environ:
+            env["LADSPA_PATH"] = os.environ["LADSPA_PATH"]
+        try:
+            studio_call(
+                gui, "--import", source or repo / "tests/m4/empty.json", "studio"
+            )
+        except subprocess.CalledProcessError as e:
+            raise SystemExit(e.stderr or e.stdout) from e
+    else:
+        run(gui, "--import", source or repo / "tests/m3/sessions/empty.json", "studio")
     base = [gui, "--remote", root / remote]
     session = ["--session", "studio"]
-    manager = start(*base, *session, "serve-muted", str(server.pid), "--edit")
-    deadline = time.monotonic() + 5
-    while True:
-        if manager.poll() is not None:
-            raise SystemExit(manager.stdout.read().decode())
-        result = subprocess.run(
-            [*base, *session, "status", "--json"],
-            env=env,
-            capture_output=True,
-            timeout=5,
+
+    def start_manager():
+        manager = start(
+            *base,
+            *session,
+            "serve-studio" if plugins else "serve-muted",
+            str(server.pid),
+            "--edit",
         )
-        if result.returncode in (0, 1) and result.stdout:
-            status = json.loads(result.stdout)
-            if (
-                status.get("fixture_pid") == server.pid
-                and status.get("fixture_routing")
-                and status.get("service") == "inactive"
-            ):
-                break
-        if time.monotonic() >= deadline:
-            raise SystemExit("No verified private manager")
-        time.sleep(0.05)
+        deadline = time.monotonic() + 5
+        while True:
+            if manager.poll() is not None:
+                raise SystemExit(manager.stdout.read().decode())
+            result = subprocess.run(
+                [*base, *session, "status", "--json"],
+                env=env,
+                capture_output=True,
+                timeout=5,
+            )
+            if result.returncode in (0, 1) and result.stdout:
+                status = json.loads(result.stdout)
+                if (
+                    status.get("fixture_pid") == server.pid
+                    and status.get("fixture_routing")
+                    and status.get("service") == "inactive"
+                ):
+                    break
+            if time.monotonic() >= deadline:
+                raise SystemExit("No verified private manager")
+            time.sleep(0.05)
+        return manager
+
+    manager = start_manager()
     if offline:
         offline_demo(base + session, env, start, manager, server)
         return
+    if plugins:
+        print("Synthetic input only. Enable editing, then choose + New rack.")
+        print(
+            "Trusted LADSPA only. Changes save immediately inside this disposable fixture."
+        )
+        print("Close windows before restart or quit. Use export PATH to keep a copy.")
+        while manager.poll() is None and server.poll() is None:
+            start(*base, "--gui", *session, "--attach")
+            while True:
+                command = input(
+                    "Enter opens a window · restart · export PATH · quit deletes fixture > "
+                ).strip()
+                if not command:
+                    break
+                if command.startswith("export "):
+                    path = Path(command[7:].strip()).expanduser().absolute()
+                    try:
+                        studio_call(gui, "--export", "studio", path)
+                        print("Exported", path)
+                    except subprocess.CalledProcessError as e:
+                        print("Export refused", e.stderr or e.stdout)
+                elif command in ("quit", "restart"):
+                    try:
+                        review = json.loads(
+                            studio_call(*base, *session, "rack-preview", "--json")
+                        )
+                        studio_call(
+                            *base,
+                            *session,
+                            "stop",
+                            "--edit",
+                            "--expect",
+                            review["expect"],
+                        )
+                    except subprocess.CalledProcessError as e:
+                        print(
+                            "Stop refused. Check the studio and try again.",
+                            e.stderr or e.stdout,
+                        )
+                        continue
+                    manager.wait(4)
+                    if command == "quit":
+                        return
+                    manager = start_manager()
+                    break
+        raise SystemExit("Studio stopped unexpectedly")
     print("Private studio ready. Safety mute enforced. This session is disposable.")
     print(
         "Close windows before exiting. Export a saved copy outside", root, "to keep it."
@@ -131,18 +218,23 @@ def main():
     parser.add_argument(
         "--import-session",
         type=Path,
-        help="Start the studio from a saved schema 2 export",
+        help="Start the studio from a matching export (rack schema 2, plugin schema 3)",
     )
     parser.add_argument(
         "--offline-demo",
         action="store_true",
         help="Run the D4 QA-only Matrix diagnostic in a disposable private studio",
     )
+    parser.add_argument(
+        "--plugin-studio",
+        action="store_true",
+        help="Run offline LADSPA on the disposable private fixture",
+    )
     args = parser.parse_args()
-    if args.offline_demo and (args.rack_studio or args.import_session):
-        parser.error("--offline-demo uses a fixed private studio")
-    if args.import_session and not args.rack_studio:
-        parser.error("--import-session requires --rack-studio")
+    if sum((args.plugin_studio, args.offline_demo, args.rack_studio)) > 1:
+        parser.error("Choose one studio mode")
+    if args.import_session and not (args.rack_studio or args.plugin_studio):
+        parser.error("--import-session requires --rack-studio or --plugin-studio")
     if not __debug__:
         raise SystemExit(
             "The fixture requires Python assertions. Disable PYTHONOPTIMIZE."
@@ -161,7 +253,7 @@ def main():
             run("pw-link", "-r", remote, *pair)
         m0["manifest"](m0["normalize"](dump()), 0)
 
-        if args.rack_studio or args.offline_demo:
+        if args.rack_studio or args.offline_demo or args.plugin_studio:
             return studio(
                 repo,
                 stack,
@@ -173,6 +265,7 @@ def main():
                 remote,
                 args.import_session,
                 args.offline_demo,
+                args.plugin_studio,
             )
         print(
             "Private PipeWire fixture ready. Keep this terminal open. Ctrl+C stops it.\n"
