@@ -13,6 +13,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef SHOAL_D5_TRACE
+#include "../../src/service/worker/trace.h"
+#endif
 static unsigned n, channels, capacity, voice;
 static bool source;
 static void *ports[16];
@@ -35,6 +38,10 @@ static void process(void *data, struct spa_io_position *p) {
   unsigned k = atomic_load(&head->done);
   if (k >= capacity)
     return;
+#ifdef SHOAL_D5_TRACE
+  struct event *event = trace_begin(p);
+  uint64_t mask = 0;
+#endif
   uint64_t at = p->clock.position;
   if (!k)
     head->first = at;
@@ -45,6 +52,9 @@ static void process(void *data, struct spa_io_position *p) {
                      : p->clock.rate.denom != 48000 || p->clock.rate.num != 1
                          ? 5
                          : 1;
+#ifdef SHOAL_D5_TRACE
+    trace_finish(event, 0, 0, head->failed);
+#endif
     return;
   }
   head->next = at + n;
@@ -54,6 +64,9 @@ static void process(void *data, struct spa_io_position *p) {
       head->failed = 2;
       continue;
     }
+#ifdef SHOAL_D5_TRACE
+    mask |= 1ull << ch;
+#endif
     struct spa_data *d = b->buffer->datas;
     struct spa_chunk *c = d->chunk;
     unsigned offset = source ? 0 : c->offset;
@@ -81,6 +94,9 @@ static void process(void *data, struct spa_io_position *p) {
     if (pw_filter_queue_buffer(ports[ch], b) < 0)
       head->failed = 3;
   }
+#ifdef SHOAL_D5_TRACE
+  trace_finish(event, source ? 0 : mask, source ? mask : 0, head->failed);
+#endif
   uint64_t dt = now() - t;
   if (dt > head->max_ns)
     head->max_ns = dt;
@@ -102,6 +118,9 @@ int main(int argc, char **argv) {
   socklen_t size = sizeof cred;
   assert(!getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &size) &&
          cred.uid == geteuid() && cred.pid == atoi(argv[1]));
+#ifdef SHOAL_D5_TRACE
+  trace_init(root);
+#endif
   source = atoi(argv[2]);
   n = atoi(argv[3]);
   channels = atoi(argv[4]);

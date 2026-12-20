@@ -1,0 +1,418 @@
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Incomplete("missing bind info for 92") replaced=None links=Some([])
+feed 1.4 Live replaced=Some(3) links=Some([])
+take 1.4 Live gap=true
+feed 1.5 Live replaced=None links=Some([(88, 126, 65)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(88, 126, 65)])
+take 1.6 Live gap=false
+feed 1.7 Live replaced=None links=Some([(88, 126, 65)])
+take 1.7 Live gap=false
+feed 1.8 Live replaced=None links=Some([(88, 126, 65), (133, 135, 93)])
+take 1.8 Live gap=false
+feed 1.9 Live replaced=None links=Some([(88, 126, 65), (133, 135, 93)])
+take 1.9 Live gap=false
+feed 1.10 Live replaced=None links=Some([(88, 126, 65)])
+take 1.10 Live gap=false
+retired 1.10 source link=133 endpoints=Pair((Token { generation: 1, binding: 105, id: 89 }, Token { generation: 1, binding: 112, id: 135 }), (Token { generation: 1, binding: 98, id: 98 }, Token { generation: 1, binding: 101, id: 93 })) gap=false
+feed 1.11 Live replaced=None links=Some([(88, 126, 65)])
+take 1.11 Live gap=false
+feed 1.12 Live replaced=None links=Some([(88, 126, 65)])
+take 1.12 Live gap=false
+feed 1.13 Live replaced=None links=Some([(88, 126, 65)])
+take 1.13 Live gap=false
+feed 1.14 Live replaced=None links=Some([(88, 126, 65)])
+take 1.14 Live gap=false
+feed 1.15 Live replaced=None links=Some([(47, 94, 135), (88, 126, 65)])
+take 1.15 Live gap=false
+feed 1.16 Live replaced=None links=Some([(47, 94, 135), (88, 126, 65)])
+take 1.16 Live gap=false
+feed 1.17 Live replaced=None links=Some([(88, 126, 65)])
+take 1.17 Live gap=false
+retired 1.17 source link=47 endpoints=Pair((Token { generation: 1, binding: 115, id: 113 }, Token { generation: 1, binding: 122, id: 94 }), (Token { generation: 1, binding: 124, id: 99 }, Token { generation: 1, binding: 127, id: 135 })) gap=false
+feed 1.18 Live replaced=None links=Some([(88, 126, 65)])
+take 1.18 Live gap=false
+feed 1.19 Live replaced=None links=Some([(88, 126, 65), (89, 94, 135)])
+take 1.19 Live gap=false
+feed 1.20 Live replaced=None links=Some([(88, 126, 65), (89, 94, 135)])
+take 1.20 Live gap=false
+feed 1.21 Live replaced=None links=Some([(88, 126, 65), (89, 94, 135)])
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Live replaced=None links=Some([])
+take 1.3 Live gap=false
+feed 1.4 Live replaced=None links=Some([(108, 126, 65)])
+take 1.4 Live gap=false
+feed 1.5 Live replaced=None links=Some([(108, 126, 65), (112, 94, 114)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(108, 126, 65), (112, 94, 114)])
+take 1.6 Live gap=false
+feed 1.7 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(108, 126, 65), (112, 94, 114)])
+take 1.7 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(122, 64, 27)])
+take 2.3 Live gap=false
+feed 2.4 Live replaced=None links=Some([(122, 64, 27)])
+take 2.4 Live gap=false
+feed 2.5 Live replaced=None links=Some([])
+take 2.5 Live gap=false
+retired 2.5 record-left link=122 endpoints=Pair((Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 52, id: 64 }), (Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 15, id: 27 })) gap=false
+feed 2.6 Live replaced=None links=Some([])
+take 2.6 Live gap=false
+feed 2.7 Live replaced=None links=Some([(118, 64, 30)])
+take 2.7 Live gap=false
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'master_gain_input'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #61 / monitor_FL [FL] #64 to Recorder sink #26 / playback_FL [FL] #30 {118: 204} [('-', 'Link'), ('+', 'Link')]
+feed 2.8 Live replaced=None links=Some([(118, 64, 30)])
+take 2.8 Live gap=false
+feed 2.9 Live replaced=None links=Some([(118, 64, 30)])
+take 2.9 Live gap=false
+feed 2.10 Live replaced=None links=Some([(118, 64, 30)])
+take 2.10 Live gap=false
+feed 2.11 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.11 Live gap=false
+feed 2.12 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.12 Live gap=false
+feed 2.13 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.13 Live gap=false
+feed 2.14 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.14 Live gap=false
+feed 2.15 Live replaced=None links=Some([(118, 64, 30)])
+take 2.15 Live gap=false
+retired 2.15 source link=99 endpoints=Pair((Token { generation: 2, binding: 178, id: 119 }, Token { generation: 2, binding: 185, id: 114 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.16 Live replaced=None links=Some([(118, 64, 30)])
+take 2.16 Live gap=false
+feed 2.17 Live replaced=None links=Some([(118, 64, 30)])
+take 2.17 Live gap=false
+feed 2.18 Live replaced=None links=Some([(118, 64, 30)])
+take 2.18 Live gap=false
+feed 2.19 Live replaced=None links=Some([(112, 99, 104), (118, 64, 30)])
+take 2.19 Live gap=false
+feed 2.20 Live replaced=None links=Some([(112, 99, 104), (118, 64, 30)])
+take 2.20 Live gap=false
+feed 2.21 Live replaced=None links=Some([(118, 64, 30)])
+take 2.21 Live gap=false
+retired 2.21 source link=112 endpoints=Pair((Token { generation: 2, binding: 202, id: 119 }, Token { generation: 2, binding: 209, id: 99 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.22 Live replaced=None links=Some([(118, 64, 30)])
+take 2.22 Live gap=false
+feed 2.23 Live replaced=None links=Some([(118, 64, 30)])
+take 2.23 Live gap=false
+feed 2.24 Live replaced=None links=Some([(118, 64, 30)])
+take 2.24 Live gap=false
+feed 2.25 Live replaced=None links=Some([(118, 64, 30)])
+take 2.25 Live gap=false
+feed 2.26 Live replaced=None links=Some([(113, 102, 99), (118, 64, 30)])
+take 2.26 Live gap=false
+feed 2.27 Live replaced=None links=Some([(113, 102, 99), (118, 64, 30)])
+take 2.27 Live gap=false
+feed 2.28 Live replaced=None links=Some([(118, 64, 30)])
+take 2.28 Live gap=false
+retired 2.28 source link=113 endpoints=Pair((Token { generation: 2, binding: 212, id: 108 }, Token { generation: 2, binding: 219, id: 102 }), (Token { generation: 2, binding: 221, id: 107 }, Token { generation: 2, binding: 224, id: 99 })) gap=false
+feed 2.29 Live replaced=None links=Some([(118, 64, 30)])
+take 2.29 Live gap=false
+feed 2.30 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+take 2.30 Live gap=false
+feed 2.31 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+take 2.31 Live gap=false
+feed 2.32 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Incomplete("missing bind info for 88") replaced=None links=Some([])
+feed 1.4 Live replaced=Some(3) links=Some([])
+take 1.4 Live gap=true
+feed 1.5 Live replaced=None links=Some([(122, 64, 30)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(87, 102, 89), (122, 64, 30)])
+take 1.6 Live gap=false
+feed 1.7 Live replaced=None links=Some([(87, 102, 89), (122, 64, 30)])
+take 1.7 Live gap=false
+feed 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(87, 102, 89), (122, 64, 30)])
+take 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(124, 29, 62)])
+take 2.3 Live gap=false
+feed 2.4 Live replaced=None links=Some([(124, 29, 62)])
+take 2.4 Live gap=false
+feed 2.5 Live replaced=None links=Some([])
+take 2.5 Live gap=false
+retired 2.5 record-left link=124 endpoints=Pair((Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 17, id: 29 }), (Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 50, id: 62 })) gap=false
+feed 2.6 Live replaced=None links=Some([])
+take 2.6 Live gap=false
+feed 2.7 Live replaced=None links=Some([(118, 29, 65)])
+take 2.7 Live gap=false
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #65 {118: 204} [('-', 'Link'), ('+', 'Link')]
+feed 2.8 Live replaced=None links=Some([(118, 29, 65)])
+take 2.8 Live gap=false
+feed 2.9 Live replaced=None links=Some([(118, 29, 65)])
+take 2.9 Live gap=false
+feed 2.10 Live replaced=None links=Some([(118, 29, 65)])
+take 2.10 Live gap=false
+feed 2.11 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.11 Live gap=false
+feed 2.12 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.12 Live gap=false
+feed 2.13 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.13 Live gap=false
+feed 2.14 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.14 Live gap=false
+feed 2.15 Live replaced=None links=Some([(118, 29, 65)])
+take 2.15 Live gap=false
+retired 2.15 source link=99 endpoints=Pair((Token { generation: 2, binding: 178, id: 119 }, Token { generation: 2, binding: 185, id: 114 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.16 Live replaced=None links=Some([(118, 29, 65)])
+take 2.16 Live gap=false
+feed 2.17 Live replaced=None links=Some([(118, 29, 65)])
+take 2.17 Live gap=false
+feed 2.18 Live replaced=None links=Some([(118, 29, 65)])
+take 2.18 Live gap=false
+feed 2.19 Live replaced=None links=Some([(112, 99, 104), (118, 29, 65)])
+take 2.19 Live gap=false
+feed 2.20 Live replaced=None links=Some([(112, 99, 104), (118, 29, 65)])
+take 2.20 Live gap=false
+feed 2.21 Live replaced=None links=Some([(118, 29, 65)])
+take 2.21 Live gap=false
+retired 2.21 source link=112 endpoints=Pair((Token { generation: 2, binding: 202, id: 119 }, Token { generation: 2, binding: 209, id: 99 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.22 Live replaced=None links=Some([(118, 29, 65)])
+take 2.22 Live gap=false
+feed 2.23 Live replaced=None links=Some([(118, 29, 65)])
+take 2.23 Live gap=false
+feed 2.24 Live replaced=None links=Some([(118, 29, 65)])
+take 2.24 Live gap=false
+feed 2.25 Live replaced=None links=Some([(118, 29, 65)])
+take 2.25 Live gap=false
+feed 2.26 Live replaced=None links=Some([(113, 102, 99), (118, 29, 65)])
+take 2.26 Live gap=false
+feed 2.27 Live replaced=None links=Some([(113, 102, 99), (118, 29, 65)])
+take 2.27 Live gap=false
+feed 2.28 Live replaced=None links=Some([(118, 29, 65)])
+take 2.28 Live gap=false
+retired 2.28 source link=113 endpoints=Pair((Token { generation: 2, binding: 212, id: 108 }, Token { generation: 2, binding: 219, id: 102 }), (Token { generation: 2, binding: 221, id: 107 }, Token { generation: 2, binding: 224, id: 99 })) gap=false
+feed 2.29 Live replaced=None links=Some([(118, 29, 65)])
+take 2.29 Live gap=false
+feed 2.30 Live replaced=None links=Some([(118, 29, 65), (119, 102, 99)])
+take 2.30 Live gap=false
+feed 2.31 Live replaced=None links=Some([(118, 29, 65), (119, 102, 99)])
+take 2.31 Live gap=false
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Live replaced=None links=Some([])
+take 1.3 Live gap=false
+feed 1.4 Live replaced=None links=Some([(112, 29, 65)])
+take 1.4 Live gap=false
+feed 1.5 Live replaced=None links=Some([(112, 29, 65), (114, 102, 87)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(112, 29, 65), (114, 102, 87)])
+take 1.6 Live gap=false
+feed 1.7 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(112, 29, 65), (114, 102, 87)])
+take 1.7 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(124, 64, 27)])
+take 2.3 Live gap=false
+feed 2.4 Live replaced=None links=Some([(124, 64, 27)])
+take 2.4 Live gap=false
+feed 2.5 Live replaced=None links=Some([])
+take 2.5 Live gap=false
+retired 2.5 record-left link=124 endpoints=Pair((Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 52, id: 64 }), (Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 15, id: 27 })) gap=false
+feed 2.6 Live replaced=None links=Some([])
+take 2.6 Live gap=false
+feed 2.7 Live replaced=None links=Some([(118, 64, 30)])
+take 2.7 Live gap=false
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'master_gain_input'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #61 / monitor_FL [FL] #64 to Recorder sink #26 / playback_FL [FL] #30 {118: 204} [('-', 'Link'), ('+', 'Link')]
+feed 2.8 Live replaced=None links=Some([(118, 64, 30)])
+take 2.8 Live gap=false
+feed 2.9 Live replaced=None links=Some([(118, 64, 30)])
+take 2.9 Live gap=false
+feed 2.10 Live replaced=None links=Some([(118, 64, 30)])
+take 2.10 Live gap=false
+feed 2.11 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.11 Live gap=false
+feed 2.12 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.12 Live gap=false
+feed 2.13 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.13 Live gap=false
+feed 2.14 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.14 Live gap=false
+feed 2.15 Live replaced=None links=Some([(118, 64, 30)])
+take 2.15 Live gap=false
+retired 2.15 source link=99 endpoints=Pair((Token { generation: 2, binding: 178, id: 119 }, Token { generation: 2, binding: 185, id: 114 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.16 Live replaced=None links=Some([(118, 64, 30)])
+take 2.16 Live gap=false
+feed 2.17 Live replaced=None links=Some([(118, 64, 30)])
+take 2.17 Live gap=false
+feed 2.18 Live replaced=None links=Some([(118, 64, 30)])
+take 2.18 Live gap=false
+feed 2.19 Live replaced=None links=Some([(112, 99, 104), (118, 64, 30)])
+take 2.19 Live gap=false
+feed 2.20 Live replaced=None links=Some([(112, 99, 104), (118, 64, 30)])
+take 2.20 Live gap=false
+feed 2.21 Live replaced=None links=Some([(118, 64, 30)])
+take 2.21 Live gap=false
+retired 2.21 source link=112 endpoints=Pair((Token { generation: 2, binding: 202, id: 119 }, Token { generation: 2, binding: 209, id: 99 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.22 Live replaced=None links=Some([(118, 64, 30)])
+take 2.22 Live gap=false
+feed 2.23 Live replaced=None links=Some([(118, 64, 30)])
+take 2.23 Live gap=false
+feed 2.24 Live replaced=None links=Some([(118, 64, 30)])
+take 2.24 Live gap=false
+feed 2.25 Live replaced=None links=Some([(118, 64, 30)])
+take 2.25 Live gap=false
+feed 2.26 Live replaced=None links=Some([(113, 102, 99), (118, 64, 30)])
+take 2.26 Live gap=false
+feed 2.27 Live replaced=None links=Some([(113, 102, 99), (118, 64, 30)])
+take 2.27 Live gap=false
+feed 2.28 Live replaced=None links=Some([(118, 64, 30)])
+take 2.28 Live gap=false
+retired 2.28 source link=113 endpoints=Pair((Token { generation: 2, binding: 212, id: 108 }, Token { generation: 2, binding: 219, id: 102 }), (Token { generation: 2, binding: 221, id: 107 }, Token { generation: 2, binding: 224, id: 99 })) gap=false
+feed 2.29 Live replaced=None links=Some([(118, 64, 30)])
+take 2.29 Live gap=false
+feed 2.30 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+take 2.30 Live gap=false
+feed 2.31 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+take 2.31 Live gap=false
+feed 2.32 Live replaced=None links=Some([(118, 64, 30), (119, 102, 99)])
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Incomplete("missing bind info for 88") replaced=None links=Some([])
+feed 1.4 Live replaced=Some(3) links=Some([])
+take 1.4 Live gap=true
+feed 1.5 Live replaced=None links=Some([(124, 64, 30)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(87, 102, 89), (124, 64, 30)])
+take 1.6 Live gap=false
+feed 1.7 Live replaced=None links=Some([(87, 102, 89), (124, 64, 30)])
+take 1.7 Live gap=false
+feed 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(87, 102, 89), (124, 64, 30)])
+take 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(122, 29, 62)])
+take 2.3 Live gap=false
+feed 2.4 Live replaced=None links=Some([(122, 29, 62)])
+take 2.4 Live gap=false
+feed 2.5 Live replaced=None links=Some([])
+take 2.5 Live gap=false
+retired 2.5 record-left link=122 endpoints=Pair((Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 17, id: 29 }), (Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 50, id: 62 })) gap=false
+feed 2.6 Live replaced=None links=Some([])
+take 2.6 Live gap=false
+feed 2.7 Live replaced=None links=Some([(118, 29, 65)])
+take 2.7 Live gap=false
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #65 {118: 204} [('-', 'Link'), ('+', 'Link')]
+feed 2.8 Live replaced=None links=Some([(118, 29, 65)])
+take 2.8 Live gap=false
+feed 2.9 Live replaced=None links=Some([(118, 29, 65)])
+take 2.9 Live gap=false
+feed 2.10 Live replaced=None links=Some([(118, 29, 65)])
+take 2.10 Live gap=false
+feed 2.11 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.11 Live gap=false
+feed 2.12 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.12 Live gap=false
+feed 2.13 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.13 Live gap=false
+feed 2.14 Live replaced=None links=Some([(99, 114, 104), (118, 29, 65)])
+take 2.14 Live gap=false
+feed 2.15 Live replaced=None links=Some([(118, 29, 65)])
+take 2.15 Live gap=false
+retired 2.15 source link=99 endpoints=Pair((Token { generation: 2, binding: 178, id: 119 }, Token { generation: 2, binding: 185, id: 114 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.16 Live replaced=None links=Some([(118, 29, 65)])
+take 2.16 Live gap=false
+feed 2.17 Live replaced=None links=Some([(118, 29, 65)])
+take 2.17 Live gap=false
+feed 2.18 Live replaced=None links=Some([(118, 29, 65)])
+take 2.18 Live gap=false
+feed 2.19 Live replaced=None links=Some([(112, 99, 104), (118, 29, 65)])
+take 2.19 Live gap=false
+feed 2.20 Live replaced=None links=Some([(112, 99, 104), (118, 29, 65)])
+take 2.20 Live gap=false
+feed 2.21 Live replaced=None links=Some([(118, 29, 65)])
+take 2.21 Live gap=false
+retired 2.21 source link=112 endpoints=Pair((Token { generation: 2, binding: 202, id: 119 }, Token { generation: 2, binding: 209, id: 99 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.22 Live replaced=None links=Some([(118, 29, 65)])
+take 2.22 Live gap=false
+feed 2.23 Live replaced=None links=Some([(118, 29, 65)])
+take 2.23 Live gap=false
+feed 2.24 Live replaced=None links=Some([(118, 29, 65)])
+take 2.24 Live gap=false
+feed 2.25 Live replaced=None links=Some([(118, 29, 65)])
+take 2.25 Live gap=false
+feed 2.26 Live replaced=None links=Some([(113, 102, 99), (118, 29, 65)])
+take 2.26 Live gap=false
+feed 2.27 Live replaced=None links=Some([(113, 102, 99), (118, 29, 65)])
+take 2.27 Live gap=false
+feed 2.28 Live replaced=None links=Some([(118, 29, 65)])
+take 2.28 Live gap=false
+retired 2.28 source link=113 endpoints=Pair((Token { generation: 2, binding: 212, id: 108 }, Token { generation: 2, binding: 219, id: 102 }), (Token { generation: 2, binding: 221, id: 107 }, Token { generation: 2, binding: 224, id: 99 })) gap=false
+feed 2.29 Live replaced=None links=Some([(118, 29, 65)])
+take 2.29 Live gap=false
+feed 2.30 Live replaced=None links=Some([(118, 29, 65), (119, 102, 99)])
+take 2.30 Live gap=false
+feed 2.31 Live replaced=None links=Some([(118, 29, 65), (119, 102, 99)])
+take 2.31 Live gap=false
+feed 2.32 Live replaced=None links=Some([(118, 29, 65), (119, 102, 99)])
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Incomplete("missing bind info for 88") replaced=None links=Some([])
+feed 1.4 Live replaced=Some(3) links=Some([])
+take 1.4 Live gap=true
+feed 1.5 Live replaced=None links=Some([(27, 29, 65)])
+take 1.5 Live gap=false
+feed 1.6 Live replaced=None links=Some([(27, 29, 65), (87, 102, 89)])
+take 1.6 Live gap=false
+feed 1.7 Live replaced=None links=Some([(27, 29, 65), (87, 102, 89)])
+take 1.7 Live gap=false
+feed 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(27, 29, 65), (87, 102, 89)])
+take 1.8 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(124, 64, 27)])
+take 2.3 Live gap=false
+feed 2.4 Live replaced=None links=Some([(124, 64, 27)])
+take 2.4 Live gap=false
+feed 2.5 Live replaced=None links=Some([])
+take 2.5 Live gap=false
+retired 2.5 record-left link=124 endpoints=Pair((Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 52, id: 64 }), (Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 15, id: 27 })) gap=false
+feed 2.6 Live replaced=None links=Some([])
+take 2.6 Live gap=false
+feed 2.7 Live replaced=None links=Some([(118, 64, 30)])
+take 2.7 Live gap=false
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'master_gain_input'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #61 / monitor_FL [FL] #64 to Recorder sink #26 / playback_FL [FL] #30 {118: 204} [('-', 'Link'), ('+', 'Link')]
+feed 2.8 Live replaced=None links=Some([(118, 64, 30)])
+take 2.8 Live gap=false
+feed 2.9 Live replaced=None links=Some([(118, 64, 30)])
+take 2.9 Live gap=false
+feed 2.10 Live replaced=None links=Some([(118, 64, 30)])
+take 2.10 Live gap=false
+feed 2.11 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.11 Live gap=false
+feed 2.12 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.12 Live gap=false
+feed 2.13 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.13 Live gap=false
+feed 2.14 Live replaced=None links=Some([(99, 114, 104), (118, 64, 30)])
+take 2.14 Live gap=false
+feed 2.15 Live replaced=None links=Some([(118, 64, 30)])
+take 2.15 Live gap=false
+retired 2.15 source link=99 endpoints=Pair((Token { generation: 2, binding: 178, id: 119 }, Token { generation: 2, binding: 185, id: 114 }), (Token { generation: 2, binding: 187, id: 109 }, Token { generation: 2, binding: 190, id: 104 })) gap=false
+feed 2.16 Live replaced=None links=Some([(118, 64, 30)])
+take 2.16 Live gap=false
+PASS binding and convergence ms {'independent': [[73.99, 83.06]], 'rack-first': [[None, 89.17], [None, 98.31], [None, 98.2], [None, 93.07], [None, 97.61]], 'source-first': [[79.67, 138.92], [79.06, 138.71], [78.74, 138.33], [79.42, 139.27], [79.47, 138.94]], 'worker': [[80.04, 139.13], [78.64, 138.08], [78.91, 138.65], [79.13, 138.88], [79.1, 139.2]], 'service': [[78.87, 140.68], [81.86, 141.02], [76.63, 132.1], [76.62, 139.59], [77.04, 141.39]], 'replacement-independent': [[None, 215.24], [None, 213.59], [None, 211.51], [None, 211.04], [None, 212.13]], 'replacement-rack': [[77.78, 136.9], [78.04, 137.0], [78.24, 137.36], [78.17, 137.41], [78.49, 137.33]]}
+feed 2.17 Live replaced=None links=Some([(118, 64, 30)])

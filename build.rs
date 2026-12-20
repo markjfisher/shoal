@@ -39,6 +39,12 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
         "-o",
     ])
     .arg(&obj);
+    if name == "native.o" {
+        println!("cargo:rerun-if-env-changed=SHOAL_D5_TRACE");
+        if std::env::var_os("SHOAL_D5_TRACE").is_some() {
+            cc.arg("-DSHOAL_D5_TRACE");
+        }
+    }
     println!("cargo:rustc-link-arg-bin=shoal-ladspa={}", obj.display());
     for f in String::from_utf8(flags.stdout).unwrap().split_whitespace() {
         if f.starts_with("-l") || f.starts_with("-L") {

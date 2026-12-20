@@ -143,6 +143,9 @@ int main(int argc, char **argv) {
 #endif
 #ifdef SHOAL_PRIVATE_D5
   handles = state;
+#ifdef SHOAL_D5_TRACE
+  trace_init(dir);
+#endif
 #endif
   pw_init(NULL, NULL);
   loop = pw_main_loop_new(NULL);

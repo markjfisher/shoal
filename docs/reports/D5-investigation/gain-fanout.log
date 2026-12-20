@@ -1,0 +1,18 @@
+rack 2 [(14, 31227084844, 0), (74, 1024, 24)]
+generator 2 [(14, 31227084844, 0), (74, 1024, 1)]
+voice 1 [(74, 1024, 0)]
+mic 0 []
+discord 1 [(79, 2048, 0)]
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/d5/clock.py", line 72, in <module>
+    f.live(fanout=route=="fanout")
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/d5/live.py", line 125, in live
+    st = self.wait(rendered, timeout=6)
+  File "tests/m2/service.py", line 64, in wait
+    if s.get("phase") == "Live" and not s["pending"] and condition(s):
+                                                         ~~~~~~~~~^^^
+  File "/home/markf/dev/rust/shoal/tests/d5/live.py", line 122, in rendered
+    assert not w["fault"], w
+           ^^^^^^^^^^^^^^
+AssertionError: {'applied_sequence': None, 'audio_applied': None, 'binding': None, 'callbacks': None, 'coalesced': 0, 'control': None, 'fault': 'Private diagnostic · clock discontinuity · exit status: 24', 'generation': None, 'id': 'a836c94e-8dea-4fbf-aa2a-9dba864de922', 'links': [], 'name': 'Line', 'next': 'rack-restart', 'pid': None, 'ramp': 'unavailable', 'render_permitted': False, 'restart_required': True, 'safety_mute': True, 'state': 'quarantined', 'transient': None}

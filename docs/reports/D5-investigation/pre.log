@@ -1,0 +1,29 @@
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+feed 1.1 Synchronizing replaced=None links=None
+feed 1.2 Live replaced=Some(1) links=Some([])
+take 1.2 Live gap=false
+feed 1.3 Incomplete("missing bind info for 92") replaced=None links=Some([])
+feed 1.4 Live replaced=Some(3) links=Some([])
+take 1.4 Live gap=true
+feed 1.5 Live replaced=None links=Some([(88, 126, 65)])
+take 1.5 Live gap=false
+feed 1.6 Disconnected("PipeWire error on proxy 0 (-32): connection error") replaced=None links=Some([(88, 126, 65)])
+take 1.6 Disconnected("PipeWire error on proxy 0 (-32): connection error") gap=false
+feed 2.1 Synchronizing replaced=None links=None
+feed 2.2 Live replaced=Some(1) links=Some([])
+take 2.2 Live gap=false
+feed 2.3 Live replaced=None links=Some([(121, 64, 27)])
+take 2.3 Live gap=false
+coordinator held
+feed 2.4 Live replaced=None links=Some([(121, 64, 27)])
+feed 2.5 Live replaced=Some(4) links=Some([])
+feed 2.6 Live replaced=Some(5) links=Some([])
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'master_gain_input'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+take 2.6 Live gap=true
+retired 2.6 record-left link=121 endpoints=Pair((Token { generation: 2, binding: 49, id: 61 }, Token { generation: 2, binding: 52, id: 64 }), (Token { generation: 2, binding: 14, id: 26 }, Token { generation: 2, binding: 15, id: 27 })) gap=true
+Uncertain link loss across observation gap · review [('-', 'Link')]
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/d5/policy.py", line 38, in <module>
+    assert f.route(s)["state"] == "satisfied" and events == [("-","Link"),("+","Link")]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

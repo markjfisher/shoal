@@ -1,0 +1,12 @@
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 3.43s
+     Running unittests src/ladspa/main.rs (target/release/deps/shoal_ladspa-1146984fe4ce2934)
+
+running 2 tests
+test native::native_pcm ... n=256 frames=258048 peak=0 {"applied":101,"applied_at":38144,"first":0,"foreign_ns":451307327,"generation":1,"invalid_inputs":0,"late":0,"meters":{"inputs":[{"hold":0.881132960319519,"over_range":false,"peak":0.0,"rms":0.0}],"outputs":[{"hold":1.0014221668243408,"over_range":true,"peak":0.013809355907142162,"rms":0.0026108827258206836}],"window":53},"peak_render_ns":686382,"queue_peak":0,"ramping":false,"received":101,"retired_peak":0,"samples":258048,"source":"private-native","until":258048}
+n=1024 frames=258048 peak=0 {"applied":101,"applied_at":152576,"first":0,"foreign_ns":114321221,"generation":1,"invalid_inputs":0,"late":0,"meters":{"inputs":[{"hold":0.881132960319519,"over_range":false,"peak":0.0,"rms":0.0}],"outputs":[{"hold":2.1480026245117188,"over_range":true,"peak":0.006592421792447567,"rms":0.00045077448742341725}],"window":53},"peak_render_ns":1182177,"queue_peak":0,"ramping":false,"received":101,"retired_peak":0,"samples":258048,"source":"private-native","until":258048}
+ok
+test offline_blocks ... 1200 audited plugin + mixer blocks
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s

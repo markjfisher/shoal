@@ -1,5 +1,8 @@
 // Private D5 only. Control publishes once after the supervisor verifies
 // the binding. No live borrow survives a dequeue/queue pair.
+#ifdef SHOAL_D5_TRACE
+#include "trace.h"
+#endif
 struct handles {
   void *control, *audio;
 };
@@ -12,7 +15,7 @@ struct block {
 };
 static struct block planes;
 extern unsigned d5_render(void *, struct block *, uint64_t, unsigned, uint64_t,
-                          uint64_t);
+                          uint64_t, unsigned);
 
 static struct spa_data *plane(struct pw_buffer *buf, unsigned bytes,
                               bool input) {
@@ -30,6 +33,9 @@ static void process(void *data, struct spa_io_position *pos) {
   (void)data;
   while (atomic_load(&stall))
     pause();
+#ifdef SHOAL_D5_TRACE
+  struct event *event = trace_begin(pos);
+#endif
   void *rt = atomic_load(&audio);
   unsigned n = pos && pos->clock.duration <= 2048 ? pos->clock.duration : 0;
   unsigned bytes = n * sizeof(float);
@@ -69,7 +75,7 @@ static void process(void *data, struct spa_io_position *pos) {
   if (!ok && !error)
     error = 22;
   if (rt && ok) {
-    error = d5_render(rt, &planes, pos->clock.position, n, ins, outs);
+    error = d5_render(rt, &planes, pos->clock.position, n, ins, outs, pos->clock.id);
     ok = !error;
   }
   for (unsigned i = 0; i < count[1]; ++i) {
@@ -89,6 +95,9 @@ static void process(void *data, struct spa_io_position *pos) {
     if (pw_filter_queue_buffer(ports[1][i], out[i]) < 0)
       ok = false;
   }
+#ifdef SHOAL_D5_TRACE
+  trace_finish(event, ins, outs, ok ? 0 : error ? error : 23);
+#endif
   if (!ok) {
     if (!atomic_load(&fault))
       atomic_store(&reason, error ? error : 23);

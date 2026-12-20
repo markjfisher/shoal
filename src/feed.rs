@@ -40,7 +40,15 @@ impl View {
     }
 }
 
-type Slot = Mutex<Option<View>>;
+// GUI consumers keep one view. The coordinator may also inspect up to
+// four displaced publications. A revision hole still forces review.
+#[derive(Default)]
+struct Publication {
+    latest: Option<View>,
+    #[cfg(feature = "service")]
+    displaced: Vec<View>,
+}
+type Slot = Mutex<Publication>;
 
 pub struct Feed(Arc<Slot>, pub crate::patch::Client);
 
@@ -54,7 +62,7 @@ impl Feed {
         repaint: impl Fn() + Send + 'static,
         pid: Option<Arc<std::sync::atomic::AtomicI32>>,
     ) -> Self {
-        let slot = Arc::new(Mutex::new(None));
+        let slot = Arc::new(Slot::default());
         let (wake, receiver) = mpsc::sync_channel(1);
         // Even a toolkit wakeup may wait for the current paint pass.
         thread::spawn(move || {
@@ -84,7 +92,17 @@ impl Feed {
     }
 
     pub fn take(&self) -> Option<View> {
-        self.0.lock().unwrap().take()
+        self.drain().latest
+    }
+
+    fn drain(&self) -> Publication {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+
+    #[cfg(feature = "service")]
+    pub fn observations(&self) -> Option<(View, Vec<View>)> {
+        let batch = self.drain();
+        Some((batch.latest?, batch.displaced))
     }
 }
 
@@ -105,7 +123,35 @@ impl Publisher {
         };
         self.current.phase = phase;
         self.current.revision += 1;
-        let previous = slot.lock().unwrap().replace(self.current.clone());
+        let previous = {
+            let mut batch = slot.lock().unwrap();
+            let old = batch.latest.replace(self.current.clone());
+            let revision = old.as_ref().map(|v| v.revision);
+            #[cfg(feature = "service")]
+            if self.pid.is_some()
+                && batch.displaced.len() < 4
+                && let Some(v) = old
+            {
+                batch.displaced.push(v);
+            }
+            revision
+        };
+        #[cfg(feature = "service-qa")]
+        if self.pid.is_some() && std::env::var_os("SHOAL_TRACE_FEED").is_some() {
+            let v = &self.current;
+            eprintln!(
+                "feed {}.{} {:?} replaced={:?} links={:?}",
+                v.generation,
+                v.revision,
+                v.phase,
+                previous,
+                v.graph.as_ref().map(|g| g
+                    .wires
+                    .iter()
+                    .map(|w| (w.link.key.id, w.from.1.id, w.to.1.id))
+                    .collect::<Vec<_>>())
+            );
+        }
         if previous.is_none() {
             let _ = self.wake.try_send(());
         }
@@ -159,7 +205,7 @@ mod tests {
     fn paused_consumer_gets_one_wake_and_only_the_latest_status() {
         let (wake, rx) = mpsc::sync_channel(1);
         let (client, server) = crate::patch::channel(wake.clone());
-        let feed = Feed(Arc::new(Mutex::new(None)), client);
+        let feed = Feed(Arc::new(Slot::default()), client);
         let mut producer = Publisher {
             #[cfg(feature = "service")]
             pid: None,

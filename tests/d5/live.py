@@ -93,15 +93,17 @@ class Live(Fixture):
         print(key, start, k, peak)
         return start, data
 
-    def live(self):
+    def live(self, *, fanout=None):
+        if fanout is None:
+            fanout = self.voice
         self.probe("generator", True)
-        receivers = ["line"] if not self.voice else ["voice", "mic", "discord"]
+        receivers = ["line"] if not fanout else ["voice", "mic", "discord"]
         for name in receivers:
             self.probe(name)
         before = self.xruns()
         self.link("generator:lane-0", self.pin("inputs"))
         self.link(self.pin("outputs"), receivers[0] + ":lane-0")
-        if self.voice:
+        if fanout:
             ports = self.run("pw-link", "-r", REMOTE, "-i").splitlines()
             for sink, rx in [("mic_sink", "mic"), ("discord_mic_sink", "discord")]:
                 port = next(

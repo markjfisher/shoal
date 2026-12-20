@@ -1,0 +1,31 @@
+cycle 1 generation 2 2
+cycle 2 generation 2 2
+cycle 3 generation 2 2
+cycle 4 generation 2 2
+cycle 5 generation 2 2
+PASS activation x10 and five cycles ms {'initial': [55.45], 'late': [35.84, 34.72, 45.5, 41.21, 34.26], 'return': [60.12, 61.13, 60.4, 60.21, 59.51], 'service': [55.9, 56.78, 56.31, 57.87, 56.17], 'server': [166.3, 161.99, 187.45, 161.24, 161.39]}
+PASS source-first and destination-first ms [59.88, 58.86, 58.83, 59.17, 59.4, 58.38, 59.08, 58.9, 58.73, 58.9]
+fan-in and fan-out ms 116.13
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS forced gap and exact full resync ms 53.17
+PASS stereo {'code': 0, 'id': 'eabb39b1-d40d-493f-a53e-7c1e443d562e.1.2.0.4', 'instance': 'eabb39b1-d40d-493f-a53e-7c1e443d562e', 'outcome': 'failed', 'result': 'Failed or unconfirmed · Rolled back #141 · absent / Failed · link-factory: unknown input port 4294967294', 'version': 1}
+PASS crash removal ms 16.91
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+diverged False Diverged · previous link #141 changed with endpoints present · link missing
+stall/divergence ms 30226.04 resync ms 10.28 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+PASS divergence False
+policy settled links 0
+diverged True Diverged · previous link #119 changed with endpoints present · link missing
+stall/divergence ms 30223.05 resync ms 8.72 limits {'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}
+policy warnings 6
+PASS divergence True

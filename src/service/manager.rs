@@ -169,6 +169,20 @@ pub fn run(
         m.peak = listener.peak;
         #[cfg(feature = "studio")]
         let before = m.sequence;
+        #[cfg(feature = "service-qa")]
+        if std::env::var_os("SHOAL_TRACE_FEED").is_some()
+            && m.fixture_routing()
+            && !studio
+            && m.muted.as_ref().is_some_and(|s| !s.has_workers())
+            && m.remote.with_extension("hold").exists()
+        {
+            // QA barrier for the coordinator alone. The observer continues.
+            use std::io::Read;
+            println!("coordinator held");
+            std::io::stdin()
+                .read_exact(&mut [0u8])
+                .map_err(|e| e.to_string())?;
+        }
         m.poll();
         #[cfg(feature = "studio")]
         {
@@ -309,15 +323,66 @@ impl Manager {
             vec![]
         };
     }
+    // Witnesses can rule out a hidden link-only loss. Never apply edits
+    // against these snapshots, and never bridge an unknown publication.
+    fn witnessed(&self, latest: &View, skipped: &[View]) -> bool {
+        if latest.phase != Phase::Live
+            || latest.revision - self.view.revision != skipped.len() as u64 + 1
+        {
+            return false;
+        }
+        skipped.iter().enumerate().all(|(i, v)| {
+            if v.phase != Phase::Live
+                || v.generation != latest.generation
+                || v.revision != self.view.revision + 1 + i as u64
+            {
+                return false;
+            }
+            let Some(g) = v.graph.as_deref() else {
+                return false;
+            };
+            let doc = &self.editor.base;
+            let rows = self.planned(doc, g);
+            doc.routes.iter().zip(rows).all(|(r, row)| {
+                let Some(old) = self.bindings.get(&r.key) else {
+                    return true;
+                };
+                let present = patch::endpoint(g, old.pair.0, true).is_ok()
+                    && patch::endpoint(g, old.pair.1, false).is_ok();
+                let safe = if present {
+                    row.state == "satisfied"
+                        && row.link == Some(old.link)
+                        && row.pair == Some(old.pair)
+                } else {
+                    matches!(row.state, "waiting" | "ready")
+                        && row.links.is_empty()
+                        && !g.wires.iter().any(|w| w.link.key == old.link)
+                };
+                #[cfg(feature = "service-qa")]
+                if std::env::var_os("SHOAL_TRACE_FEED").is_some() {
+                    eprintln!(
+                        "witness {}.{} {} old_endpoints={} state={} safe={}",
+                        v.generation, v.revision, r.key, present, row.state, safe
+                    );
+                }
+                safe
+            })
+        })
+    }
     fn receive(&mut self) {
-        if let Some(view) = self.feed.take() {
-            // The mailbox is latest-only. If an intermediate publication
-            // could have shown a missing link before endpoint retirement,
-            // a later empty snapshot cannot prove the order of loss.
+        if let Some((view, skipped)) = self.feed.observations() {
             self.history_gap |= self.fixture_routing()
                 && self.live()
                 && view.generation == self.view.generation
-                && view.revision > self.view.revision + 1;
+                && view.revision > self.view.revision + 1
+                && !self.witnessed(&view, &skipped);
+            #[cfg(feature = "service-qa")]
+            if std::env::var_os("SHOAL_TRACE_FEED").is_some() {
+                eprintln!(
+                    "take {}.{} {:?} gap={}",
+                    view.generation, view.revision, view.phase, self.history_gap
+                );
+            }
             self.view = view;
             self.dirty = true;
             if matches!(self.view.phase, Phase::Disconnected(_)) {
@@ -456,6 +521,18 @@ impl Manager {
                 let retiring = self.fixture_routing()
                     && row.state == "waiting"
                     && g.wires.iter().any(|w| w.link.key == old.link);
+                #[cfg(feature = "service-qa")]
+                if !endpoints && std::env::var_os("SHOAL_TRACE_FEED").is_some() {
+                    eprintln!(
+                        "retired {}.{} {} link={} endpoints={:?} gap={}",
+                        self.view.generation,
+                        self.view.revision,
+                        r.key,
+                        old.link.id,
+                        old.pair,
+                        self.history_gap
+                    );
+                }
                 if self.history_gap && !endpoints {
                     r.paused = Some("Uncertain link loss across observation gap · review".into());
                     continue;

@@ -93,6 +93,7 @@ struct Audio {
     lanes: Vec<Vec<f32>>,
     outs: Vec<Vec<f32>>,
     position: Option<u64>,
+    clock: Option<u32>,
     stats: Arc<Stats>,
 }
 struct Owner {
@@ -128,6 +129,7 @@ impl Owner {
             raw,
             outs: vec![vec![0.; MAX_FRAMES]; e.plan.outputs.len()],
             position: None,
+            clock: None,
             stats: stats.clone(),
         };
         let o = Self {
@@ -290,9 +292,23 @@ impl Audio {
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn d5_render(a: &mut Audio, b: &mut Block, at: u64, n: u32, i: u64, o: u64) -> u32 {
+extern "C" fn d5_render(
+    a: &mut Audio,
+    b: &mut Block,
+    at: u64,
+    n: u32,
+    i: u64,
+    o: u64,
+    clock: u32,
+) -> u32 {
     if a.position.is_some_and(|p| p != at) {
-        return 24;
+        // Positions in separate domains have unrelated origins. Both
+        // failures still stop before rendering. No automatic rebase.
+        return if a.clock.is_some_and(|id| id != clock) {
+            28
+        } else {
+            24
+        };
     }
     if a.stats.inputs.load(Acquire) & !i != 0 {
         return 25;
@@ -303,6 +319,7 @@ extern "C" fn d5_render(a: &mut Audio, b: &mut Block, at: u64, n: u32, i: u64, o
     if !a.run(b, at, n as usize, i, o) {
         return 27;
     }
+    a.clock = Some(clock);
     0
 }
 struct Control {
@@ -410,7 +427,10 @@ fn native_pcm() {
             }
             b.inputs[0][..n].copy_from_slice(src);
             let audit = stats_alloc::Region::new(ALLOC);
-            assert!(audio.run(&mut b, (i * n) as u64, n, 1, 1));
+            assert_eq!(
+                d5_render(&mut audio, &mut b, (i * n) as u64, n as u32, 1, 1, 14),
+                0
+            );
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             for k in 0..n {
                 let pos = i * n + k;
@@ -422,6 +442,18 @@ fn native_pcm() {
         assert_eq!(owner.applied, 101);
         assert_eq!(owner.applied_at, Some(149 * n as u64));
         assert!(peak <= 1e-5, "{peak}");
+        // Replay both classes of mismatch and a missing plane at the
+        // correct position. Neither check may advance the timeline.
+        let at = input.len() as u64;
+        assert_eq!(d5_render(&mut audio, &mut b, 1024, n as u32, 1, 1, 74), 28);
+        assert_eq!(
+            d5_render(&mut audio, &mut b, at + n as u64, n as u32, 1, 1, 14),
+            24
+        );
+        assert_eq!(d5_render(&mut audio, &mut b, at, n as u32, 0, 1, 14), 25);
+        assert_eq!(d5_render(&mut audio, &mut b, at, n as u32, 1, 0, 14), 26);
+        assert_eq!(audio.position, Some(at));
+        assert_eq!(audio.clock, Some(14));
         assert!(!audio.run(&mut b, input.len() as u64, n, 0, 1));
         eprintln!(
             "n={n} frames={} peak={peak} {}",
