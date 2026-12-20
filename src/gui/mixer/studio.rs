@@ -1,5 +1,6 @@
 //! Editor for the wet lanes in front of the built-in mixer.
 use super::*;
+mod card;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
 use shoal::plugins::{Catalog, Edit, Instance, can_map};
@@ -11,6 +12,10 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
+    pub(super) draft: Option<card::Draft>,
+    expanded: std::collections::HashSet<KeyId>,
+    preset_name: String,
+    preview: Option<(KeyId, bool, String)>,
     browse: bool,
     search: String,
     folder: String,
@@ -140,11 +145,7 @@ impl Panel {
                 .iter()
                 .find(|t| temp["id"] == t.id.to_string())
                 .and_then(|t| {
-                    let i = temp["key"]
-                        .as_str()?
-                        .strip_prefix('p')?
-                        .parse::<usize>()
-                        .ok()?;
+                    let i = (0..t.plugin.ports.len()).find(|&i| temp["key"] == t.plugin.key(i))?;
                     Some(t.plugin.ports.get(i)?.name.as_str())
                 })
                 .unwrap_or("Adjustment");
@@ -190,7 +191,9 @@ impl Panel {
             }
             ui.colored_label(
                 DIM,
-                if !p.enabled {
+                if p.status.pending {
+                    "Pending confirmation…"
+                } else if !p.enabled {
                     "Read only"
                 } else {
                     "Edits save independently of layout"
@@ -207,6 +210,7 @@ impl Panel {
                 p,
                 r,
                 &c,
+                state,
                 ready && s["scanning"] == false && temp.is_null(),
                 list.is_empty(),
             );
@@ -236,9 +240,10 @@ impl Panel {
                             self.remove=None;
                             self.field=None;
                         }
-                        if t.controls.len()==1{
-                            let value=t.controls.values().next().unwrap();
-                            ui.colored_label(MINT,format!("{}   {value}",t.plugin.ports.iter().find(|b|b.editable()).unwrap().name));
+                        ui.colored_label(DIM,&t.plugin.format);
+                        let open=self.expanded.contains(&t.id);
+                        if p.clicked(ui.button(if open{"Collapse"}else{"Expand"}),&format!("expand{n}")){
+                            if open{self.expanded.remove(&t.id);}else{self.expanded.insert(t.id);self.selected=Some(t.id);}
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                             if self.remove==Some(t.id){
@@ -261,6 +266,9 @@ impl Panel {
                             }
                         });
                     });
+                    let open=self.expanded.contains(&t.id);
+                    ui.add_enabled_ui(enabled,|ui|self.inline(ui,p,state,rack,t,n,open));
+                    if !open{return}
                     let from=t.inputs.iter().map(|id|lane(r,*id)).collect::<Vec<_>>().join(", ");
                     let to=t.outputs.iter().map(|id|lane(r,Some(*id))).collect::<Vec<_>>().join(", ");
                     ui.colored_label(DIM,format!("Reads   {from}     /     Writes   {to}"));
@@ -270,7 +278,7 @@ impl Panel {
             ui.horizontal_wrapped(|ui|{
                 ui.heading("Mixer output");
                 if let Some(frames)=self.shown["frames"].as_u64(){
-                    ui.colored_label(MINT,format!("Offline   /   {:.1} s",frames as f64/48000.));
+                    ui.colored_label(MINT,format!("{:.1} s",frames as f64/48000.));
                 }else{
                     ui.colored_label(DIM,"No current synthetic levels");
                 }
@@ -296,14 +304,14 @@ impl Panel {
                             .desired_width(140.).fill(if peak>1.{GOLD}else{MINT}));
                         ui.label(if peak==0.{"Silence".into()}else{format!("{db:.1} dBFS peak")});
                     }
-                    let b=ui.add_enabled(ready,Button::new(if o.mute{"Unmute offline"}else{"Mute offline"}));
+                    let b=ui.add_enabled(ready,Button::new(if o.mute{"Unmute"}else{"Mute"}));
                     if p.clicked(b,&format!("offline_mute{n}")){
                         let arg=json!({"address":{"rack":rack,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
                         p.managed.as_mut().unwrap().action=Some(("rack-commit",arg.to_string(),false))
                     }
                 });
             }
-            ui.colored_label(DIM,"Synthetic tones only   /   The native safety mute stays on.");
+
         });
         ScrollArea::vertical().id_salt("controls").show(side, |ui| {
             if let Some(t) = target {
@@ -326,10 +334,53 @@ impl Panel {
         let id = t.id;
         ui.heading(&t.plugin.name);
         ui.colored_label(DIM, &t.plugin.maker);
-        ui.collapsing("LADSPA identity", |ui| {
-            ui.label(format!("{}   /   {}\n{id}", t.plugin.uid, t.plugin.label));
+        ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
+            ui.label(format!(
+                "{}   /   {}\n{id}",
+                t.plugin.format, t.plugin.label
+            ));
+            if t.plugin.lv2.is_none() {
+                ui.label(format!("ID {}", t.plugin.uid));
+            }
+            if let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == rack) {
+                for (port, src) in t.plugin.audio(true).zip(&t.inputs) {
+                    ui.label(format!("{} reads {}", port.name, lane(&r.plan, *src)));
+                }
+                for (port, dst) in t.plugin.audio(false).zip(&t.outputs) {
+                    ui.label(format!(
+                        "{} writes {}",
+                        port.name,
+                        lane(&r.plan, Some(*dst))
+                    ));
+                }
+            }
+            if let Ok(c) =
+                serde_json::from_value::<Catalog>(state.data["studio"]["catalog"].clone())
+            {
+                for (path, d) in c
+                    .entries
+                    .iter()
+                    .filter(|(_, d)| d.label == t.plugin.label && d.format == t.plugin.format)
+                {
+                    ui.label(path.display().to_string());
+                    if d != &t.plugin {
+                        ui.colored_label(GOLD, format!("Different signature · {}", d.sha256));
+                    }
+                }
+            }
             for (i, pin) in t.plugin.ports.iter().enumerate() {
-                ui.label(format!("p{i}   {}", pin.name));
+                ui.label(format!("{}   {}", t.plugin.key(i), pin.name));
+                if let Some(l) = &t.plugin.lv2 {
+                    let b = &l.pins[i];
+                    ui.small(format!(
+                        "{} {} {} {}",
+                        b.kind, b.unit, b.group, b.designation
+                    ));
+                }
+            }
+            ui.label(format!("{} portable properties", t.state.len()));
+            for (key, prop) in &t.state {
+                ui.small(format!("{key} · {}", prop.kind));
             }
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
@@ -345,7 +396,15 @@ impl Panel {
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
         let running = !state.data["studio"]["runners"][rack.to_string()].is_null();
         for (i, b) in t.plugin.ports.iter().enumerate().filter(|(_, b)| !b.audio) {
-            let key = format!("p{i}");
+            let key = t.plugin.key(i);
+            if t.plugin
+                .lv2
+                .as_ref()
+                .is_some_and(|l| l.pins[i].kind == "sequence")
+            {
+                continue;
+            }
+            let (label, scale, unit) = card::units(t, i);
             if !b.input {
                 let x = self.shown["readings"][id.to_string()][&key]
                     .as_f64()
@@ -353,20 +412,24 @@ impl Panel {
                 ui.colored_label(MINT, format!("{}   {x}", b.name));
                 continue;
             }
-            if !b.editable() {
+            if !t.plugin.editable(i) {
                 continue;
             }
-            let value = t.controls[&key];
+            let value = card::display(t.controls[&key], scale);
+            let confirmed = self.shown["readings"][id.to_string()][&key]
+                .as_f64()
+                .map_or("—".into(), |v| card::display(v as f32, scale).to_string());
             let editing = self
                 .field
                 .as_ref()
                 .is_some_and(|(a, k, _, token)| *a == id && k == &key && *token == state.token());
             if p.clicked(
-                ui.selectable_label(editing, format!("{}    {}", b.name, value)),
+                ui.selectable_label(editing, format!("{label}    {value} {unit}")),
                 &format!("control{i}"),
             ) {
                 self.field = Some((id, key.clone(), value.to_string(), state.token()));
             }
+            ui.small(format!("Saved {value}   /   Confirmed {confirmed} {unit}"));
             if editing && let Some((_, _, text, _)) = &mut self.field {
                 let mut x = text.parse().unwrap_or(value);
                 if b.toggle {
@@ -376,11 +439,14 @@ impl Panel {
                     }
                 } else {
                     if let (Some(lo), Some(hi)) = (b.min, b.max) {
-                        let mut slider = Slider::new(&mut x, lo..=hi)
+                        let mut slider = Slider::new(&mut x, lo * scale..=hi * scale)
                             .logarithmic(b.logarithmic)
                             .show_value(false);
-                        if b.integer {
+                        if b.integer || scale == 100. {
                             slider = slider.integer()
+                        }
+                        if scale == 10. {
+                            slider = slider.step_by(10.)
                         }
                         if ui.add(slider).changed() {
                             *text = x.to_string()
@@ -388,7 +454,11 @@ impl Panel {
                     }
                     p.clicked(ui.text_edit_singleline(text), "plugin_value");
                 }
-                let good = text.parse::<f32>().ok().filter(|v| b.valid(*v));
+                let good = text
+                    .parse::<f32>()
+                    .ok()
+                    .map(|x| x / scale)
+                    .filter(|v| t.plugin.valid(i, *v));
                 if good.is_none() {
                     ui.colored_label(GOLD, "Check bounds and value type");
                 }
@@ -443,7 +513,15 @@ impl Panel {
                 },
             );
         }
-        ui.colored_label(DIM, "Select a control to edit its saved value.");
+        ui.colored_label(
+            DIM,
+            "Select a control for precise entry or a temporary test.",
+        );
+        if state.doc.schema == 4 {
+            ui.add_enabled_ui(ready && tmp.is_null(), |ui| self.presets(ui, p, t, rack));
+        } else if state.data["studio"]["lv2"] == true {
+            upgrade(ui, p, state, ready && tmp.is_null());
+        }
     }
     #[allow(clippy::too_many_arguments)]
     fn browser(
@@ -453,6 +531,7 @@ impl Panel {
         p: &mut Patchbay,
         r: &Rack,
         c: &Catalog,
+        state: &State,
         ready: bool,
         empty: bool,
     ) {
@@ -486,15 +565,34 @@ impl Panel {
             p.clicked(
                 ui.add(
                     TextEdit::singleline(&mut self.folder)
-                        .hint_text("~/audio/plugins/ladspa")
+                        .hint_text("Plugin folder")
                         .desired_width(300.),
                 ),
                 "plugin_folder",
             );
+            if state.data["studio"]["lv2"] == true
+                && p.clicked(
+                    ui.add_enabled(
+                        ready && !self.folder.is_empty(),
+                        Button::new("Trust LV2 folder"),
+                    ),
+                    "add_lv2",
+                )
+            {
+                send(
+                    p,
+                    Edit::Lv2Folder {
+                        folder: self.folder.clone().into(),
+                        forget: false,
+                    },
+                );
+                self.folder.clear();
+                self.candidate = None;
+            }
             if p.clicked(
                 ui.add_enabled(
                     ready && !self.folder.is_empty(),
-                    Button::new("Add trusted folder"),
+                    Button::new("Trust LADSPA folder"),
                 ),
                 "add_folder",
             ) {
@@ -528,6 +626,17 @@ impl Panel {
                             }
                         });
                     }
+                    if state.data["studio"]["lv2"]==true{
+                        ui.label("System bundles · ~/.lv2 · LV2_PATH");
+                        for (n,path) in c.lv2_folders.iter().enumerate(){
+                            ui.horizontal_wrapped(|ui|{
+                                ui.label(path.display().to_string());
+                                if p.clicked(ui.add_enabled(ready,Button::new("Forget LV2 folder")),&format!("forget_lv2{n}")){
+                                    self.candidate=None;send(p,Edit::Lv2Folder{folder:path.clone(),forget:true});
+                                }
+                            });
+                        }
+                    }
                     for e in &c.diagnostics {
                         ui.colored_label(GOLD, e);
                     }
@@ -540,12 +649,13 @@ impl Panel {
         let query = self.search.to_lowercase();
         ScrollArea::vertical().id_salt("catalog").show(ui, |ui| {
             for (path, d) in &c.entries {
-                let alias = if d.label.starts_with("noise_suppressor_") {
-                    "RNNoise"
-                } else {
-                    ""
-                };
-                if !format!("{} {} {} {}", d.name, d.label, d.maker, alias)
+                let alias =
+                    if d.label == shoal::plugins::RN || d.label.starts_with("noise_suppressor_") {
+                        "RNNoise"
+                    } else {
+                        ""
+                    };
+                if !format!("{} {} {} {} {}", d.name, d.label, d.maker, alias, d.format)
                     .to_lowercase()
                     .contains(&query)
                 {
@@ -554,7 +664,7 @@ impl Panel {
                 let selected = self.candidate.as_ref().is_some_and(|t| t.plugin == *d);
                 let msg = format!(
                     "{}  {}    /    {} to {}    ·    {}\n{}    ·    {}",
-                    alias,
+                    format_args!("{}   {alias}", d.format),
                     d.name,
                     d.audio(true).count(),
                     d.audio(false).count(),
@@ -627,6 +737,10 @@ impl Panel {
                 return;
             };
             ui.heading(&t.plugin.name);
+            if t.plugin.lv2.is_some() && state.doc.schema == 3 {
+                upgrade(ui, p, state, ready);
+                return;
+            }
             ui.colored_label(DIM, "Append before the mixer");
             for input in [true, false] {
                 ui.colored_label(MINT, if input { "Read lanes" } else { "Replace lanes" });
@@ -680,6 +794,9 @@ impl Panel {
                 "plugin_insert",
             ) {
                 self.selected = Some(t.id);
+                if t.controls.len() > 1 {
+                    self.expanded.insert(t.id);
+                }
                 send(
                     p,
                     Edit::Insert {
@@ -692,5 +809,23 @@ impl Panel {
                 self.field = None;
             }
         });
+    }
+}
+fn upgrade(ui: &mut Ui, p: &mut Patchbay, state: &State, ready: bool) {
+    ui.separator();
+    ui.strong("Enable LV2 & presets");
+    ui.label("Upgrade this session from schema 3 to 4. All racks, IDs and routes stay unchanged. Older builds cannot open the new version.");
+    ui.label("The previous revision becomes the rolling backup. Keep a separate export for older builds.");
+    if p.clicked(
+        ui.add_enabled(ready, Button::new("Upgrade session")),
+        "upgrade",
+    ) {
+        send(
+            p,
+            Edit::Upgrade {
+                uuid: state.doc.uuid.clone(),
+                revision: state.doc.revision,
+            },
+        )
     }
 }

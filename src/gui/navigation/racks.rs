@@ -41,7 +41,7 @@ impl Navigation {
         let r = ui
             .selectable_label(
                 self.rack_list || self.rack_detail.is_some(),
-                RichText::new(if s.doc.schema == 3 {
+                RichText::new(if s.doc.schema >= 3 {
                     format!("Racks   {}   ·   Offline", workers.len())
                 } else {
                     format!("Racks   {bound}/{}", workers.len())
@@ -137,7 +137,7 @@ impl Navigation {
                             "View only. Enable editing in this window to manage racks and routes."
                         } else if defs.is_empty() {
                             "Create a rack to declare its inputs and outputs."
-                        } else if state.doc.schema == 3 {
+                        } else if state.doc.schema >= 3 {
                             "Open a rack for offline processing · native audio disabled"
                         } else if state.data["service"] == "active" {
                             "Choose a rack to inspect its ports and saved routes."
@@ -170,7 +170,7 @@ impl Navigation {
                         self.patch
                             .open_boundary(state, "rack-create", None, ui.ctx());
                     }
-                    if state.doc.schema != 3
+                    if state.doc.schema < 3
                         && !state.active()
                         && self.patch.clicked(
                             ui.add_enabled(ready, Button::new("Review activation…")),
@@ -256,7 +256,7 @@ impl Navigation {
             ui.colored_label(Color32::LIGHT_RED, f);
         }
         if live.is_none() {
-            ui.label(if s.doc.schema == 3 {
+            ui.label(if s.doc.schema >= 3 {
                 "Open rack to add processors and inspect synthetic levels."
             } else if w.state == "starting" {
                 "Waiting for a verified boundary."

@@ -62,6 +62,8 @@ def studio(
         env["SHOAL_PLUGIN_CONFIG_HOME"] = (
             config if config.is_absolute() else Path.home() / ".config"
         )
+        if "LV2_PATH" in os.environ:
+            env["LV2_PATH"] = os.environ["LV2_PATH"]
         if "LADSPA_PATH" in os.environ:
             env["LADSPA_PATH"] = os.environ["LADSPA_PATH"]
         try:
@@ -224,7 +226,7 @@ def main():
     parser.add_argument(
         "--import-session",
         type=Path,
-        help="Start the studio from a matching export (rack schema 2, plugin schema 3)",
+        help="Start the studio from a matching export (rack schema 2, plugin schema 3 or 4)",
     )
     parser.add_argument(
         "--offline-demo",

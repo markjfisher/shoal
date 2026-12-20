@@ -49,7 +49,7 @@ impl Navigation {
         }) {
             self.mixer = Some(Page {
                 #[cfg(feature = "studio")]
-                studio: (snapshot.doc.schema == 3)
+                studio: (snapshot.doc.schema >= 3)
                     .then(|| studio::Panel::new(ctx, self.patch.managed.as_ref().unwrap())),
                 id,
                 #[cfg(feature = "service-qa")]
@@ -128,7 +128,12 @@ impl Navigation {
             FontId::proportional(16.),
             GOLD,
         );
-        back |= !patch.busy()
+        #[cfg(feature = "studio")]
+        let editing = page.studio.as_ref().is_some_and(|s| s.draft.is_some());
+        #[cfg(not(feature = "studio"))]
+        let editing = false;
+        back |= !editing
+            && !patch.busy()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(Key::Escape));
         let body = area.with_min_y(top.bottom());
@@ -165,7 +170,7 @@ impl Navigation {
                 ) {
                     st.mixer = true
                 }
-                ui.colored_label(MINT, "Offline studio   /   48 kHz   /   Synthetic input");
+                ui.colored_label(MINT, "Test signal   ·   48 kHz   ·   No playback");
             });
             if !st.mixer {
                 st.show(&mut main, &mut inspector, patch, state, plan, current);

@@ -58,6 +58,7 @@ use std::io::BufRead;
 use std::sync::mpsc::{Receiver, sync_channel};
 
 pub struct Driver {
+    ctx: egui::Context,
     events: Receiver<String>,
     sequence: u64,
     dense: bool,
@@ -66,6 +67,7 @@ pub struct Driver {
 impl Driver {
     pub fn new(ctx: egui::Context) -> Option<Self> {
         let mode = std::env::var("SHOAL_INTERACTION_TEST").ok()?;
+        let zoom = ctx.clone();
         let (send, events) = sync_channel(1);
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -76,6 +78,7 @@ impl Driver {
             }
         });
         Some(Self {
+            ctx: zoom,
             events,
             sequence: 0,
             dense: mode == "dense",
@@ -90,6 +93,10 @@ impl Driver {
         self.sequence += 1;
         let mut words = line.split_whitespace();
         let action = words.next().unwrap();
+        if action == "scale125" {
+            self.ctx.set_zoom_factor(1.25);
+            return;
+        }
         let modifiers = match action {
             "ctrl" => Modifiers::CTRL,
             "subtract" => Modifiers::CTRL | Modifiers::SHIFT,
