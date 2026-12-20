@@ -146,16 +146,15 @@ impl Panel {
                 .find(|t| temp["id"] == t.id.to_string())
                 .and_then(|t| {
                     let i = (0..t.plugin.ports.len()).find(|&i| temp["key"] == t.plugin.key(i))?;
-                    Some(t.plugin.ports.get(i)?.name.as_str())
+                    let (label, scale, unit) = card::units(t, i);
+                    let value = card::display(temp["value"].as_f64()? as f32, scale);
+                    Some(format!("{label}   ·   {value} {unit}"))
                 })
-                .unwrap_or("Adjustment");
+                .unwrap_or_else(|| "Adjustment".into());
             main.horizontal_wrapped(|ui| {
                 ui.colored_label(
                     GOLD,
-                    format!(
-                        "Temporary   /   {}   ·   {}   /   expires after 30 s or on close",
-                        name, temp["value"]
-                    ),
+                    format!("Temporary   /   {name}   /   expires after 30 s or on close"),
                 );
                 if p.clicked(
                     ui.add_enabled(ready, Button::new("Cancel adjustment")),
@@ -649,12 +648,11 @@ impl Panel {
         let query = self.search.to_lowercase();
         ScrollArea::vertical().id_salt("catalog").show(ui, |ui| {
             for (path, d) in &c.entries {
-                let alias =
-                    if d.label == shoal::plugins::RN || d.label.starts_with("noise_suppressor_") {
-                        "RNNoise"
-                    } else {
-                        ""
-                    };
+                let alias = if d.label.starts_with("noise_suppressor_") {
+                    "RNNoise"
+                } else {
+                    ""
+                };
                 if !format!("{} {} {} {} {}", d.name, d.label, d.maker, alias, d.format)
                     .to_lowercase()
                     .contains(&query)

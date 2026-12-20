@@ -56,7 +56,7 @@ def check(stack):
         "malformed.lv2",
         "escape.lv2",
         "remote.lv2",
-        "Shared ID",
+        "Ambiguous LV2 URI · urn:studio:test",
     ):
         assert any(word in msg for msg in diag)
     a, b = [d["plan"] for d in doc["racks"][:2]]

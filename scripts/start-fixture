@@ -22,7 +22,7 @@ def studio(
     if plugins:
         if not gui.is_file() or not gui.with_name("shoal-ladspa").is_file():
             raise SystemExit(
-                "Run cargo build --release --locked --features studio first."
+                "Run cargo build --release --locked --features lv2 first (or --features studio for LADSPA only)."
             )
     if offline:
         gui = repo / "target/debug/shoal"
@@ -115,7 +115,7 @@ def studio(
     if plugins:
         print("Synthetic input only. Enable editing, then choose + New rack.")
         print(
-            "Trusted LADSPA only. Changes save immediately inside this disposable fixture."
+            "Use trusted plugins only. Changes save immediately inside this disposable fixture."
         )
         print("Close windows before restart or quit. Use export PATH to keep a copy.")
         while manager.poll() is None and server.poll() is None:
@@ -236,7 +236,7 @@ def main():
     parser.add_argument(
         "--plugin-studio",
         action="store_true",
-        help="Run offline LADSPA on the disposable private fixture",
+        help="Run offline plugins on the disposable private fixture",
     )
     args = parser.parse_args()
     if sum((args.plugin_studio, args.offline_demo, args.rack_studio)) > 1:

@@ -147,6 +147,21 @@ def check(stack, old):
     assert saved == disk()["chains"]
     d.button("control9")
     d.shot("mixed")
+    snapshot = disk()
+    d.text("plugin_value", "82")
+    d.action("plugin_try")
+    frame()
+    rn = saved[0]["processors"][1]
+
+    def threshold():
+        return d.view["plugin_feedback"]["readings"][rn["id"]][uri + ":vad_threshold"]
+
+    assert abs(threshold() - 0.82) < 1e-5 and disk() == snapshot
+    d.action("plugin_cancel")
+    frame()
+    assert abs(threshold() - 0.70) < 1e-5 and disk() == snapshot
+    d.button("control9")
+    d.send("frame")
     doc = disk()
     assert all(before[k] == doc[k] for k in ("nodes", "routes", "bookmarks"))
     for side in ("inputs", "outputs"):

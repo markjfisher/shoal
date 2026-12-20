@@ -316,10 +316,11 @@ fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (
                     } else {
                         d.uid.to_string()
                     }) {
-                        c.diagnostics.push(format!(
-                            "Shared ID {} · verify label and file · {}",
-                            d.uid, d.label
-                        ))
+                        c.diagnostics.push(if d.lv2.is_some() {
+                            format!("Ambiguous LV2 URI · {}", d.label)
+                        } else {
+                            format!("Shared ID {} · verify label and file · {}", d.uid, d.label)
+                        })
                     }
                     c.entries.push((path.clone(), d.clone()))
                 }
