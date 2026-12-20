@@ -26,6 +26,9 @@ impl Navigation {
         )
     }
     fn removal(&self, g: &Graph) -> Result<Plan, String> {
+        if self.patch.rack_state().is_some() {
+            return Err("Rack inspection is read-only".into());
+        }
         if !self.patch.enabled {
             return Err("Read only · enable patching".into());
         }
@@ -221,7 +224,7 @@ impl Navigation {
             self.ws.fit(g, self.size);
             return false;
         }
-        if ui.button("Sessions and bookmarks").clicked() {
+        if self.patch.rack_state().is_none() && ui.button("Sessions and bookmarks").clicked() {
             self.open_views = true;
             return false;
         }

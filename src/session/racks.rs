@@ -21,7 +21,7 @@ pub fn collection<'de, D: serde::Deserializer<'de>>(
     Vec::deserialize(d).map(Some)
 }
 
-fn ports(r: &Rack) -> impl Iterator<Item = (bool, &Port)> {
+pub(crate) fn ports(r: &Rack) -> impl Iterator<Item = (bool, &Port)> {
     r.inputs
         .iter()
         .map(|i| (false, &i.port))

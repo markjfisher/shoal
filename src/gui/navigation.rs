@@ -11,6 +11,7 @@ use crate::{
 use eframe::egui::*;
 mod gestures;
 mod menu;
+mod racks;
 use gestures::Press;
 use menu::Menu;
 
@@ -26,7 +27,9 @@ pub struct Navigation {
     pub query: String,
     pub search: bool,
     pub open_views: bool,
-    inspector: bool,
+    pub(super) inspector: bool,
+    pub rack_list: bool,
+    pub rack_detail: Option<shoal::dsp::Id>,
     viewport: Vec2,
     pub(super) manual_camera: bool,
     revision: Option<u64>,
@@ -89,8 +92,13 @@ impl Navigation {
     }
 
     pub fn area(&self, body: Rect) -> Rect {
-        if self.search || self.inspector {
-            body.with_max_x(body.right() - (body.width() * 0.4).min(346.))
+        if self.search || self.inspector || self.rack_list || self.rack_detail.is_some() {
+            let width = if self.patch.rack_state().is_some() {
+                398.
+            } else {
+                346.
+            };
+            body.with_max_x(body.right() - (body.width() * 0.4).min(width))
         } else {
             body
         }
@@ -102,6 +110,8 @@ impl Navigation {
         }
     }
     fn clear(&mut self) {
+        self.rack_detail = None;
+        self.rack_list = false;
         self.ws.selected = Selection::default();
         self.ws.port = None;
         self.inspector = false;
@@ -171,6 +181,7 @@ impl Navigation {
         if self.patch.enabled {
             self.patch.stereo_control(&mut controls);
         }
+        self.racks_button(&mut controls);
         self.routes_button(&mut controls);
         if top.width() > 1480. {
             let n = graph.cards.len();
@@ -194,6 +205,16 @@ impl Navigation {
     }
 
     pub fn panel(&mut self, ui: &mut Ui, body: Rect, graph: &Graph) {
+        if self.inspector
+            && let Some(state) = self.patch.rack_state()
+        {
+            self.rack_list = false;
+            self.rack_detail = self
+                .ws
+                .focus()
+                .and_then(|t| state.racks.as_ref()?.worker(t.node))
+                .map(|w| w.id);
+        }
         let edge = self.area(body).right();
         if edge >= body.right() {
             return;
@@ -211,7 +232,13 @@ impl Navigation {
         let ui = &mut panel;
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.heading(if self.search { "Search" } else { "Inspector" });
+            ui.heading(if self.search {
+                "Search"
+            } else if self.rack_list || self.rack_detail.is_some() {
+                "Racks"
+            } else {
+                "Inspector"
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = ui.button("Close").clicked()
             });
@@ -221,6 +248,8 @@ impl Navigation {
                 self.search = false;
             } else {
                 self.inspector = false;
+                self.rack_detail = None;
+                self.rack_list = false;
             }
             return;
         }
@@ -237,7 +266,7 @@ impl Navigation {
                 self.focus_search = false;
             }
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let matches = results(graph, &self.query);
+            let matches = results(graph, &self.query, &self.patch);
             ui.label(
                 RichText::new(if matches.is_empty() {
                     "No matches".into()
@@ -259,6 +288,8 @@ impl Navigation {
                     }
                 }
             });
+        } else if self.rack_list || self.rack_detail.is_some() {
+            self.racks(ui, graph);
         } else if let Some(k) = self.wire() {
             let single =
                 self.ws.selected.nodes().next().is_none() && self.ws.selected.links().count() == 1;
@@ -313,9 +344,14 @@ impl Navigation {
                     }
                     let title = format!(
                         "{dir} {}  #{}\n{}  #{}",
-                        friendly(graph, peer),
+                        self.patch
+                            .rack_name(end.0)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| friendly(graph, peer)),
                         end.0.id,
-                        port_name(peer, end.1),
+                        self.patch
+                            .rack_name(end.1)
+                            .unwrap_or_else(|| port_name(peer, end.1)),
                         end.1.id
                     );
                     if ui
@@ -495,7 +531,7 @@ fn details(ui: &mut Ui, item: &Item) {
     }
 }
 
-pub fn results(graph: &Graph, query: &str) -> Vec<(Target, String)> {
+fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec<(Target, String)> {
     let needle = query.trim().to_lowercase();
     let mut hits = vec![];
     for card in &graph.cards {
@@ -508,7 +544,10 @@ pub fn results(graph: &Graph, query: &str) -> Vec<(Target, String)> {
         else {
             unreachable!()
         };
-        let title = friendly(graph, card);
+        let title = patch
+            .rack_name(card.node.key)
+            .map(str::to_owned)
+            .unwrap_or_else(|| friendly(graph, card));
         let id = card.node.key.id;
         let label = format!("{title}  #{id}");
         let mut keywords = format!(
@@ -531,7 +570,8 @@ pub fn results(graph: &Graph, query: &str) -> Vec<(Target, String)> {
             hits.push((Target::node(card.node.key), label.clone()));
         }
         for port in card.inputs.iter().chain(&card.outputs) {
-            let mut text = port_name(card, port.key).to_owned();
+            let raw = port_name(card, port.key);
+            let mut text = patch.rack_name(port.key).unwrap_or(raw).to_owned();
             if let Facts::Port {
                 channel: Some(ch), ..
             } = &port.record.facts
@@ -540,7 +580,9 @@ pub fn results(graph: &Graph, query: &str) -> Vec<(Target, String)> {
                 text.push_str(&format!(" {ch}"));
             }
             text.push_str(&format!("  #{}", port.key.id));
-            if !needle.is_empty() && text.to_lowercase().contains(&needle) {
+            if !needle.is_empty()
+                && (text.to_lowercase().contains(&needle) || raw.to_lowercase().contains(&needle))
+            {
                 hits.push((
                     Target {
                         node: card.node.key,

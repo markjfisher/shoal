@@ -227,6 +227,22 @@ impl Drop for Listener {
     }
 }
 
+// A provisional registry during muted worker registration is a stale
+// view, not the end of the read-only canvas subscription. Other errors,
+// including an ordering gap or a manager fault, remain terminal.
+pub fn incomplete_rack_view(v: &Value) -> Option<&str> {
+    if v["code"] == 4
+        && v["fault"].is_null()
+        && v["muted_workers"].is_array()
+        && v["expect"].is_string()
+        && v["sequence"].is_u64()
+    {
+        v["phase"]["Incomplete"].as_str()
+    } else {
+        None
+    }
+}
+
 pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
     let mut stream = UnixStream::connect(path(&msg.remote)?)
         .map_err(|e| format!("Service unavailable · {e}"))?;
@@ -266,6 +282,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
             }
             last = Some(seq);
         }
+        let provisional = msg.op == "canvas" && incomplete_rack_view(&value).is_some();
         receive(value)?;
         if msg.op == "rack-adjust" && code == 0 {
             // One request per socket. Keep the adjustment lease until the
@@ -276,7 +293,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
             reader.read(&mut byte).map_err(|e| e.to_string())?;
             return Ok(code);
         }
-        if !watch || code > 1 {
+        if !watch || (code > 1 && !provisional) {
             return Ok(code);
         }
     }

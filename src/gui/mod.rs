@@ -4,6 +4,7 @@ mod navigation;
 mod patchbay;
 #[cfg(feature = "gui-qa")]
 mod qa;
+mod racks;
 mod sessions;
 use crate::feed::{Feed, Phase, View};
 use eframe::egui::{self, Key};

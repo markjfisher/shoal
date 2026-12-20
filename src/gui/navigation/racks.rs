@@ -1,0 +1,364 @@
+//! Rack inspection shares the canvas selection, centering and side panel.
+use super::*;
+use crate::{
+    gui::{managed::State, racks::Worker},
+    session::{self, racks::Definition},
+};
+const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
+const BLUE: Color32 = Color32::from_rgb(122, 184, 255);
+
+fn status(w: &Worker) -> (&'static str, Color32) {
+    match w.state.as_str() {
+        "bound" => ("Bound", MINT),
+        "starting" => ("Starting", BLUE),
+        "quarantined" => ("Quarantined", Color32::LIGHT_RED),
+        _ => ("Stopped", DIM),
+    }
+}
+fn shape(d: &Definition) -> String {
+    format!(
+        "{} in   /   {} out",
+        d.plan.inputs.len(),
+        d.plan.outputs.len()
+    )
+}
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(4.);
+    ui.label(RichText::new(text).size(12.).strong().color(DIM));
+}
+impl Navigation {
+    pub(super) fn racks_button(&mut self, ui: &mut Ui) {
+        let Some(s) = self.patch.rack_state() else {
+            return;
+        };
+        let workers = &s.racks.as_ref().unwrap().workers;
+        let bound = workers.iter().filter(|w| w.binding.is_some()).count();
+        let color = if workers.iter().any(|w| w.fault.is_some()) {
+            Color32::LIGHT_RED
+        } else {
+            MINT
+        };
+        let r = ui
+            .selectable_label(
+                self.rack_list || self.rack_detail.is_some(),
+                RichText::new(format!("Racks   {bound}/{}", workers.len())).color(color),
+            )
+            .on_hover_text("Inspect racks and verified ports");
+        if self.patch.clicked(r, "racks") {
+            self.rack_list = !self.rack_list || self.search;
+            self.rack_detail = None;
+            self.inspector = false;
+            self.search = false;
+        }
+    }
+    pub(super) fn racks(&mut self, ui: &mut Ui, g: &Graph) {
+        let Some(state) = self.patch.managed.as_ref().and_then(|a| a.state.clone()) else {
+            return;
+        };
+        let Some(racks) = &state.racks else { return };
+        let defs = state.doc.racks.as_deref().unwrap();
+        let mut jump = None;
+        ScrollArea::vertical()
+            .id_salt(("racks", self.rack_detail))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(GOLD, "Safety mute");
+                    ui.colored_label(DIM, "All rack outputs are silent");
+                });
+                if let Some(i) = racks
+                    .workers
+                    .iter()
+                    .position(|w| Some(w.id) == self.rack_detail)
+                {
+                    let w = &racks.workers[i];
+                    let d = &defs[i];
+                    if self.patch.clicked(ui.button("‹  All racks"), "rack_back") {
+                        self.inspector = false;
+                        self.rack_detail = None;
+                        self.rack_list = true;
+                        return;
+                    }
+                    jump = self.rack_info(ui, g, &state, d, w);
+                } else {
+                    heading(ui, "SESSION RACKS");
+                    for (i, (w, d)) in racks.workers.iter().zip(defs).enumerate() {
+                        let (label, color) = status(w);
+                        let button = Button::new(RichText::new(&d.name).size(16.).color(TEXT))
+                            .min_size(vec2(ui.available_width(), 38.))
+                            .wrap();
+                        if self.patch.clicked(ui.add(button), &format!("rack{i}")) {
+                            self.rack_detail = Some(w.id);
+                            self.rack_list = false;
+                            jump = w.binding.as_ref().map(|b| Target::node(b.node));
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(color, label);
+                            ui.colored_label(DIM, shape(d));
+                            if let Some(b) = &w.binding {
+                                let n = g
+                                    .wires
+                                    .iter()
+                                    .filter(|l| l.from.0 == b.node || l.to.0 == b.node)
+                                    .count();
+                                ui.label(format!("{n} linked"));
+                            }
+                        });
+                        ui.separator();
+                    }
+                    ui.colored_label(
+                        DIM,
+                        if state.data["service"] == "active" {
+                            "Choose a rack to inspect its ports and saved routes."
+                        } else {
+                            "Manager inactive. Review and activate the session in the CLI."
+                        },
+                    );
+                }
+            });
+        if let Some(t) = jump {
+            self.inspector = true;
+            self.pending_center = Some(t);
+            ui.ctx().request_repaint();
+        }
+    }
+    fn rack_info(
+        &mut self,
+        ui: &mut Ui,
+        g: &Graph,
+        s: &State,
+        d: &Definition,
+        w: &Worker,
+    ) -> Option<Target> {
+        let mut jump = None;
+        let live = w.binding.as_ref();
+        let selected = self
+            .ws
+            .focus()
+            .filter(|t| live.is_some_and(|b| b.node == t.node))
+            .and_then(|t| t.port);
+        let (state, color) = status(w);
+        ui.label(RichText::new(&d.name).size(22.).strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(color, state);
+            ui.label(shape(d));
+            if let Some(b) = live
+                && ui.button("Centre node").clicked()
+            {
+                jump = Some(Target::node(b.node));
+            }
+        });
+        if let Some(f) = &w.fault {
+            ui.colored_label(Color32::LIGHT_RED, f);
+        }
+        if live.is_none() {
+            ui.label(if w.state == "starting" {
+                "Waiting for a verified boundary."
+            } else if w.restart_required {
+                "Review the cause, then explicitly restart this rack in the CLI."
+            } else {
+                "Review the session in the CLI before activation."
+            });
+        }
+        let pins = || {
+            session::racks::ports(&d.plan)
+                .enumerate()
+                .map(|(i, (out, p))| (out, p, live.map(|b| b.ports[i].1)))
+        };
+        let n = d.plan.inputs.len() + d.plan.outputs.len();
+        heading(
+            ui,
+            &format!(
+                "PORTS     {} / {n} VERIFIED",
+                if live.is_some() { n } else { 0 }
+            ),
+        );
+        for (i, (out, p, pin)) in pins().enumerate() {
+            let active = pin.is_some() && selected == pin;
+            let ch = p.channel.as_deref().unwrap_or("");
+            let dir = if out { "Out" } else { "In" };
+            let response = ui
+                .add_enabled(
+                    pin.is_some(),
+                    Button::new(format!("{dir}    {}    {ch}", p.label))
+                        .selected(active)
+                        .min_size(vec2(ui.available_width(), 26.))
+                        .wrap(),
+                )
+                .on_hover_text(p.machine_name());
+            if self.patch.clicked(response, &format!("rack_pin{i}"))
+                && let Some(b) = live
+            {
+                jump = Some(Target {
+                    node: b.node,
+                    port: pin,
+                });
+            }
+        }
+        let mut count = 0;
+        heading(
+            ui,
+            if selected.is_some() {
+                "PORT CONNECTIONS"
+            } else {
+                "CONNECTIONS"
+            },
+        );
+        for wire in &g.wires {
+            let Some(b) = live else { break };
+            let (local, other, arrow) = if wire.from.0 == b.node {
+                (wire.from, wire.to, "to")
+            } else if wire.to.0 == b.node {
+                (wire.to, wire.from, "from")
+            } else {
+                continue;
+            };
+            if selected.is_some_and(|p| p != local.1) {
+                continue;
+            }
+            count += 1;
+            let peer = g.cards.iter().find(|c| c.node.key == other.0).unwrap();
+            let name = self
+                .patch
+                .rack_name(other.0)
+                .map(str::to_owned)
+                .unwrap_or_else(|| friendly(g, peer));
+            let label = self
+                .patch
+                .rack_name(other.1)
+                .unwrap_or_else(|| port_name(peer, other.1));
+            let owner = if self.patch.status.owned.contains(&wire.link.key) {
+                "Managed"
+            } else {
+                "External"
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(MINT, self.patch.rack_name(local.1).unwrap_or_default());
+                ui.label(format!("{arrow}  {name} / {label}"));
+            });
+            ui.horizontal(|ui| {
+                let inspect = ui
+                    .button(format!("{owner}   #{}", wire.link.key.id))
+                    .on_hover_text("Inspect connection");
+                if self
+                    .patch
+                    .clicked(inspect, &format!("rack_link{}", wire.link.key.id))
+                {
+                    self.pick(Member::Link(wire.link.key), false);
+                }
+                if ui.button("Go to peer").clicked() {
+                    jump = Some(Target {
+                        node: other.0,
+                        port: Some(other.1),
+                    });
+                }
+            });
+        }
+        if count == 0 {
+            ui.colored_label(DIM, "No live connections");
+        }
+        let key = w.id.to_string();
+        let mut first = true;
+        for (i, r) in s.doc.routes.iter().enumerate() {
+            let end = if r.output.node == key {
+                &r.output
+            } else if r.input.node == key {
+                &r.input
+            } else {
+                continue;
+            };
+            let Some((_, p)) =
+                session::racks::ports(&d.plan).find(|(_, p)| p.machine_name() == end.port)
+            else {
+                continue;
+            };
+            if first {
+                heading(ui, "RACK ROUTES");
+                first = false;
+            }
+            let row = &s.data["routes"][i];
+            let reason = row["reason"].as_str().unwrap_or_default();
+            let pending = s.data["pending"]["keys"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|k| k == &r.key));
+            let (label, color) = if pending {
+                ("Pending", GOLD)
+            } else {
+                match row["state"].as_str() {
+                    Some("satisfied") => ("Connected", MINT),
+                    Some("paused") if reason.starts_with("Diverged") => ("Diverged", GOLD),
+                    Some("paused") => ("Paused", GOLD),
+                    Some("waiting") => ("Waiting", DIM),
+                    Some("ready") => ("Ready", BLUE),
+                    _ => ("Blocked", Color32::LIGHT_RED),
+                }
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(color, label);
+                ui.label(format!("{}   ·   {}", r.key, p.label));
+            });
+            if pending {
+                ui.colored_label(DIM, "Await manager confirmation before acting.");
+            } else if row["state"] != "satisfied" {
+                ui.colored_label(DIM, reason.replace(&key, &d.name))
+                    .on_hover_text(reason);
+                if r.paused.is_some() {
+                    ui.label("Review before explicit Resume in the CLI.");
+                } else if live.is_some() {
+                    ui.label(row["next"].as_str().unwrap_or_default());
+                }
+            }
+        }
+        ui.separator();
+        ui.push_id(w.id, |ui| {
+            let diagnostics = ui.collapsing("Identifiers and diagnostics", |ui| {
+                ui.label(format!(
+                    "Session  {}\nRack  {}\nManager  {}",
+                    s.doc.uuid,
+                    w.id,
+                    s.data["instance"].as_str().unwrap_or_default()
+                ));
+                ui.label(format!("Server generation  {}", s.data["generation"]));
+                if let (Some(pid), Some(gen_id)) = (w.pid, w.generation) {
+                    ui.label(format!("Worker PID {pid}   ·   Generation {gen_id}"));
+                }
+                if live.is_none() {
+                    ui.label(format!("Declared node  shoal-{}-{}", s.doc.uuid, w.id));
+                }
+                if let Some(b) = live
+                    && let Some(c) = g.cards.iter().find(|c| c.node.key == b.node)
+                {
+                    details(ui, &c.node);
+                    ui.label(format!("{:?}", b.node));
+                }
+                // Show the inspected port first, retaining the complete boundary below.
+                for (out, p, pin) in pins()
+                    .filter(|(_, _, k)| *k == selected)
+                    .chain(pins().filter(|(_, _, k)| *k != selected))
+                {
+                    ui.separator();
+                    ui.colored_label(
+                        MINT,
+                        format!("{}   ·   {}", if out { "Output" } else { "Input" }, p.label),
+                    );
+                    ui.label(p.id.to_string());
+                    if let Some(k) = pin
+                        && let Some(item) = g
+                            .cards
+                            .iter()
+                            .flat_map(|c| c.inputs.iter().chain(&c.outputs))
+                            .find(|item| item.key == k)
+                    {
+                        details(ui, item);
+                        ui.label(format!("{k:?}"));
+                    } else {
+                        ui.label(p.machine_name());
+                    }
+                }
+            });
+            self.patch
+                .clicked(diagnostics.header_response, "rack_diagnostics");
+        });
+        jump
+    }
+}

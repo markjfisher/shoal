@@ -76,6 +76,7 @@ struct Update {
 pub struct State {
     pub doc: Session,
     pub data: Value,
+    pub racks: Option<super::racks::Racks>,
 }
 impl State {
     pub fn token(&self) -> String {
@@ -100,6 +101,7 @@ impl State {
             serde_json::from_value(v["document"].take()).map_err(|e| e.to_string())?;
         doc.validate()?;
         let graph = protocol::decode(v["projection"].take())?;
+        let racks = super::racks::Racks::decode(&v, &doc, &graph)?;
         let view = View {
             generation: v["generation"].as_u64().ok_or("Missing generation")?,
             revision: v["sequence"].as_u64().ok_or("Missing sequence")?,
@@ -108,11 +110,19 @@ impl State {
         };
         Ok(Update {
             view,
-            state: Arc::new(State { doc, data: v }),
+            state: Arc::new(State {
+                doc,
+                data: v,
+                racks,
+            }),
         })
     }
 }
-type Slot = Arc<Mutex<Option<Result<Update>>>>;
+enum FrameUpdate {
+    Snapshot(Update),
+    Incomplete(String),
+}
+type Slot = Arc<Mutex<Option<Result<FrameUpdate>>>>;
 struct Completion {
     line: String,
     failed: bool,
@@ -134,8 +144,17 @@ impl Attachment {
         let slot: Slot = Arc::default();
         let weak = Arc::downgrade(&slot);
         thread::spawn(move || {
+            let mut instance = None;
             let result = ipc::exchange(msg, |v| {
-                let update = State::decode(v)?;
+                if let Some(id) = v["instance"].as_str()
+                    && instance.get_or_insert_with(|| id.to_owned()) != id
+                {
+                    return Err("Manager identity changed · reconnect".into());
+                }
+                let update = match ipc::incomplete_rack_view(&v) {
+                    Some(reason) => FrameUpdate::Incomplete(reason.into()),
+                    None => FrameUpdate::Snapshot(State::decode(v)?),
+                };
                 let slot = weak.upgrade().ok_or("Window closed")?;
                 *slot.lock().unwrap() = Some(Ok(update));
                 ctx.request_repaint();
@@ -170,6 +189,9 @@ impl Attachment {
             return Err("Operation pending".into());
         }
         let state = self.state.as_ref().ok_or("Disconnected")?;
+        if state.racks.is_some() {
+            return Err("Rack inspection is read-only".into());
+        }
         let token = state.token();
         let msg = self
             .authority
@@ -280,16 +302,40 @@ impl App {
         };
         let update = a.slot.lock().unwrap().take();
         match update {
-            Some(Ok(u)) => {
+            Some(Ok(FrameUpdate::Incomplete(reason))) => {
+                self.view.phase = Phase::Incomplete(reason);
+                self.nav.patch.enabled = false;
+                a.open = false;
+                a.confirm = None;
+            }
+            Some(Ok(FrameUpdate::Snapshot(u))) => {
                 if self.view.generation != u.view.generation || a.state.is_none() {
                     self.nav.patch.enabled = false;
                     self.nav.patch.stereo = false;
-                    a.open = !u.state.active();
+                    a.open = u.state.racks.is_none() && !u.state.active();
+                    self.nav.rack_list = u.state.racks.is_some();
+                    self.nav.rack_detail = None;
                     self.library.reconnect();
                 }
                 a.confirm = None;
-                self.library
-                    .observe(&a.authority, &u.state, &mut self.nav.ws);
+                if u.state.racks.is_none() {
+                    self.library
+                        .observe(&a.authority, &u.state, &mut self.nav.ws);
+                }
+                // A stop can withdraw the binding before PipeWire removes the
+                // card. Keep inspecting the definition, never the retiring token.
+                if let Some(id) = self.nav.rack_detail
+                    && let Some(target) = self.nav.ws.focus()
+                    && let Some(racks) = &u.state.racks
+                    && racks.worker(target.node).is_none()
+                    && a.state
+                        .as_ref()
+                        .and_then(|s| s.racks.as_ref())
+                        .and_then(|old| old.worker(target.node))
+                        .is_some_and(|w| w.id == id)
+                {
+                    self.nav.inspector = false;
+                }
                 self.view = u.view;
                 a.state = Some(u.state);
             }
@@ -344,7 +390,7 @@ impl Navigation {
     }
     pub fn routes(&mut self, ctx: &Context, v: &View) {
         let Some(a) = &self.patch.managed else { return };
-        if !a.open || self.patch.busy() {
+        if !a.open || self.patch.busy() || !matches!(v.phase, Phase::Live) {
             return;
         }
         let (Some(s), Some(g)) = (a.state.clone(), v.graph.as_deref()) else {
@@ -358,7 +404,7 @@ impl Navigation {
         let mut confirm = a.confirm.clone();
         let patch = &mut self.patch;
         let index = Index::new(g);
-        let nodes = s
+        let nodes: std::collections::HashMap<_, _> = s
             .doc
             .nodes
             .iter()
@@ -391,7 +437,9 @@ impl Navigation {
             ui.colored_label(DIM, &patch.socket);
             ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
             ui.push_id(v.revision,|ui|{
-                if !s.active() {
+                if s.racks.is_some(){
+                    ui.colored_label(MINT,"Viewing muted racks · routing is controlled by the manager CLI");
+                }else if !s.active() {
                     ui.label("Review the routes below. Activation restores enabled routes, including future arrivals.");
                     let activate=ui.add_enabled(ready,Button::new("Activate reviewed routes"));
                     if patch.clicked(activate,"activate"){action=Some(("activate",String::new(),false))}
@@ -414,7 +462,11 @@ impl Navigation {
                 .max_height(height);
             let rows = |ui: &mut Ui| {
                 if s.doc.routes.is_empty() {
-                    ui.label("No saved routes. Enable managed edits and drag between audio ports.");
+                    ui.label(if s.racks.is_some() {
+                        "No saved routes."
+                    } else {
+                        "No saved routes. Enable managed edits and drag between audio ports."
+                    });
                 }
                 for (i, r) in s.doc.routes.iter().enumerate() {
                     let row = &s.data["routes"][i];
@@ -439,17 +491,23 @@ impl Navigation {
                             if !out {
                                 ui.label("to");
                             }
-                            let dest = index.endpoint(&nodes, end, out);
                             let selector = nodes[end.node.as_str()];
-                            let title = format!("{} / {}", node_name(selector), end.port);
-                            let b = ui.add_enabled(dest.is_ok(), Button::new(title));
+                            let (title, dest) = s.rack_endpoint(end).unwrap_or_else(|| {
+                                (
+                                    format!("{} / {}", node_name(selector), end.port),
+                                    index.endpoint(&nodes, end, out).ok().map(|(node, port)| {
+                                        Target {
+                                            node,
+                                            port: Some(port),
+                                        }
+                                    }),
+                                )
+                            });
+                            let b = ui.add_enabled(dest.is_some(), Button::new(title));
                             if b.on_hover_text(format!("{selector:?}")).clicked()
-                                && let Ok((node, port)) = dest
+                                && let Some(target) = dest
                             {
-                                jump = Some(Target {
-                                    node,
-                                    port: Some(port),
-                                });
+                                jump = Some(target);
                                 close = true;
                             }
                         }

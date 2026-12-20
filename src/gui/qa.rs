@@ -233,7 +233,7 @@ impl Driver {
     ) {
         let Some(graph) = &view.graph else { return };
         let ws = &nav.ws;
-        let data = serde_json::json!({
+        let mut data = serde_json::json!({
             "session":library.state(),"disabled":nav.patch.disabled,"seq":self.sequence,"generation":view.generation,"revision":view.revision,
             "camera":[ws.camera.scale,ws.camera.offset[0]+nav.origin.x,ws.camera.offset[1]+nav.origin.y],
             "size":nav.size,"positions":ws.positions.iter().map(|(k,p)|(k.id.to_string(),p)).collect::<std::collections::BTreeMap<_,_>>(),
@@ -252,6 +252,19 @@ impl Driver {
             "query":nav.query,"search":nav.search,
             "links":graph.wires.len(),"ports":graph.cards.iter().map(|c|c.inputs.len()+c.outputs.len()).sum::<usize>(),
         });
+        if let Some(state) = nav.patch.rack_state() {
+            let racks = state.racks.as_ref().unwrap();
+            let labels = racks
+                .names
+                .iter()
+                .map(|(t, n)| (t.id.to_string(), n))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            data["racks"] = serde_json::json!({
+                "workers":racks.workers, "labels":labels,
+                "instance":state.data["instance"], "routes":state.data["routes"],
+                "detail":nav.rack_detail, "list":nav.rack_list
+            });
+        }
         ui.painter().add(egui::PaintCallback {
             rect: ui.max_rect(),
             callback: Arc::new(CallbackFn::new(move |_, _| println!("{data}"))),

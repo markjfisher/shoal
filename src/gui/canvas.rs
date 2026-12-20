@@ -140,7 +140,27 @@ pub fn draw(
         14.,
         DIM,
     );
-    lib.footer(ui, bottom, nav, live);
+    if let Some(state) = nav.patch.rack_state() {
+        label(
+            &p,
+            pos2(bottom.left() + 206., y),
+            Align2::LEFT_CENTER,
+            format!(
+                "{}   /   Safety mute",
+                state.data["session"].as_str().unwrap_or_default()
+            ),
+            14.,
+            GOLD,
+        );
+    } else if nav.patch.managed.is_none()
+        || nav
+            .patch
+            .managed
+            .as_ref()
+            .is_some_and(|a| a.state.is_some())
+    {
+        lib.footer(ui, bottom, nav, live);
+    }
     if let Some(graph) = &view.graph {
         nav.sync(graph, view.revision, nav.area(body), live);
         if live {
@@ -334,7 +354,13 @@ impl<'a> Scene<'a> {
         let mut cards = vec![];
         let mut colors = HashMap::new();
         for card in nav.ws.ordered(graph) {
-            self.titles.insert(card.node.key, friendly(graph, card));
+            self.titles.insert(
+                card.node.key,
+                nav.patch
+                    .rack_name(card.node.key)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| friendly(graph, card)),
+            );
             let r = Rect::from_min_size(
                 nav.origin + Vec2::from(camera.screen(nav.ws.positions[&card.node.key])),
                 vec2(CARD_WIDTH * s, crate::graph::height(card) * s),
@@ -352,7 +378,7 @@ impl<'a> Scene<'a> {
             }
             cards.push((card, r));
         }
-        let connected = self.wires(&p, graph, &colors, s);
+        let connected = self.wires(&p, graph, &colors, s, nav);
         let dashed = |start, end, ink| {
             let curve = epaint::CubicBezierShape::from_points_stroke(
                 super::patchbay::curve(start, end, s),
@@ -392,7 +418,7 @@ impl<'a> Scene<'a> {
             }
         }
         for (card, r) in cards {
-            self.card(ui, card, r, s, &connected);
+            self.card(ui, card, r, s, &connected, nav);
         }
         if let Some((end, _)) = &nav.patch.invalid {
             let point = self.pins[end];
@@ -463,6 +489,7 @@ impl<'a> Scene<'a> {
         graph: &'a Graph,
         colors: &HashMap<Token, Color32>,
         s: f32,
+        nav: &Navigation,
     ) -> HashMap<(Token, Token), Vec<String>> {
         let mut names = HashMap::new();
         for card in &graph.cards {
@@ -477,8 +504,14 @@ impl<'a> Scene<'a> {
                     port.key,
                     format!(
                         "{} / {}  #{}",
-                        node.as_deref().unwrap_or("Unnamed"),
-                        name.as_deref().unwrap_or("Unnamed"),
+                        nav.patch
+                            .rack_name(card.node.key)
+                            .or(node.as_deref())
+                            .unwrap_or("Unnamed"),
+                        nav.patch
+                            .rack_name(port.key)
+                            .or(name.as_deref())
+                            .unwrap_or("Unnamed"),
                         port.key.id
                     ),
                 );
@@ -581,6 +614,7 @@ impl<'a> Scene<'a> {
         r: Rect,
         s: f32,
         links: &HashMap<(Token, Token), Vec<String>>,
+        nav: &Navigation,
     ) {
         self.items.push(&card.node);
         let Facts::Node {
@@ -596,7 +630,9 @@ impl<'a> Scene<'a> {
             unreachable!()
         };
         let class = class.as_deref().unwrap_or("Unknown");
-        let (kind, accent) = if device.is_some() {
+        let (kind, accent) = if nav.patch.rack_name(card.node.key).is_some() {
+            ("Rack   ·   Safety mute", GOLD)
+        } else if device.is_some() {
             ("Device", GOLD)
         } else if class.starts_with("Stream/") {
             ("Application", BLUE)
@@ -722,9 +758,10 @@ impl<'a> Scene<'a> {
                     Some(Media::Video) => ("VIDEO ", BLUE),
                     None => ("? ", DIM),
                 };
-                let mut text = format!("{tag}{name}");
+                let display = nav.patch.rack_name(port.key).unwrap_or(name);
+                let mut text = format!("{tag}{display}");
                 if let Some(ch) = channel
-                    && !name.ends_with(ch)
+                    && !display.ends_with(ch)
                 {
                     text.push_str(&format!(" {ch}"))
                 }
@@ -783,7 +820,8 @@ impl<'a> Scene<'a> {
                     Sense::hover(),
                 )
                 .on_hover_text(format!(
-                    "{title}   /   {name}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
+                    "{}   /   {display}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
+                    nav.patch.rack_name(card.node.key).unwrap_or(title),
                     port.key.id,
                     channel.as_deref().unwrap_or("Unknown channel"),
                     format.as_deref().unwrap_or("Unknown format")

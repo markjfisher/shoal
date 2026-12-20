@@ -151,7 +151,9 @@ impl Patchbay {
                 rect,
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
-            .on_hover_text(if self.managed.is_some() {
+            .on_hover_text(if self.rack_state().is_some() {
+                "View saved routes · rack inspection is read-only"
+            } else if self.managed.is_some() {
                 "Managed routing · toggle saved edits"
             } else {
                 "Toggle temporary patching for this connection"
@@ -425,6 +427,24 @@ impl Patchbay {
         ));
         if let Some(msg) = error {
             ui.label(msg);
+        }
+        if self.rack_state().is_some() {
+            for (label, end, out) in [("Output", w.from, true), ("Input", w.to, false)] {
+                let title = match (self.rack_name(end.0), self.rack_name(end.1)) {
+                    (Some(rack), Some(port)) => format!("{rack} / {port}   #{}", end.1.id),
+                    _ => patch::describe(g, end, out),
+                };
+                ui.label(format!("{label}   {title}"));
+            }
+            ui.colored_label(
+                MINT,
+                if self.status.owned.contains(&key) {
+                    "Managed by Shoal"
+                } else {
+                    "External connection"
+                },
+            );
+            return;
         }
         ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
         ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
