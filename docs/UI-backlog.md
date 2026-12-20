@@ -26,3 +26,9 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 ## Active studio workflow · D3a acceptance
 
 Review routine rack creation, configuration and operation from the perspective of working directly with audio components. Compare the steps in an already active, authorised studio with importing a session, restoring saved routes and recovering a failed worker. Keep explicit authority, activation review, identity checks, safety inhibition and recovery decisions wherever needed. Identify repeated lifecycle steps and service terminology that can be removed from ordinary interaction without hiding faults or granting permission. This is a future UX review. D3b leaves the lifecycle unchanged.
+
+## Hardware-accelerated meter performance · D3c and D4 acceptance
+
+Repeat the [D4 pressure workload](reports/M3-D4.md#pressure-and-recovery) on the owner's Hyprland desktop using verified hardware acceleration and a release diagnostic build. The headless software-rendered debug GUI used 296.04% of one CPU core under automated edits and 95.47% with meters updating without gestures. The idle graph used 0% in a separate five-second sample. These are observations, not desktop budgets.
+
+Compare idle graph, visible and hidden meters, and 30 seconds of edits with a stalled viewer in the isolated offline studio. Record renderer, resolution, scale, repaint frequency, CPU/GPU usage, RSS, input latency and meter freshness. Verify no idle repaint loop after leaving the mixer. Retain the D4 recovery bounds and assess whether redraw costs warrant changes before tuning.

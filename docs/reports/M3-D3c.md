@@ -2,7 +2,7 @@
 
 [Approved checks](../milestones/M3-D3.md) · [Wayland and CLI transcript](M3-D3c/wayland.txt) · Implementation `6788d410`
 
-**Map control checks passed.** D3b accepted by the owner. D3c changes durable intent on the verified private manager. The native helper stays silent, with no parameter or map dispatch. Sample evidence belongs to D4 and the outstanding live gates.
+**D3c functionally accepted by the owner on automated evidence.** D3b accepted by the owner. D3c changes durable intent on the verified private manager. The native helper stays silent, with no parameter or map dispatch. Sample evidence belongs to D4 and the outstanding live gates.
 
 ## Owner walkthrough
 
