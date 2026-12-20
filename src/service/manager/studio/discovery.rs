@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, env, fs, io::BufReader, thread};
 type Cache = HashMap<String, Result<Vec<Descriptor>>>;
 pub(super) struct Scan {
     pub catalog: Catalog,
-    settings: PathBuf,
+    cache_path: PathBuf,
     cache: Cache,
     pending: Option<thread::JoinHandle<(Catalog, Cache)>>,
 }
@@ -24,47 +24,110 @@ pub(super) fn persist(path: &Path, value: &impl serde::Serialize) -> Result<()> 
         .and_then(|_| fs::File::open(path.parent().unwrap())?.sync_all())
         .map_err(|e| e.to_string())
 }
+pub(super) enum Folder {
+    Trust(PathBuf),
+    Forget(PathBuf),
+}
+
+// Imported sessions and per-session caches have no authority to extend the
+// search path. Re-read under a short lock to merge concurrent studio changes.
+fn preferences(edit: Option<Folder>) -> Result<Vec<PathBuf>> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let root = ["SHOAL_PLUGIN_CONFIG_HOME", "XDG_CONFIG_HOME"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .map(PathBuf::from)
+        .find(|p| p.is_absolute())
+        .or_else(|| {
+            home()
+                .ok()
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".config"))
+        })
+        .ok_or("Missing plugin configuration directory")?
+        .join("shoal");
+    let file = root.join("ladspa-folders.json");
+    let _lock = if edit.is_some() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)
+            .map_err(|e| e.to_string())?;
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(root.join("ladspa-folders.lock"))
+            .map_err(|e| e.to_string())?;
+        lock.try_lock()
+            .map_err(|_| "Folder preferences busy · try again")?;
+        Some(lock)
+    } else {
+        None
+    };
+    let mut paths: Vec<PathBuf> = if file.try_exists().map_err(|e| e.to_string())? {
+        serde_json::from_slice(&store::read(&file)?)
+            .map_err(|e| format!("Invalid {} · {e}", file.display()))?
+    } else {
+        vec![]
+    };
+    if paths.len() > 16
+        || paths
+            .iter()
+            .any(|p| !p.is_absolute() || p.as_os_str().len() > 1024)
+    {
+        return Err(format!("Invalid folder list · {}", file.display()));
+    }
+    match edit {
+        None => return Ok(paths),
+        Some(Folder::Trust(path)) => {
+            let path = if let Ok(rest) = path.strip_prefix("~") {
+                home()?.join(rest)
+            } else {
+                path
+            };
+            if !path.is_absolute() || !path.is_dir() {
+                return Err("Enter an existing absolute folder".into());
+            }
+            let path = path.canonicalize().map_err(|e| e.to_string())?;
+            if paths.contains(&path) {
+                return Ok(paths);
+            }
+            if path.to_str().is_none_or(|p| p.len() > 1024) || paths.len() >= 16 {
+                return Err("Limit 16 folders · 1024 bytes per path".into());
+            }
+            paths.push(path);
+        }
+        Some(Folder::Forget(path)) => paths.retain(|p| *p != path),
+    }
+    persist(&file, &paths)?;
+    Ok(paths)
+}
 impl Scan {
     pub fn new(path: &Path) -> Result<Self> {
-        let settings = path.with_extension("ladspa");
+        let cache_path = path.with_extension("ladspa-cache");
+        let cache = store::read(&cache_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         let mut s = Self {
             catalog: Catalog::default(),
-            settings,
-            cache: Cache::new(),
+            cache_path,
+            cache,
             pending: None,
         };
-        if s.settings.exists() {
-            (s.catalog.folders, s.cache) =
-                serde_json::from_slice(&store::read(&s.settings)?).map_err(|e| e.to_string())?;
-        }
         s.start(None, false)?;
         Ok(s)
     }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
-    pub fn start(&mut self, folder: Option<PathBuf>, retry: bool) -> Result<()> {
+    pub fn start(&mut self, folder: Option<Folder>, retry: bool) -> Result<()> {
         if self.busy() {
             return Err("Scan already running".into());
         }
-        if let Some(path) = folder {
-            let path = if let Ok(rest) = path.strip_prefix("~") {
-                home()?.join(rest)
-            } else {
-                path
-            };
-            if !path.is_absolute()
-                || !path.is_dir()
-                || path.as_os_str().len() > 1024
-                || self.catalog.folders.len() >= 16
-            {
-                return Err("Enter an existing absolute folder · limit 16".into());
-            }
-            let path = path.canonicalize().map_err(|e| e.to_string())?;
-            if !self.catalog.folders.contains(&path) {
-                self.catalog.folders.push(path)
-            }
-        }
+        self.catalog.folders = preferences(folder)?;
         let mut cache = std::mem::take(&mut self.cache);
         if retry {
             cache.retain(|_, r| r.is_ok());
@@ -88,7 +151,7 @@ impl Scan {
                 Cache::new(),
             )
         });
-        if let Err(e) = persist(&self.settings, &(&self.catalog.folders, &self.cache)) {
+        if let Err(e) = persist(&self.cache_path, &self.cache) {
             self.catalog
                 .diagnostics
                 .push(format!("Catalog save failed · {e}"))
@@ -123,9 +186,23 @@ fn scan(folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
         ..Default::default()
     };
     for dir in dirs.into_iter().filter(|p| p.is_absolute()).take(128) {
-        for f in fs::read_dir(dir).into_iter().flatten().take(4096).flatten() {
+        let custom = c.folders.contains(&dir);
+        if custom && (dir.canonicalize().as_ref().ok() != Some(&dir) || !dir.is_dir()) {
+            c.diagnostics.push(format!(
+                "Trusted folder missing or redirected · {}",
+                dir.display()
+            ));
+            continue;
+        }
+        for f in fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .take(4096)
+            .flatten()
+        {
             if f.path().extension().is_some_and(|x| x == "so")
                 && let Ok(p) = f.path().canonicalize()
+                && (!custom || p.parent() == Some(dir.as_path()))
                 && p.is_file()
                 && p.to_str().is_some_and(|p| p.len() <= 1024)
             {

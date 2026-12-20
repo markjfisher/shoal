@@ -22,6 +22,8 @@ scripts/start-fixture --plugin-studio
 scripts/start-fixture --plugin-studio --import-session ~/Voice.json
 ```
 
-Custom folders stay local to the fixture. After import, add the trusted folder again if needed, return to the chain and choose **Recover**. The saved instances remain visible while unavailable.
+**Trusted folders are a local preference.** After upgrading from the original M4 build, add your RNNoise directory once if needed, then return to the chain and choose **Recover**. Future fixtures on the same profile remember that directory. The list lives in `$XDG_CONFIG_HOME/shoal/ladspa-folders.json` (normally `~/.config/shoal/ladspa-folders.json`). Imports never add trusted paths. A new profile needs its own approval.
+
+Under **Add processor → Folders & scan notes**, choose **Forget folder** to remove a custom path. Other open studios pick up changes on rescan or restart. Standard search paths and `LADSPA_PATH` remain independent. Place the actual library in the trusted directory. Redirected folders and links to files outside it are skipped for custom paths.
 
 [Acceptance evidence and technical procedures](reports/M4.md)

@@ -56,6 +56,12 @@ def studio(
 
     if plugins:
         env["HOME"] = str(Path.home())
+        # Keep the fixture's XDG roots private. Share only Shoal's explicit
+        # plugin preferences across unrelated fixture lifetimes.
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        env["SHOAL_PLUGIN_CONFIG_HOME"] = (
+            config if config.is_absolute() else Path.home() / ".config"
+        )
         if "LADSPA_PATH" in os.environ:
             env["LADSPA_PATH"] = os.environ["LADSPA_PATH"]
         try:

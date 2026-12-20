@@ -511,15 +511,22 @@ impl Panel {
         });
         ui.colored_label(
             DIM,
-            "Plugins run with your user permissions. Choose trusted files only.",
+            "Trusted folders apply to all sessions on this profile. Plugins run with your user permissions.",
         );
         ui.collapsing(
             format!("Folders & scan notes   /   {}", c.diagnostics.len()),
             |ui| {
                 ScrollArea::vertical().max_height(135.).show(ui, |ui| {
                     ui.label("System folders · ~/.ladspa · LADSPA_PATH");
-                    for path in &c.folders {
-                        ui.label(path.display().to_string());
+                    for (n,path) in c.folders.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(path.display().to_string());
+                            let button=ui.add_enabled(ready,Button::new("Forget folder")).on_hover_text("Remove from custom search paths and rescan. Affected racks may lose output.");
+                            if p.clicked(button,&format!("forget_folder{n}")){
+                                self.candidate=None;
+                                send(p,Edit::ForgetFolder{folder:path.clone()});
+                            }
+                        });
                     }
                     for e in &c.diagnostics {
                         ui.colored_label(GOLD, e);

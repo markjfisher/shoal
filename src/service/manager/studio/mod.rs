@@ -195,8 +195,13 @@ impl Manager {
         }
         let st = self.studio.as_mut().unwrap();
         let id = match edit {
+            Edit::ForgetFolder { folder } => {
+                st.scan
+                    .start(Some(discovery::Folder::Forget(folder)), false)?;
+                return Ok("Removed custom folder · rescanning".into());
+            }
             Edit::Scan { folder, retry } => {
-                st.scan.start(folder, retry)?;
+                st.scan.start(folder.map(discovery::Folder::Trust), retry)?;
                 return Ok("Scanning trusted folders".into());
             }
             Edit::Insert { rack, .. }
@@ -236,7 +241,7 @@ impl Manager {
         }
         let structural = !matches!(edit, Edit::Set { .. });
         match edit {
-            Edit::Scan { .. } => unreachable!(),
+            Edit::Scan { .. } | Edit::ForgetFolder { .. } => unreachable!(),
             Edit::Cancel { .. } => {
                 st.temporary.remove(&id);
                 return Ok("Restored saved target".into());

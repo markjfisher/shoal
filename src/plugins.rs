@@ -191,6 +191,9 @@ pub enum Edit {
     Recover {
         rack: Id,
     },
+    ForgetFolder {
+        folder: PathBuf,
+    },
     Scan {
         folder: Option<PathBuf>,
         retry: bool,

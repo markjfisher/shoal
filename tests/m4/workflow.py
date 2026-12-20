@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from contextlib import ExitStack
-import sys, json, os, signal
+import sys, json, os, signal, tempfile
 
 sys.path.insert(0, "tests/m3")
 from d2 import Fixture, Editor, it, qa
@@ -19,8 +19,9 @@ def launch(f):
     return f.wait(lambda s: not s["studio"]["scanning"], timeout=20)
 
 
-def check(stack):
+def check(stack, profile):
     f = Fixture(stack)
+    f.env["SHOAL_PLUGIN_CONFIG_HOME"] = profile
     f.session.unlink()
     f.run(f.base[0], "--import", "tests/m4/empty.json", "studio")
     it.CLI = f.base[0]
@@ -175,9 +176,45 @@ def check(stack):
         d.close()
     assert not f.audit()
     f.stop()
+    assert str(RN.parent).encode() not in export.read_bytes()
     print("PASS GUI from empty · order, leases, recall ×3, zero native submissions")
 
 
-if __name__ == "__main__":
+def reopen(profile, trusted, forget=False):
     with ExitStack() as stack:
-        check(stack)
+        f = Fixture(stack)
+        f.env["SHOAL_PLUGIN_CONFIG_HOME"] = profile
+        f.session.unlink()
+        f.run(f.base[0], "--import", it.OUT / "voice.json", "studio")
+        saved = f.session.read_bytes()
+        rack = json.loads(saved)["racks"][0]["plan"]["id"]
+        state = launch(f)["studio"]
+        if trusted:
+            assert state["catalog"]["folders"] == [str(RN.parent)]
+            assert rack in state["runners"] and not state["faults"]
+        else:
+            assert not state["catalog"]["folders"]
+            assert rack not in state["runners"] and rack in state["faults"]
+        if forget:
+            f.edit(
+                "rack-plugin", json.dumps({"forget_folder": {"folder": str(RN.parent)}})
+            )
+            state = f.wait(lambda s: not s["studio"]["scanning"])["studio"]
+            assert not state["catalog"]["folders"] and rack in state["faults"]
+        assert f.session.read_bytes() == saved
+        f.stop()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as profile:
+        with ExitStack() as stack:
+            check(stack, profile)
+        reopen(profile, True)
+        other = Path(profile) / "fresh"
+        reopen(other, False)
+        assert not other.exists()
+        reopen(profile, True, forget=True)
+        reopen(profile, False)
+        print(
+            "PASS trusted folders survived fixture deletion, fresh profile stayed untrusted, forget persisted"
+        )
