@@ -1,0 +1,17 @@
+first scan 5.374956849962473 ['Quarantined /tmp/shoal-il8o18sr/effects/bad.so · Probe exit status: 1 · /proc/self/fd/3: file too short', 'Quarantined /tmp/shoal-il8o18sr/effects/crash.so · Probe signal: 9 (SIGKILL)', 'Quarantined /tmp/shoal-il8o18sr/effects/stall.so · Probe timeout · 5 s', 'Shared ID 9354877 · verify label and file · noise_suppressor_stereo', 'Shared ID 1048 · verify label and file · amp_mono', 'Shared ID 1049 · verify label and file · amp_stereo', 'Quarantined /usr/lib/ladspa/la_LoudMax.so · Probe exit status: 1 · /proc/self/fd/3: wrong ELF class: ELFCLASS32', 'Quarantined /usr/lib/ladspa/noise.so · Probe exit status: 1 · Unsupported descriptor or control bounds', 'Quarantined /usr/lib/ladspa/sine.so · Probe exit status: 1 · Unsupported descriptor or control bounds']
+rescan 0.16
+retry 5.223
+latched Offline process signal: 9 (SIGKILL) unrelated 28800
+fault to verified isolation s 0.17534191301092505
+latched Processor timeout · 2 s unrelated 129600
+fault to verified isolation s 2.0871780009474605
+latched Missing plugin · rescan unrelated 144000
+rescan 0.037
+rescan 0.265
+latched Missing plugin · rescan unrelated 168000
+latched Changed library · rescan unrelated 182400
+rescan 0.032
+rescan 0.283
+latched Changed library · rescan unrelated 201600
+latched Offline process signal: 9 (SIGKILL) unrelated 211200
+PASS migration, collision, quarantine, hang, crash, missing, changed, explicit recovery, no native links

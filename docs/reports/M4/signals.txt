@@ -1,0 +1,29 @@
+amp.so b3955ce6beec2c11b11dc1a691190e61df4c7bce7ee83eeac14d04c951152d69
+frames 48000 foreign run / Rust wrapper+matrix / peak block us 13 624 20
+mono error 0.0
+frames 48000 foreign run / Rust wrapper+matrix / peak block us 27 1109 45
+stereo error 5.36441803478116e-09
+frames 48000 foreign run / Rust wrapper+matrix / peak block us 24 981 25
+stereo error 5.36441803478116e-09
+PCM sha256 ae81dc8fc5a81a028eac7d6a5c6141cc14e00a90c61aece7a315b9e154b33737
+librnnoise_ladspa.so ba2b420c76cd2f1e7684430c96fef8c533041d5f67b94060f8eeda6af1701f97
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 86497 4998 637
+RNNoise error 0.0
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 85738 4977 407
+Reopened GUI document error 0.0
+noise input/wet, speech wet RMS 0.0034652932660595936 0.0011495237503690388 0.061168183968267675
+measured peak correlation lag 70 0 2239 46.645833333333336 ms
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 85829 4972 570
+measured peak correlation lag 0 0 2239 46.645833333333336 ms
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 88376 5092 568
+measured peak correlation lag 0 100 7039 146.64583333333334 ms
+ZamComp-ladspa.so 29d09e9afe559a66d1bda36da597708272204ee7cfd441671ecfdca116be685d
+frames 96000 foreign run / Rust wrapper+matrix / peak block us 1079 1273 31
+ZamComp 0 {'794526c8-1b6a-49a1-8894-ff285b746e1d': {'p11': 11.25605583190918, 'p12': -13.195222854614258}}
+gain dB 0.0 0.0
+gain dB -11.255637834122458 -11.255637834122458
+frames 96000 foreign run / Rust wrapper+matrix / peak block us 974 1282 39
+ZamComp 1 {'794526c8-1b6a-49a1-8894-ff285b746e1d': {'p11': 11.25605583190918, 'p12': -13.195222854614258}}
+gain dB 0.0 0.0
+gain dB -11.255637834122458 -11.255637834122458
+PASS independent offline signal checks

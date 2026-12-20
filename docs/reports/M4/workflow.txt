@@ -1,0 +1,29 @@
+['Quarantined /usr/lib/ladspa/la_LoudMax.so · Probe exit status: 1 · /proc/self/fd/3: wrong ELF class: ELFCLASS32', 'Quarantined /usr/lib/ladspa/noise.so · Probe exit status: 1 · Unsupported descriptor or control bounds', 'Quarantined /usr/lib/ladspa/sine.so · Probe exit status: 1 · Unsupported descriptor or control bounds']
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+create 1.419 3 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+plugin_insert Processor chain saved
+offline_mute0 Target saved · audio application unavailable
+plugin_save Processor chain saved
+add_folder Scanning trusted folders
+discover 4.256 11 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+plugin_insert Processor chain saved
+plugin_save Processor chain saved
+plugin_save Processor chain saved
+plugin_save Processor chain saved
+plugin_insert Processor chain saved
+plugin_save Processor chain saved
+plugin_try Temporary target accepted
+plugin_cancel Restored saved target
+Up2 Processor chain saved
+Down1 Processor chain saved
+plugin_insert Processor chain saved
+plugin_remove Processor chain saved
+chain 9.401 29 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+reopen 1.015 3 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+failed 1.304 4 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+plugin_recover Offline restart requested
+PASS GUI from empty · order, leases, recall ×3, zero native submissions
