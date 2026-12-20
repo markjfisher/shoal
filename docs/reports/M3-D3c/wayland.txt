@@ -1,0 +1,17 @@
+PASS empty, unity, asymmetric, split, cross, ordered sum, zero, inverse, removed tap, stale and exact reopen
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+dry 2.101 10 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+save_map Output map saved · audio application unavailable
+save_target Target saved · audio application unavailable
+save_target Target saved · audio application unavailable
+bypassed 5.314 13 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+save_map Output map saved · audio application unavailable
+mix1920 6.889 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+review1920 7.511 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+mix3840 10.619 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+review3840 11.537 14 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+save_map Output map saved · audio application unavailable
+PASS cancelled and saved named mic, requested unmute, active bypass to silence, ordered two-output map, registry stable
+PASS monitor loop, muted zero and dry, stale review on foreign changes, external ownership
+PASS 1024 sends saved, 1025 refused
+PASS publication failure, no partial output changes
