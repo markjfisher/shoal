@@ -33,7 +33,7 @@ pub(super) struct Capture {
     runner: Runner,
     draft: Session,
     rack: Id,
-    key: Id,
+    keys: Vec<Id>,
     structural: bool,
     reply: Reply,
     ticket: String,
@@ -210,6 +210,40 @@ impl Manager {
         let expected = self.expect();
         let st = self.studio.as_mut().unwrap();
         let id = match edit {
+            Edit::Duplicate { rack } => {
+                if !cfg!(feature = "lv2") || st.temporary.contains_key(&rack) {
+                    return Err("Cancel the temporary adjustment first".into());
+                }
+                let mut draft = self.editor.base.clone();
+                let id = session::racks::duplicate(&mut draft, rack)?;
+                let c = draft.chains.as_ref().unwrap().last().unwrap();
+                let job = shoal::plugins::Job {
+                    restart: vec![],
+                    network: c.network.clone(),
+                    plan: draft.racks.as_ref().unwrap().last().unwrap().plan.clone(),
+                    processors: c.processors.clone(),
+                    paths: st.paths(c)?,
+                    generation: 1,
+                    rate: RATE,
+                    samples: None,
+                };
+                self.validate_paths(&draft, id, false, true)?;
+                self.studio.as_mut().unwrap().capture = Some(Capture {
+                    runner: Runner::prepare(job)?,
+                    draft,
+                    rack: id,
+                    keys: vec![],
+                    structural: true,
+                    expected,
+                    ticket: msg.expect.clone().unwrap(),
+                    reply: Reply {
+                        client: reply.client.clone(),
+                        queue: reply.queue.clone(),
+                        canvas: false,
+                    },
+                });
+                return Ok(String::new());
+            }
             Edit::Upgrade { uuid, revision } => {
                 let mut draft = self.editor.base.clone();
                 if !cfg!(feature = "lv2")
@@ -255,6 +289,7 @@ impl Manager {
                     .start(folder.map(discovery::Folder::Trust), retry, false)?;
                 return Ok("Scanning trusted folders".into());
             }
+            Edit::Modular { ref chain, .. } => chain.rack,
             Edit::Insert { rack, .. }
             | Edit::Move { rack, .. }
             | Edit::Remove { rack, .. }
@@ -273,11 +308,117 @@ impl Manager {
         let chains = draft.chains.as_mut().unwrap();
         if !chains.iter().any(|c| c.rack == id) {
             chains.push(Chain {
+                network: None,
                 rack: id,
                 processors: vec![],
             })
         }
         let c = chains.iter_mut().find(|c| c.rack == id).unwrap();
+        if let Edit::Modular { chain, unity } = edit {
+            if !cfg!(feature = "lv2") || st.temporary.contains_key(&id) || chain.network.is_none() {
+                return Err("Requires LV2 studio and no temporary adjustment".into());
+            }
+            if c.network.is_none() {
+                let mut expected = c.clone();
+                expected.network = Some(shoal::network::Network::migrate(
+                    plan,
+                    &mut expected.processors,
+                )?);
+                if *chain != expected || unity {
+                    return Err("Review the exact migration before editing".into());
+                }
+                *c = expected;
+                let upgrade = draft.schema != 5;
+                draft.schema = 5;
+                self.validate_paths(&draft, id, false, true)?;
+                if upgrade {
+                    if let Err(e) = self.editor.stage(&draft) {
+                        self.active = false;
+                        self.fault = Some(e.clone());
+                        return Err(e);
+                    }
+                    self.studio.as_mut().unwrap().jobs.remove(&id);
+                    return Ok(
+                        "Schema 5 · previous revision backed up · offline history restarted".into(),
+                    );
+                }
+                return self.save_chain(draft, id, true);
+            }
+            if unity {
+                if !shoal::plugins::can_map(plan) {
+                    return Err("Review mixer assignment".into());
+                }
+                for (o, i) in plan.outputs.iter_mut().zip(&plan.inputs) {
+                    o.sends.push(shoal::dsp::Send {
+                        source: i.port.id,
+                        coefficient: 1.,
+                    })
+                }
+            }
+            for new in &chain.processors {
+                if let Some(old) = c.processors.iter().find(|p| p.id == new.id)
+                    && old != new
+                {
+                    return Err("Use the parameter editor for existing processors".into());
+                }
+            }
+            let structural = c.processors != chain.processors;
+            let keys = chain
+                .processors
+                .iter()
+                .filter(|p| {
+                    p.plugin.lv2.is_some()
+                        && p.state.is_empty()
+                        && !c.processors.iter().any(|o| o.id == p.id)
+                })
+                .map(|p| p.id)
+                .collect();
+            *c = *chain;
+            let job = if structural && !c.processors.is_empty() {
+                if st.scan.busy() {
+                    return Err("Wait for discovery".into());
+                }
+                Some(shoal::plugins::Job {
+                    restart: vec![],
+                    network: c.network.clone(),
+                    plan: plan.clone(),
+                    processors: c.processors.clone(),
+                    paths: st.paths(c)?,
+                    generation: 1,
+                    rate: RATE,
+                    samples: None,
+                })
+            } else {
+                None
+            };
+            self.validate_paths(&draft, id, false, true)?;
+            if let Some(job) = job {
+                self.studio.as_mut().unwrap().capture = Some(Capture {
+                    runner: Runner::prepare(job)?,
+                    draft,
+                    rack: id,
+                    keys,
+                    structural,
+                    expected,
+                    ticket: msg.expect.clone().unwrap(),
+                    reply: Reply {
+                        client: reply.client.clone(),
+                        queue: reply.queue.clone(),
+                        canvas: false,
+                    },
+                });
+                return Ok(String::new());
+            }
+            return self.save_chain(draft, id, structural);
+        }
+        if c.network.is_some()
+            && matches!(
+                edit,
+                Edit::Insert { .. } | Edit::Remove { .. } | Edit::Move { .. }
+            )
+        {
+            return Err("Use Graph for modular edits".into());
+        }
         let list = &mut c.processors;
         let index = |key| {
             list.iter()
@@ -297,6 +438,7 @@ impl Manager {
             _ => None,
         };
         match edit {
+            Edit::Duplicate { .. } | Edit::Modular { .. } => unreachable!(),
             Edit::SavePreset { id: key, name, .. } => {
                 let i = index(key)?;
                 let p = &mut list[i];
@@ -421,9 +563,21 @@ impl Manager {
             Some((
                 p.id,
                 shoal::plugins::Job {
+                    restart: vec![],
+                    network: c.network.clone(),
                     plan: plan.clone(),
-                    processors: vec![p.clone()],
-                    paths: vec![st.scan.catalog.resolve(&p.plugin)?],
+                    processors: if c.network.is_some() {
+                        list.clone()
+                    } else {
+                        vec![p.clone()]
+                    },
+                    paths: if c.network.is_some() {
+                        list.iter()
+                            .map(|p| st.scan.catalog.resolve(&p.plugin))
+                            .collect::<Result<_>>()?
+                    } else {
+                        vec![st.scan.catalog.resolve(&p.plugin)?]
+                    },
                     generation: 1,
                     rate: RATE,
                     samples: None,
@@ -432,14 +586,14 @@ impl Manager {
         } else {
             None
         };
-        chains.retain(|c| !c.processors.is_empty());
+        chains.retain(|c| c.network.is_some() || !c.processors.is_empty());
         self.validate_paths(&draft, id, false, true)?;
         if let Some((key, job)) = job {
             self.studio.as_mut().unwrap().capture = Some(Capture {
                 runner: Runner::prepare(job)?,
                 draft,
                 rack: id,
-                key,
+                keys: vec![key],
                 structural,
                 expected,
                 ticket: msg.expect.clone().unwrap(),
@@ -463,7 +617,7 @@ impl Manager {
         let Capture {
             mut draft,
             rack,
-            key,
+            keys,
             structural,
             reply,
             ticket,
@@ -479,17 +633,20 @@ impl Manager {
                 return Err("Stale preparation · review and retry".into());
             }
             self.verify_fixture()?;
-            draft
-                .chains
-                .iter_mut()
-                .flatten()
-                .find(|c| c.rack == rack)
-                .unwrap()
-                .processors
-                .iter_mut()
-                .find(|p| p.id == key)
-                .unwrap()
-                .state = state?;
+            let mut states = state?;
+            for key in keys {
+                draft
+                    .chains
+                    .iter_mut()
+                    .flatten()
+                    .find(|c| c.rack == rack)
+                    .unwrap()
+                    .processors
+                    .iter_mut()
+                    .find(|p| p.id == key)
+                    .unwrap()
+                    .state = states.remove(&key).ok_or("Missing state confirmation")?;
+            }
             self.validate_paths(&draft, rack, false, true)?;
             self.save_chain(draft, rack, structural)
         })();
@@ -508,12 +665,41 @@ impl Manager {
         let _ = reply.queue.try_send(ipc::frame(&v));
     }
     fn save_chain(&mut self, draft: Session, id: Id, structural: bool) -> Result<String> {
+        let st = self.studio.as_ref().unwrap();
+        let transition = if structural
+            && let Some(runner) = st.jobs.get(&id)
+            && let Some(old) = self
+                .editor
+                .base
+                .chains
+                .iter()
+                .flatten()
+                .find(|c| c.rack == id && c.network.is_some())
+            && let Some(new) = draft
+                .chains
+                .iter()
+                .flatten()
+                .find(|c| c.rack == id && c.network.is_some())
+        {
+            Some(runner.transition(old, new, st.paths(new)?)?)
+        } else {
+            None
+        };
         let changed = self.publish_plan(&draft)?;
         let st = self.studio.as_mut().unwrap();
         st.temporary.remove(&id);
+        if changed && let Some(t) = transition {
+            st.jobs.get_mut(&id).unwrap().commit(t);
+            return Ok("Graph saved · unchanged processors kept their history".into());
+        }
         if changed && structural {
             st.jobs.remove(&id);
         }
-        Ok("Processor chain saved".into())
+        Ok(if changed && structural {
+            "Processor chain saved · offline history restarted"
+        } else {
+            "Processor chain saved"
+        }
+        .into())
     }
 }

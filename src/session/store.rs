@@ -363,6 +363,41 @@ impl Editor {
     }
 }
 
+#[cfg(feature = "studio")]
+pub fn library_dir() -> Result<PathBuf> {
+    Ok(env::var_os("SHOAL_PLUGIN_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("shoal"))
+        .unwrap_or(root(false)?)
+        .join("racks"))
+}
+#[cfg(feature = "studio")]
+pub fn snapshot(
+    t: &shoal::network::Template,
+    previous: Option<&shoal::network::Template>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    t.validate()?;
+    let file = format!("{:x}", Sha256::digest(t.root.name.as_bytes()));
+    let path = library_dir()?.join(format!("{file}.json"));
+    let _lock = Editor::lock(&path)?;
+    if let Some(old) = previous {
+        let stored: shoal::network::Template =
+            serde_json::from_slice(&read(&path)?).map_err(|e| e.to_string())?;
+        if old != &stored {
+            return Err("Library entry changed. Refresh before replacing".into());
+        }
+    }
+    let data = serde_json::to_vec_pretty(t).map_err(|e| e.to_string())?;
+    if data.len() > BYTES {
+        return Err("Snapshot exceeds 8 MiB".into());
+    }
+    publish(&path, &data, previous.is_some(), previous.is_none(), |_| {
+        Ok(())
+    })
+    .map_err(Into::into)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

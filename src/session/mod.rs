@@ -175,7 +175,7 @@ impl Session {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             (self.schema, &self.racks, &self.chains),
-            (1, None, None) | (2, Some(_), None) | (3 | 4, Some(_), Some(_))
+            (1, None, None) | (2, Some(_), None) | (3..=5, Some(_), Some(_))
         ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
@@ -257,10 +257,16 @@ impl Session {
                 .ok_or("Missing processor rack")?
                 .plan;
             if !racks_seen.insert(chain.rack)
-                || chain.processors.is_empty()
+                || (chain.network.is_none() && chain.processors.is_empty())
                 || chain.processors.len() > shoal::plugins::MAX_INSTANCES
             {
                 return Err("Empty, duplicate or oversized chain".into());
+            }
+            if let Some(g) = &chain.network {
+                if self.schema != 5 {
+                    return Err("Modular graph requires schema 5".into());
+                }
+                g.compile(plan, &chain.processors)?;
             }
             for i in &chain.processors {
                 if !processors.insert(i.id)
@@ -270,7 +276,9 @@ impl Session {
                 {
                     return Err("Duplicate processor identity".into());
                 }
-                i.validate(plan)?;
+                if chain.network.is_none() {
+                    i.validate(plan)?;
+                }
             }
         }
         let mut names = HashSet::new();

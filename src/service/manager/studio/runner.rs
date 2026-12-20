@@ -14,6 +14,7 @@ pub(super) struct Runner {
     waiting: Option<(Instant, u64)>,
     next: Instant,
     pub generation: u64,
+    restart: Vec<Id>,
     paths: Vec<PathBuf>,
     pub boundary: Vec<Id>,
     stamps: Vec<(u64, i64, i64)>,
@@ -40,7 +41,47 @@ fn stamps(paths: &[PathBuf]) -> Result<Vec<(u64, i64, i64)>> {
         })
         .collect()
 }
+pub(super) struct Transition {
+    paths: Vec<PathBuf>,
+    restart: Vec<Id>,
+    stamps: Vec<(u64, i64, i64)>,
+}
 impl Runner {
+    pub(super) fn transition(
+        &self,
+        old: &Chain,
+        new: &Chain,
+        paths: Vec<PathBuf>,
+    ) -> Result<Transition> {
+        let current = stamps(&paths)?;
+        if stamps(&self.paths)? != self.stamps {
+            return Err("Libraries changed · rescan".into());
+        }
+        let mut restart = vec![];
+        for (p, path) in new.processors.iter().zip(&paths) {
+            if let Some(i) = old.processors.iter().position(|o| o.id == p.id) {
+                if &self.paths[i] != path {
+                    return Err("Library moved · recover first".into());
+                }
+                if self.restart.contains(&p.id) || old.processors[i] != *p {
+                    restart.push(p.id)
+                }
+            } else {
+                restart.push(p.id)
+            }
+        }
+        Ok(Transition {
+            paths,
+            restart,
+            stamps: current,
+        })
+    }
+    pub(super) fn commit(&mut self, t: Transition) {
+        self.paths = t.paths;
+        self.restart = t.restart;
+        self.stamps = t.stamps;
+    }
+
     pub fn verify(&self, c: &Chain, catalog: &Catalog) -> Result<()> {
         if self.paths.iter().zip(&c.processors).all(|(p, i)| {
             catalog
@@ -68,7 +109,7 @@ impl Runner {
         r.waiting = Some((Instant::now(), 0));
         Ok(r)
     }
-    pub fn capture(&mut self) -> Option<Result<shoal::plugins::State>> {
+    pub fn capture(&mut self) -> Option<Result<HashMap<Id, shoal::plugins::State>>> {
         if self.waiting?.0.elapsed() > Duration::from_secs(2) {
             return Some(Err("Preparation timeout · 2 s".into()));
         }
@@ -84,7 +125,7 @@ impl Runner {
             if stamps(&self.paths)? != self.stamps {
                 return Err("Changed bundle".into());
             }
-            serde_json::from_value(v["state"].clone()).map_err(|e| e.to_string())
+            serde_json::from_value(v["states"].clone()).map_err(|e| e.to_string())
         }))
     }
     fn spawn(generation: u64, paths: Vec<PathBuf>, boundary: Vec<Id>, op: &str) -> Result<Self> {
@@ -120,6 +161,7 @@ impl Runner {
         });
         Ok(Self {
             child,
+            restart: vec![],
             tx,
             rx,
             waiting: None,
@@ -186,6 +228,8 @@ impl Runner {
             }
             self.tx
                 .try_send(Job {
+                    restart: std::mem::take(&mut self.restart),
+                    network: chain.network.clone(),
                     plan: plan.clone(),
                     processors,
                     paths: self.paths.clone(),

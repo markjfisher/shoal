@@ -92,11 +92,11 @@ pub fn run(
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    if editor.base.schema == 4 && !cfg!(feature = "lv2") {
-        return Err("Schema 4 requires --features lv2".into());
+    if editor.base.schema >= 4 && !cfg!(feature = "lv2") {
+        return Err("Schema 4+ requires --features lv2".into());
     }
     if studio && !muted.as_ref().is_some_and(|s| s.routing) || (editor.base.schema >= 3) != studio {
-        return Err("Schema 3 or 4 requires serve-studio PID --edit and vice versa".into());
+        return Err("Schema 3–5 requires serve-studio PID --edit and vice versa".into());
     }
     if (model.is_some() || muted.is_some())
         && (!studio && editor.base.schema != 2

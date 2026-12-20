@@ -255,6 +255,10 @@ impl Instance {
         {
             return Err("Select input lanes and distinct output lanes".into());
         }
+        self.validate_controls()
+    }
+    pub fn validate_controls(&self) -> Result<()> {
+        self.plugin.validate()?;
         self.plugin.check_snapshot(&self.controls, &self.state)?;
         if self.presets.len() > 16 {
             return Err("Preset limit".into());
@@ -272,6 +276,8 @@ impl Instance {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Chain {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<crate::network::Network>,
     pub rack: Id,
     pub processors: Vec<Instance>,
 }
@@ -310,6 +316,13 @@ impl Catalog {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum Edit {
+    Duplicate {
+        rack: Id,
+    },
+    Modular {
+        chain: Box<Chain>,
+        unity: bool,
+    },
     Lv2Folder {
         folder: PathBuf,
         forget: bool,
@@ -388,6 +401,10 @@ pub fn fingerprint(file: &mut std::fs::File) -> Result<String> {
 
 #[derive(Serialize, Deserialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restart: Vec<Id>,
+    #[serde(default)]
+    pub network: Option<crate::network::Network>,
     pub plan: Rack,
     pub processors: Vec<Instance>,
     pub paths: Vec<PathBuf>,

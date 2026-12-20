@@ -9,6 +9,26 @@ enum Unit {
 }
 impl Unit {
     fn new(path: &Path, p: &Instance, plan: &dsp::Rack) -> Result<Self> {
+        // A graph instance is connected to private ordinal scratch planes.
+        // The descriptor order is fixed by its verified signature.
+        let mut local;
+        let mut mapped;
+        let (p, plan) = if p.inputs.is_empty() && p.outputs.is_empty() {
+            local = plan.clone();
+            mapped = p.clone();
+            let ni = p.plugin.audio(true).count();
+            let no = p.plugin.audio(false).count();
+            let sample = local.inputs.first().ok_or("Missing input")?.clone();
+            local.inputs.resize(ni.max(no), sample);
+            for (i, b) in local.inputs.iter_mut().enumerate() {
+                b.port.id = dsp::Id(i as u128 + 1)
+            }
+            mapped.inputs = local.inputs[..ni].iter().map(|b| Some(b.port.id)).collect();
+            mapped.outputs = local.inputs[..no].iter().map(|b| b.port.id).collect();
+            (&mapped, &local)
+        } else {
+            (p, plan)
+        };
         if p.plugin.lv2.is_some() {
             #[cfg(feature = "lv2")]
             return lv2::Unit::new(path, p, plan).map(Self::Lv2);
@@ -55,12 +75,16 @@ use std::{
 };
 const LIMIT: usize = 4 * 1024 * 1024;
 struct Engine {
+    network: Option<shoal::network::Network>,
+    program: Option<shoal::network::Program>,
     control: dsp::Control,
     renderer: dsp::Renderer,
     plan: dsp::Rack,
     processors: Vec<Instance>,
     units: Vec<Unit>,
     generation: u64,
+    #[cfg(feature = "service-qa")]
+    trace: u64,
     frame: u64,
     block: usize,
     sequence: u64,
@@ -76,6 +100,16 @@ impl Engine {
         if q.paths.len() != q.processors.len() || q.paths.len() > MAX_INSTANCES {
             return Err("Invalid chain".into());
         }
+        let program = q
+            .network
+            .as_ref()
+            .map(|g| g.compile(&q.plan, &q.processors).map(|s| s.allocate()))
+            .transpose()?;
+        if program.is_none() {
+            for p in &q.processors {
+                p.validate(&q.plan)?;
+            }
+        }
         let (control, renderer) = dsp_result(dsp::prepare(&q.plan, RATE))?;
         let units = q
             .processors
@@ -84,12 +118,16 @@ impl Engine {
             .map(|(p, path)| Unit::new(path, p, &q.plan))
             .collect::<Result<_>>()?;
         Ok(Self {
+            program,
+            network: q.network.clone(),
             control,
             renderer,
             plan: q.plan.clone(),
             processors: q.processors.clone(),
             units,
             generation: q.generation,
+            #[cfg(feature = "service-qa")]
+            trace: 0,
             frame: 0,
             block: 0,
             sequence: 0,
@@ -109,18 +147,55 @@ impl Engine {
                 .outputs
                 .iter()
                 .map(|o| o.port.id))
-            || q.processors.len() != self.units.len()
+            || q.paths.len() != q.processors.len()
+            || self.network.is_some() != q.network.is_some()
+            || self.network.is_none() && q.processors.len() != self.units.len()
         {
             return Err("Stale or incompatible plan".into());
         }
-        let changed = self.plan != q.plan || self.processors != q.processors;
+        let changed =
+            self.plan != q.plan || self.processors != q.processors || self.network != q.network;
+        let remap = self.network.is_some()
+            && (!q.restart.is_empty()
+                || self
+                    .processors
+                    .iter()
+                    .map(|p| p.id)
+                    .ne(q.processors.iter().map(|p| p.id)));
+        if self.network != q.network || remap {
+            let g = q.network.ok_or("Missing graph")?;
+            self.program = Some(g.compile(&q.plan, &q.processors)?.allocate());
+            self.network = Some(g);
+            if remap {
+                // Move retained handles only on the owner between windows.
+                // No handle is shared with the disposable verification host.
+                let mut retained: std::collections::HashMap<_, _> = self
+                    .processors
+                    .drain(..)
+                    .zip(self.units.drain(..))
+                    .map(|(p, u)| (p.id, (p, u)))
+                    .collect();
+                for (p, path) in q.processors.iter().zip(&q.paths) {
+                    let u = match retained.remove(&p.id) {
+                        Some((old, u)) if !q.restart.contains(&p.id) && old.plugin == p.plugin => u,
+                        _ => Unit::new(path, p, &q.plan)?,
+                    };
+                    self.processors.push(p.clone());
+                    self.units.push(u);
+                }
+            }
+        }
         for ((current, new), unit) in self
             .processors
             .iter_mut()
             .zip(q.processors)
             .zip(&mut self.units)
         {
-            new.validate(&q.plan)?;
+            if self.program.is_some() {
+                new.validate_controls()?
+            } else {
+                new.validate(&q.plan)?
+            }
             // The coordinator retires this generation on preset recall.
             current.presets.clone_from(&new.presets);
             current.state.clone_from(&new.state);
@@ -182,8 +257,14 @@ impl Engine {
             #[cfg(test)]
             let audit = stats_alloc::Region::new(ALLOC);
             let start = Instant::now();
-            for unit in &mut self.units {
-                foreign_ns += unit.process(&mut lanes, n)?;
+            if let Some(program) = &mut self.program {
+                foreign_ns += program.process(&mut lanes, n, |i, scratch| {
+                    self.units[i].process(scratch, n)
+                })?;
+            } else {
+                for unit in &mut self.units {
+                    foreign_ns += unit.process(&mut lanes, n)?;
+                }
             }
 
             let mut ins = data
@@ -211,6 +292,20 @@ impl Engine {
             run_ns += ns;
             max_ns = max_ns.max(ns);
             self.control.collect();
+            // QA only. Include every wet and final sample in block order,
+            // outside the measured processing region, without exporting PCM.
+            #[cfg(feature = "service-qa")]
+            {
+                self.trace = self.trace.rotate_left(7) ^ (n as u64);
+                for plane in lanes.iter().chain(&outputs) {
+                    for sample in &plane[..n] {
+                        self.trace = self
+                            .trace
+                            .wrapping_mul(1000003)
+                            .wrapping_add(sample.to_bits() as u64);
+                    }
+                }
+            }
             if capture {
                 for (v, p) in wet.iter_mut().zip(&lanes) {
                     v.extend_from_slice(&p[..n])
@@ -235,10 +330,14 @@ impl Engine {
             .zip(&self.processors)
             .map(|(u, p)| Ok((p.id.to_string(), u.readings(p)?)))
             .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
-        Ok(
-            json!({"generation":self.generation,"offline":true,"frames":self.frame,"meters":meters,"readings":readings,
-            "sequence":self.sequence,"foreign_ns":foreign_ns,"run_ns":run_ns as u64,"max_ns":max_ns as u64,"sizes":sizes,"wet":wet,"output":final_audio}),
-        )
+        #[allow(unused_mut)]
+        let mut result = json!({"scratch_bytes":self.program.as_ref().map(|p|p.bytes()),"generation":self.generation,"offline":true,"frames":self.frame,"meters":meters,"readings":readings,
+            "sequence":self.sequence,"foreign_ns":foreign_ns,"run_ns":run_ns as u64,"max_ns":max_ns as u64,"sizes":sizes,"wet":wet,"output":final_audio});
+        #[cfg(feature = "service-qa")]
+        {
+            result["trace"] = json!(self.trace);
+        }
+        Ok(result)
     }
 }
 fn send(v: &Value) -> Result<()> {
@@ -296,6 +395,8 @@ fn run() -> Result<()> {
                 let engine = state.as_mut().unwrap();
                 #[cfg(feature = "lv2")]
                 let restore = (op == "prepare").then(|| Job {
+                    restart: vec![],
+                    network: job.network.clone(),
                     plan: job.plan.clone(),
                     processors: job.processors.clone(),
                     generation: job.generation,
@@ -306,16 +407,21 @@ fn run() -> Result<()> {
                 let frame = engine.window(job)?;
                 #[cfg(feature = "lv2")]
                 if let Some(mut verify) = restore {
-                    let [Unit::Lv2(unit)] = engine.units.as_slice() else {
-                        return Err("Expected one LV2 instance".into());
-                    };
-                    let captured = unit.capture()?;
-                    verify.processors[0].state = captured.clone();
+                    let mut states = std::collections::BTreeMap::new();
+                    for (unit, p) in engine.units.iter().zip(&mut verify.processors) {
+                        if let Unit::Lv2(unit) = unit {
+                            p.state = unit.capture()?;
+                            states.insert(p.id, p.state.clone());
+                        }
+                    }
+                    let captured = states.values().next();
                     let mut second = Engine::new(&verify)?;
                     second
                         .window(verify)
                         .map_err(|e| format!("Restore · {e}"))?;
-                    return send(&json!({"state":captured,"readings":frame["readings"]}));
+                    return send(
+                        &json!({"states":states,"state":captured,"readings":frame["readings"]}),
+                    );
                 }
                 send(&frame)?;
             }
@@ -368,6 +474,8 @@ fn offline_blocks() {
         controls: [("p0".to_owned(), 2.)].into(),
     };
     let mut job = Job {
+        restart: vec![],
+        network: None,
         plan,
         processors: vec![instance],
         paths: vec![path.to_owned()],
@@ -416,5 +524,46 @@ fn offline_blocks() {
         }
         assert!(engine.block >= 1200);
         println!("{} audited mixed blocks", engine.block);
+        let mut g = shoal::network::Network::migrate(&job.plan, &mut job.processors).unwrap();
+        let mut id = 100;
+        let mut fresh = || {
+            id += 1;
+            Ok(dsp::Id(id))
+        };
+        for _ in 0..4 {
+            g.group(
+                &g.nodes.iter().map(|n| n.id).collect(),
+                "Nested".into(),
+                true,
+                &mut fresh,
+            )
+            .unwrap();
+        }
+        let start = Instant::now();
+        let program = g.compile(&job.plan, &job.processors).unwrap().allocate();
+        println!(
+            "compile and allocate {:?}, scratch {} bytes",
+            start.elapsed(),
+            program.bytes()
+        );
+        drop(program);
+        job.network = Some(g);
+        let mut nested = Engine::new(&job).unwrap();
+        let mut total = 0;
+        let mut foreign = 0;
+        let mut peak = 0;
+        for _ in 0..100 {
+            let report = nested
+                .window(serde_json::from_value(json!(job)).unwrap())
+                .unwrap();
+            total += report["run_ns"].as_u64().unwrap();
+            foreign += report["foreign_ns"].as_u64().unwrap();
+            peak = peak.max(report["max_ns"].as_u64().unwrap());
+        }
+        assert!(nested.block >= 1200);
+        println!(
+            "{} nested blocks, total {total} ns, foreign {foreign} ns, peak {peak} ns",
+            nested.block
+        );
     }
 }

@@ -396,6 +396,30 @@ pub(crate) fn configure(
                 return Err("Keep processing unchanged and new outputs muted and unmapped".into());
             }
         }
+        if let Some(g) = draft
+            .chains
+            .iter_mut()
+            .flatten()
+            .find(|c| c.rack == id)
+            .and_then(|c| c.network.as_mut())
+        {
+            let next: Vec<_> = d.plan.inputs.iter().map(|b| b.port.clone()).collect();
+            // The outer wet returns follow the stable inlet IDs. New pins
+            // start silent. An occupied pin cannot disappear as a side effect.
+            for e in &mut g.cables {
+                for pin in [&mut e.from, &mut e.to] {
+                    if pin.0 == id {
+                        let prev = g.inputs[pin.1].id;
+                        pin.1 = next
+                            .iter()
+                            .position(|b| b.id == prev)
+                            .ok_or("Disconnect the affected graph pin before removing it")?;
+                    }
+                }
+            }
+            g.inputs.clone_from(&next);
+            g.outputs = next;
+        }
         propose(&mut draft, at, d);
     } else {
         defs.remove(at.ok_or("Unknown rack")?);
@@ -622,3 +646,81 @@ mod mapping {
 }
 #[cfg(feature = "service")]
 pub use mapping::*;
+
+/// Clone a committed modular definition. Re-key both sides of the wet
+/// boundary together with the enclosing stages. Never copy live bindings.
+#[cfg(feature = "studio")]
+pub fn duplicate(doc: &mut Session, source: Id) -> Result<Id> {
+    use shoal::dsp::Stage;
+    use shoal::network::{Kind, Node as Component, Template};
+    let mut d = doc
+        .racks
+        .iter()
+        .flatten()
+        .find(|d| d.plan.id == source)
+        .ok_or("Unknown rack")?
+        .clone();
+    let chain = doc
+        .chains
+        .iter()
+        .flatten()
+        .find(|c| c.rack == source)
+        .ok_or("Enable Graph first")?;
+    let g = chain.network.clone().ok_or("Enable Graph first")?;
+    let mut fresh =
+        || serde_json::from_value(serde_json::Value::String(uuid()?)).map_err(|e| e.to_string());
+    let t = Template {
+        version: 1,
+        root: Component {
+            id: source,
+            name: d.name.clone(),
+            kind: Kind::Rack(Box::new(g)),
+        },
+        processors: chain.processors.clone(),
+    }
+    .copy(&mut fresh)?;
+    let Kind::Rack(mut g) = t.root.kind else {
+        unreachable!()
+    };
+    let r = &mut d.plan;
+    r.id = g.id;
+    let mut remap = HashMap::new();
+    for (a, b) in r.inputs.iter_mut().zip(&g.inputs) {
+        remap.insert(a.port.id, b.id);
+        a.port.id = b.id;
+    }
+    g.outputs.clone_from(&g.inputs);
+    for stage in &mut r.stages {
+        let id = fresh()?;
+        remap.insert(stage.id, id);
+        stage.id = id
+    }
+    for stage in &mut r.stages {
+        match &mut stage.stage {
+            Stage::Gain { source, .. } => *source = remap[source],
+            Stage::Mix(list) => {
+                for send in list {
+                    send.source = remap[&send.source]
+                }
+            }
+        }
+    }
+    for out in &mut r.outputs {
+        out.port.id = fresh()?;
+        out.mute = true;
+        out.dry_input = out.dry_input.map(|k| remap[&k]);
+        for send in &mut out.sends {
+            send.source = remap[&send.source]
+        }
+    }
+    let id = r.id;
+    d.name.push_str(" copy");
+    propose(doc, None, d);
+    doc.chains.as_mut().unwrap().push(shoal::plugins::Chain {
+        rack: id,
+        network: Some(*g),
+        processors: t.processors,
+    });
+    doc.validate()?;
+    Ok(id)
+}
