@@ -249,7 +249,12 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
     peer(&stream)?;
     let watch = matches!(
         msg.op.as_str(),
-        "watch" | "canvas" | "rack-adjust" | "offline-watch"
+        "watch"
+            | "canvas"
+            | "rack-adjust"
+            | "offline-watch"
+            | "studio-watch"
+            | "rack-plugin-adjust"
     );
     if !watch {
         stream
@@ -288,7 +293,12 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
     let mut reader = connect(&msg)?;
     let watch = matches!(
         msg.op.as_str(),
-        "watch" | "canvas" | "rack-adjust" | "offline-watch"
+        "watch"
+            | "canvas"
+            | "rack-adjust"
+            | "offline-watch"
+            | "studio-watch"
+            | "rack-plugin-adjust"
     );
     let mut last = None;
     loop {
@@ -309,7 +319,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
         }
         let provisional = msg.op == "canvas" && incomplete_rack_view(&value).is_some();
         receive(value)?;
-        if msg.op == "rack-adjust" && code == 0 {
+        if matches!(msg.op.as_str(), "rack-adjust" | "rack-plugin-adjust") && code == 0 {
             // One request per socket. Keep the adjustment lease until the
             // manager releases it, the caller disconnects or the service exits.
             use std::io::Write;

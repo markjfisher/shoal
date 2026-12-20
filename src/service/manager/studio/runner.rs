@@ -1,0 +1,182 @@
+use super::*;
+use shoal::plugins::Job;
+use std::{
+    fs,
+    io::{BufReader, Write},
+    process::Child,
+    sync::mpsc::{self, Receiver, SyncSender},
+};
+
+pub(super) struct Runner {
+    child: Child,
+    tx: SyncSender<Job>,
+    rx: Receiver<Result<Value>>,
+    waiting: Option<(Instant, u64)>,
+    next: Instant,
+    pub generation: u64,
+    paths: Vec<PathBuf>,
+    pub boundary: Vec<Id>,
+    stamps: Vec<(u64, i64, i64)>,
+    pub frame: Value,
+    frames: u64,
+    received: Instant,
+}
+fn stamps(paths: &[PathBuf]) -> Result<Vec<(u64, i64, i64)>> {
+    use std::os::unix::fs::MetadataExt;
+    paths
+        .iter()
+        .map(|p| {
+            fs::metadata(p)
+                .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
+                .map_err(|_| "Missing plugin · rescan".into())
+        })
+        .collect()
+}
+impl Runner {
+    pub fn verify(&self, c: &Chain, catalog: &Catalog) -> Result<()> {
+        if self.paths.iter().zip(&c.processors).all(|(p, i)| {
+            catalog
+                .entries
+                .iter()
+                .any(|(path, d)| p == path && *d == i.plugin)
+        }) {
+            Ok(())
+        } else {
+            Err("Missing or changed library · rescan".into())
+        }
+    }
+    pub fn fresh(&self) -> bool {
+        self.received.elapsed() < Duration::from_millis(300)
+    }
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+    pub fn start(generation: u64, paths: Vec<PathBuf>, boundary: Vec<Id>) -> Result<Self> {
+        let stamps = stamps(&paths)?;
+        let mut child = helper()?
+            .arg("render")
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let (tx, jobs) = mpsc::sync_channel::<Job>(1);
+        let (out, rx) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            for job in jobs {
+                let answer = (|| {
+                    let mut bytes = serde_json::to_vec(&job).map_err(|e| e.to_string())?;
+                    if bytes.len() >= ipc::FRAME {
+                        return Err("Oversized job".into());
+                    }
+                    bytes.push(b'\n');
+                    input.write_all(&bytes).map_err(|e| e.to_string())?;
+                    let data = ipc::read(&mut output)?;
+                    if data.len() > 65536 {
+                        return Err("Oversized feedback".into());
+                    }
+                    serde_json::from_slice(&data).map_err(|e| e.to_string())
+                })();
+                if out.send(answer).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            tx,
+            rx,
+            waiting: None,
+            next: Instant::now(),
+            generation,
+            paths,
+            boundary,
+            stamps,
+            frame: Value::Null,
+            frames: 0,
+            received: Instant::now(),
+        })
+    }
+    pub fn poll(
+        &mut self,
+        plan: &shoal::dsp::Rack,
+        chain: &Chain,
+        temp: Option<&Adjustment>,
+        seq: u64,
+    ) -> Result<()> {
+        if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("Offline process {status}"));
+        }
+        if let Some((start, sent)) = self.waiting {
+            if start.elapsed() > Duration::from_secs(2) {
+                return Err("Processor timeout · 2 s".into());
+            }
+            match self.rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(_) => return Err("Processor disconnected".into()),
+                Ok(result) => {
+                    let v = result?;
+                    if let Some(e) = v["error"].as_str() {
+                        return Err(e.chars().take(240).collect());
+                    }
+                    self.frames += 4800;
+                    if v["generation"] != self.generation
+                        || v["offline"] != true
+                        || v["frames"] != self.frames
+                        || !v["meters"].is_object()
+                        || !v["readings"].is_object()
+                    {
+                        return Err("Invalid plugin feedback".into());
+                    }
+                    if sent == seq {
+                        self.received = Instant::now();
+                        self.frame = json!({"stamp":seq,"report":v})
+                    }
+                    self.waiting = None;
+                }
+            }
+        }
+        if Instant::now() >= self.next {
+            if stamps(&self.paths)? != self.stamps {
+                return Err("Changed library · rescan".into());
+            }
+            let mut processors = chain.processors.clone();
+            if let Some(a) = temp {
+                processors
+                    .iter_mut()
+                    .find(|p| p.id == a.id)
+                    .ok_or("Missing processor")?
+                    .set(&a.key, a.value)?
+            }
+            self.tx
+                .try_send(Job {
+                    plan: plan.clone(),
+                    processors,
+                    paths: self.paths.clone(),
+                    generation: self.generation,
+                    rate: RATE,
+                    samples: None,
+                })
+                .map_err(|_| "Processor unavailable")?;
+            self.waiting = Some((Instant::now(), seq));
+            self.next = Instant::now() + Duration::from_millis(100);
+        }
+        Ok(())
+    }
+}
+impl Drop for Runner {
+    fn drop(&mut self) {
+        // Closing stdin allows normal deactivate/cleanup. A stuck foreign
+        // callback must never hold up the service.
+        let (dummy, _) = mpsc::sync_channel(1);
+        self.tx = dummy;
+        for _ in 0..10 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1))
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}

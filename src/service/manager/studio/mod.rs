@@ -1,0 +1,329 @@
+//! Offline only. Process lifetime follows committed signal structure, never
+//! windows, individual scalar edits or native worker generations.
+use super::*;
+use shoal::{
+    dsp::Id,
+    plugins::{Catalog, Chain, Descriptor, Edit, RATE, fingerprint},
+};
+use std::process::{Command, Stdio};
+mod discovery;
+mod runner;
+use runner::Runner;
+fn helper() -> Result<Command> {
+    let exe = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("shoal-ladspa");
+    let mut cmd = Command::new(exe);
+    cmd.env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    Ok(cmd)
+}
+struct Adjustment {
+    id: Id,
+    key: String,
+    value: f32,
+    reply: Reply,
+    started: Instant,
+    ticket: String,
+}
+pub(super) struct Studio {
+    scan: discovery::Scan,
+    generation: u64,
+    jobs: HashMap<Id, Runner>,
+    temporary: HashMap<Id, Adjustment>,
+    faults: HashMap<Id, String>,
+    holds: PathBuf,
+    subscribers: Vec<Reply>,
+    broadcast: Instant,
+}
+impl Studio {
+    pub fn new(path: &Path) -> Result<Self> {
+        let holds = path.with_extension("failed");
+        let faults = if holds.exists() {
+            serde_json::from_slice(&store::read(&holds)?).map_err(|e| e.to_string())?
+        } else {
+            HashMap::new()
+        };
+        Ok(Self {
+            scan: discovery::Scan::new(path)?,
+            jobs: HashMap::new(),
+            temporary: HashMap::new(),
+            generation: 0,
+            faults,
+            holds,
+            subscribers: vec![],
+            broadcast: Instant::now(),
+        })
+    }
+    pub fn subscribe(&mut self, r: Reply) {
+        if self.subscribers.len() < ipc::CLIENTS / 2 {
+            self.subscribers.push(r)
+        } else {
+            let _ = r
+                .queue
+                .try_send(ipc::frame(&error(4, "Studio watch limit")));
+        }
+    }
+    pub fn report(&self) -> Value {
+        let mut v = json!({"catalog":self.scan.catalog,"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
+        for (k, r) in &self.jobs {
+            v["runners"][k.to_string()] = json!({"pid":r.pid(),"generation":r.generation});
+        }
+        for (k, t) in &self.temporary {
+            v["temporary"][k.to_string()] =
+                json!({"id":t.id,"key":t.key,"value":t.value,"ticket":t.ticket});
+        }
+        v
+    }
+    fn paths(&self, c: &Chain) -> Result<Vec<PathBuf>> {
+        c.processors
+            .iter()
+            .map(|p| self.scan.catalog.resolve(&p.plugin))
+            .collect()
+    }
+    fn start(&mut self, c: &Chain, boundary: Vec<Id>) -> Result<()> {
+        let paths = self.paths(c)?;
+        self.generation += 1;
+        self.jobs
+            .insert(c.rack, Runner::start(self.generation, paths, boundary)?);
+        Ok(())
+    }
+    fn fail(&mut self, id: Id, e: String) {
+        self.jobs.remove(&id);
+        self.temporary.remove(&id);
+        self.faults.insert(id, e.chars().take(256).collect());
+    }
+}
+impl Manager {
+    pub(super) fn studio_poll(&mut self, before: u64) {
+        let Some(st) = &mut self.studio else { return };
+        let mut changed = self.sequence != before;
+        let scanned = st.scan.poll();
+        let base = &self.editor.base;
+        let chains = base.chains.as_ref().unwrap();
+        let exists = |id: &Id| chains.iter().any(|c| c.rack == *id);
+        let old = st.faults.len();
+        st.faults.retain(|id, _| exists(id));
+        let mut save = old != st.faults.len();
+        let prev = (st.jobs.len(), st.temporary.len());
+        st.jobs.retain(|id, _| exists(id));
+        st.temporary.retain(|id, a| {
+            exists(id)
+                && a.reply.client.strong_count() != 0
+                && a.started.elapsed() < Duration::from_secs(30)
+        });
+        if scanned || prev != (st.jobs.len(), st.temporary.len()) {
+            changed = true
+        }
+        for c in chains {
+            let id = c.rack;
+            if st.faults.contains_key(&id) {
+                continue;
+            }
+            let plan = &base
+                .racks
+                .iter()
+                .flatten()
+                .find(|d| d.plan.id == id)
+                .unwrap()
+                .plan;
+            let result = (|| {
+                let boundary = || session::racks::ports(plan).map(|(_, p)| p.id);
+                if st
+                    .jobs
+                    .get(&id)
+                    .is_some_and(|r| boundary().ne(r.boundary.iter().copied()))
+                {
+                    st.jobs.remove(&id);
+                    st.temporary.remove(&id);
+                    changed = true;
+                }
+                if !st.jobs.contains_key(&id) {
+                    if st.scan.busy() {
+                        return Ok(());
+                    }
+                    st.start(c, boundary().collect())?;
+                    changed = true;
+                } else if scanned {
+                    // A running job is pinned to a verified file. A new
+                    // duplicate elsewhere only blocks future resolution.
+                    st.jobs[&id].verify(c, &st.scan.catalog)?;
+                }
+                st.jobs
+                    .get_mut(&id)
+                    .unwrap()
+                    .poll(plan, c, st.temporary.get(&id), self.sequence)
+            })();
+            if let Err(e) = result {
+                st.fail(id, e);
+                save = true;
+                changed = true
+            }
+        }
+        if save && let Err(e) = discovery::persist(&st.holds, &st.faults) {
+            self.fault = Some(e);
+            changed = true
+        }
+        self.sequence = before + u64::from(changed);
+        if st.broadcast.elapsed() >= Duration::from_millis(100) && !st.subscribers.is_empty() {
+            let mut v = json!({"version":1,"code":0,"instance":self.instance,"racks":{}});
+            for (id, r) in &st.jobs {
+                if r.fresh() && r.frame["stamp"] == self.sequence {
+                    v["racks"][id.to_string()] = r.frame.clone();
+                }
+            }
+            let bytes = ipc::frame(&v);
+            st.subscribers
+                .retain(|s| s.client.strong_count() > 0 && s.queue.try_send(bytes.clone()).is_ok());
+            st.broadcast = Instant::now()
+        }
+    }
+    pub(super) fn plugin_edit(&mut self, msg: &Message, reply: &Reply) -> Result<String> {
+        self.verify_fixture()?;
+        let edit: Edit = serde_json::from_str(msg.argument.as_deref().unwrap_or(""))
+            .map_err(|e| e.to_string())?;
+        if matches!(
+            edit,
+            Edit::Set {
+                temporary: true,
+                ..
+            }
+        ) != (msg.op == "rack-plugin-adjust")
+        {
+            return Err("Wrong adjustment lifetime".into());
+        }
+        let st = self.studio.as_mut().unwrap();
+        let id = match edit {
+            Edit::Scan { folder, retry } => {
+                st.scan.start(folder, retry)?;
+                return Ok("Scanning trusted folders".into());
+            }
+            Edit::Insert { rack, .. }
+            | Edit::Move { rack, .. }
+            | Edit::Remove { rack, .. }
+            | Edit::Set { rack, .. }
+            | Edit::Cancel { rack }
+            | Edit::Recover { rack } => rack,
+        };
+        let mut draft = self.editor.base.clone();
+        let plan = &mut draft
+            .racks
+            .iter_mut()
+            .flatten()
+            .find(|d| d.plan.id == id)
+            .ok_or("Unknown rack")?
+            .plan;
+        let chains = draft.chains.as_mut().unwrap();
+        if !chains.iter().any(|c| c.rack == id) {
+            chains.push(Chain {
+                rack: id,
+                processors: vec![],
+            })
+        }
+        let c = chains.iter_mut().find(|c| c.rack == id).unwrap();
+        let list = &mut c.processors;
+        let index = |key| {
+            list.iter()
+                .position(|p| p.id == key)
+                .ok_or("Unknown processor")
+        };
+        if let Some(a) = st.temporary.get(&id)
+            && !matches!(&edit, Edit::Cancel { .. })
+            && !matches!(&edit,Edit::Set{id,key,temporary:false,..}if *id==a.id&&key==&a.key)
+        {
+            return Err("Cancel temporary adjustment first".into());
+        }
+        let structural = !matches!(edit, Edit::Set { .. });
+        match edit {
+            Edit::Scan { .. } => unreachable!(),
+            Edit::Cancel { .. } => {
+                st.temporary.remove(&id);
+                return Ok("Restored saved target".into());
+            }
+            Edit::Recover { .. } => {
+                if st.scan.busy() || !st.faults.contains_key(&id) {
+                    return Err("Wait for discovery or no failure".into());
+                }
+                st.paths(c)?;
+                let mut remaining = st.faults.clone();
+                remaining.remove(&id);
+                discovery::persist(&st.holds, &remaining)?;
+                st.faults = remaining;
+                return Ok("Offline restart requested".into());
+            }
+            Edit::Insert {
+                instance, unity, ..
+            } => {
+                if st.scan.busy() {
+                    return Err("Wait for discovery".into());
+                }
+                st.scan.catalog.resolve(&instance.plugin)?;
+                if unity {
+                    if !list.is_empty() || !shoal::plugins::can_map(plan) {
+                        return Err("Review mixer mapping".into());
+                    }
+                    for (o, i) in plan.outputs.iter_mut().zip(&plan.inputs) {
+                        o.sends.push(shoal::dsp::Send {
+                            source: i.port.id,
+                            coefficient: 1.,
+                        })
+                    }
+                }
+                list.push(*instance);
+            }
+            Edit::Move { id: key, to, .. } => {
+                if to >= list.len() {
+                    return Err("Invalid destination".into());
+                }
+                let from = index(key)?;
+                let p = list.remove(from);
+                list.insert(to, p);
+            }
+            Edit::Remove { id: key, .. } => {
+                let i = index(key)?;
+                list.remove(i);
+            }
+            Edit::Set {
+                id: key,
+                key: port,
+                value,
+                temporary,
+                ..
+            } => {
+                let i = index(key)?;
+                list[i].set(&port, value)?;
+                if temporary {
+                    if !st.jobs.contains_key(&id) || st.temporary.len() >= parameters::MAX_LEASES {
+                        return Err("Offline target unavailable".into());
+                    }
+                    st.temporary.insert(
+                        id,
+                        Adjustment {
+                            id: key,
+                            key: port,
+                            value,
+                            started: Instant::now(),
+                            ticket: msg.expect.clone().unwrap(),
+                            reply: Reply {
+                                client: reply.client.clone(),
+                                queue: reply.queue.clone(),
+                                canvas: false,
+                            },
+                        },
+                    );
+                    return Ok("Temporary adjustment · 30 seconds".into());
+                }
+            }
+        }
+        chains.retain(|c| !c.processors.is_empty());
+        self.validate_paths(&draft, id, false, true)?;
+        let changed = self.publish_plan(&draft)?;
+        let st = self.studio.as_mut().unwrap();
+        st.temporary.remove(&id);
+        if changed && structural {
+            st.jobs.remove(&id);
+        }
+        Ok("Processor chain saved".into())
+    }
+}

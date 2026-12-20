@@ -4,6 +4,8 @@ mod lab;
 mod model;
 mod muted;
 mod parameters;
+#[cfg(feature = "studio")]
+mod studio;
 use ipc::{Listener, Message, Reply};
 use plan::{Bound, Row};
 
@@ -34,6 +36,8 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    #[cfg(feature = "studio")]
+    studio: Option<studio::Studio>,
     #[cfg(feature = "service-qa")]
     lab: Option<lab::Lab>,
     muted: Option<muted::Supervisor>,
@@ -80,6 +84,7 @@ pub fn run(
     name: &str,
     model: Option<bool>,
     fixture: Option<(i32, bool)>,
+    studio: bool,
 ) -> Result<()> {
     let mut muted = fixture
         .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing))
@@ -87,8 +92,11 @@ pub fn run(
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
+    if studio && !muted.as_ref().is_some_and(|s| s.routing) || (editor.base.schema == 3) != studio {
+        return Err("Schema 3 requires serve-studio PID --edit and vice versa".into());
+    }
     if (model.is_some() || muted.is_some())
-        && (editor.base.schema != 2
+        && (editor.base.schema != if studio { 3 } else { 2 }
             || (!muted.as_ref().is_some_and(|s| s.routing) && editor.interrupted()?))
     {
         return Err(
@@ -113,8 +121,10 @@ pub fn run(
     }
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        #[cfg(feature = "studio")]
+        studio: studio.then(|| studio::Studio::new(&path)).transpose()?,
         #[cfg(feature = "service-qa")]
-        lab: lab::Lab::start(muted.as_ref().is_some_and(|s| s.routing))?,
+        lab: lab::Lab::start(!studio && muted.as_ref().is_some_and(|s| s.routing))?,
         muted,
         model: model.map(model::Model::new),
         remote,
@@ -150,7 +160,11 @@ pub fn run(
     loop {
         listener.accept();
         m.peak = listener.peak;
+        #[cfg(feature = "studio")]
+        let before = m.sequence;
         m.poll();
+        #[cfg(feature = "studio")]
+        m.studio_poll(before);
         #[cfg(feature = "service-qa")]
         m.lab_poll();
         if m.muted.is_some()
@@ -176,6 +190,15 @@ pub fn run(
                 && let Some(lab) = &mut m.lab
             {
                 lab.subscribe(reply);
+                continue;
+            }
+            #[cfg(feature = "studio")]
+            if msg.op == "studio-watch"
+                && msg.remote == m.remote
+                && msg.session == m.name
+                && let Some(studio) = &mut m.studio
+            {
+                studio.subscribe(reply);
                 continue;
             }
             let watch = matches!(msg.op.as_str(), "watch" | "canvas");
@@ -855,6 +878,10 @@ impl Manager {
                 }
             }
             sup.report(s, &mut status);
+            #[cfg(feature = "studio")]
+            if let Some(st) = &self.studio {
+                status["studio"] = st.report();
+            }
         }
         if let Some(m) = &self.model {
             m.report(s, &mut status);
@@ -897,12 +924,44 @@ impl Manager {
         if matches!(msg.op.as_str(), "offline" | "offline-test") {
             return self.lab_command(&msg);
         }
+        if self.editor.base.schema == 3
+            && !matches!(
+                msg.op.as_str(),
+                "studio-document"
+                    | "status"
+                    | "canvas"
+                    | "watch"
+                    | "result"
+                    | "explain"
+                    | "stop"
+                    | "layout"
+                    | "rack-preview"
+                    | "rack-create"
+                    | "rack-edit"
+                    | "rack-remove"
+                    | "rack-commit"
+                    | "rack-map"
+                    | "rack-map-preview"
+                    | "rack-plugin"
+                    | "rack-plugin-adjust"
+            )
+        {
+            return error(2, "Offline studio · native operation unavailable");
+        }
+        let plugin = matches!(msg.op.as_str(), "rack-plugin" | "rack-plugin-adjust");
+        if plugin && self.editor.base.schema != 3 {
+            return error(2, "Requires offline studio");
+        }
+        if msg.op == "studio-document" && self.editor.base.schema == 3 {
+            return json!({"version":1,"code":0,"document":self.editor.base});
+        }
         let arg = msg.argument.as_deref();
         let rack = msg.op.starts_with("rack-");
-        let parameter = matches!(
-            msg.op.as_str(),
-            "rack-adjust" | "rack-cancel" | "rack-commit" | "rack-map"
-        );
+        let parameter = plugin
+            || matches!(
+                msg.op.as_str(),
+                "rack-adjust" | "rack-cancel" | "rack-commit" | "rack-map"
+            );
         let definition = matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove");
         if rack && self.model.is_none() && self.muted.is_none() {
             return error(2, "Requires serve-model");
@@ -1089,7 +1148,16 @@ impl Manager {
         }
         self.sequence += 1;
         let result = if self.muted.is_some() && (rack || msg.op == "activate") {
-            if msg.op == "rack-map" {
+            if plugin {
+                #[cfg(feature = "studio")]
+                {
+                    self.plugin_edit(&msg, reply)
+                }
+                #[cfg(not(feature = "studio"))]
+                {
+                    unreachable!()
+                }
+            } else if msg.op == "rack-map" {
                 self.map_edit(&msg)
             } else if parameter {
                 self.muted_parameter(&msg, reply)

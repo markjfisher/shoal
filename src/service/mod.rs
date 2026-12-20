@@ -177,7 +177,8 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let remote = Path::new(path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
-    if op == "serve-muted" {
+    let studio = cfg!(feature = "studio") && op == "serve-studio";
+    if op == "serve-muted" || studio {
         let [pid, options @ ..] = rest else {
             return bad("Expected private M0 server PID");
         };
@@ -188,7 +189,7 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
             return bad("Invalid PID");
         };
         return Some(
-            match manager::run(remote, name, None, Some((pid, !options.is_empty()))) {
+            match manager::run(remote, name, None, Some((pid, !options.is_empty())), studio) {
                 Ok(()) => 0,
                 Err(e) => print(&error(4, &e), machine),
             },
@@ -197,7 +198,7 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let model = op == "serve-model";
     if (op == "serve" || model) && (rest.is_empty() || (model && rest == ["--edit"])) {
         return Some(
-            match manager::run(remote, name, model.then_some(!rest.is_empty()), None) {
+            match manager::run(remote, name, model.then_some(!rest.is_empty()), None, false) {
                 Ok(()) => 0,
                 Err(e) => print(&error(4, &e), machine),
             },

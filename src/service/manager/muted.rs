@@ -760,7 +760,13 @@ impl Manager {
         .into())
     }
 
-    fn validate_paths(&self, draft: &Session, id: Id, temporary: bool, map: bool) -> Result<()> {
+    pub(super) fn validate_paths(
+        &self,
+        draft: &Session,
+        id: Id,
+        temporary: bool,
+        map: bool,
+    ) -> Result<()> {
         let sup = self.muted.as_ref().unwrap();
         let base = &self.editor.base;
         let g = self.view.graph.as_deref().ok_or("Missing graph")?;
@@ -788,7 +794,7 @@ impl Manager {
 
         Ok(())
     }
-    pub(super) fn map_draft(&self, edit: &session::racks::MapEdit) -> Result<Session> {
+    pub(super) fn verify_fixture(&self) -> Result<()> {
         let sup = self.muted.as_ref().ok_or("Require private fixture")?;
         if !sup.routing
             || !self.live()
@@ -798,7 +804,10 @@ impl Manager {
         {
             return Err("Require verified private edit manager".into());
         }
-        socket(&self.remote, sup.pid)?;
+        socket(&self.remote, sup.pid).map(drop)
+    }
+    pub(super) fn map_draft(&self, edit: &session::racks::MapEdit) -> Result<Session> {
+        self.verify_fixture()?;
         let mut draft = self.editor.base.clone();
         let d = draft
             .racks
