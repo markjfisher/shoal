@@ -17,6 +17,12 @@ class Editor(Panel):
         super().button(key)
         if key in (
             "new_rack",
+            "mixer_ports",
+            "advanced",
+            "less_in",
+            "less_out",
+            "drop_rows",
+            "keep_rows",
             "rack-edit",
             "rack-stop",
             "rack-remove",
@@ -102,12 +108,12 @@ def build(stack):
     for i, name in enumerate(["Voice", "Music", "Main mix"]):
         d.button("new_rack")
         d.text("rack_name", name)
-        if i == 1:
-            d.button("stereo_rack")
+        if i == 0:
+            d.button("mono")
         if i == 2:
-            d.button("add_in")
-            d.button("add_in")
-            d.button("add_out")
+            d.button("custom")
+            d.button("more_in")
+            d.button("advanced")
             for n, label in enumerate(["Aux A", "Program", "Aux B"]):
                 d.text(f"in_label{n}", label)
                 if n != 1:
@@ -118,6 +124,7 @@ def build(stack):
         d.apply()
         d.wait(lambda v: len(v["racks"]["workers"]) == i + 1)
         assert doc()["racks"][-1]["name"] == name
+        d.button("rack_back")
     assert not doc()["routes"]
     d.button("rack_activate")
     d.shot("activation")
@@ -207,6 +214,7 @@ def build(stack):
     d.send("enter")
     d.wait(lambda v: "rack-edit" in v["buttons"])
     d.button("rack-edit")
+    d.button("advanced")
     d.text("rack_name", "Monitor mix")
     d.text("in_label2", "Return")
     d.shot("rename")
@@ -385,6 +393,8 @@ def shapes(stack):
     assert not f.wait()["muted_workers"]
     d.button("new_rack")
     d.text("rack_name", "Split")
+    d.button("mono")
+    d.button("advanced")
     d.button("add_out")
     d.apply()
     d.wait(lambda v: len(v["racks"]["workers"]) == 1)
@@ -394,7 +404,6 @@ def shapes(stack):
     d.apply()
     s = f.bound(key)
     d.wait(lambda v: v["ports"] == 90)
-    d.button("rack0")
     d.shot("split")
     before = f.session.read_bytes()
     old = f.call("rack-preview")["expect"]
@@ -424,6 +433,7 @@ def shapes(stack):
     d.apply()
     d.wait(lambda v: v["ports"] == 87)
     d.button("rack-edit")
+    d.button("advanced")
     d.button("add_in")
     d.text("in_channel1", "AUX4")
     d.button("in_up1")
@@ -449,6 +459,7 @@ def shapes(stack):
     d.apply()
     d.wait(lambda v: v["ports"] == 87)
     d.button("rack-edit")
+    d.button("advanced")
     d.text("in_channel0", "AUX7")
     d.apply()
     changed = current()["plan"]
@@ -521,7 +532,7 @@ def nonadjacent(stack):
     f, d, _ = setup(stack, True)
     d.button("new_rack")
     d.text("rack_name", "Three inputs")
-    d.button("stereo_rack")
+    d.button("advanced")
     d.button("add_in")
     d.button("in_up2")
     d.apply()
