@@ -276,3 +276,96 @@ fn fan_in_and_partial_sum() {
     );
     check(&g, &r);
 }
+
+fn plugin(index: u128, outputs: usize) -> shoal::plugins::Instance {
+    use shoal::plugins::{Descriptor, Instance, Port};
+    Instance {
+        id: Id(index),
+        inputs: vec![],
+        outputs: vec![],
+        controls: Default::default(),
+        state: Default::default(),
+        presets: Default::default(),
+        plugin: Descriptor {
+            name: "Test source".into(),
+            format: "LADSPA".into(),
+            label: "counter".into(),
+            maker: "Fixture".into(),
+            uid: 1,
+            lv2: None,
+            sha256: "0".repeat(64),
+            ports: (0..=outputs)
+                .map(|i| Port {
+                    name: format!("Channel {i}"),
+                    input: i == 0,
+                    audio: true,
+                    min: None,
+                    max: None,
+                    default: 0.,
+                    integer: false,
+                    toggle: false,
+                    logarithmic: false,
+                })
+                .collect(),
+        },
+    }
+}
+#[test]
+fn shared_producer_and_plane_ceiling() {
+    let r = rack(1);
+    let mut g = blend(&r);
+    let node = |id| Node {
+        id: Id(id),
+        name: "Counter".into(),
+        kind: Kind::Plugin,
+    };
+    g.insert(node(3), None).unwrap();
+    for e in &mut g.cables {
+        if e.from.0 == r.id {
+            e.from.0 = Id(3)
+        }
+    }
+    g.connect(Pin(r.id, 0), Pin(Id(3), 0), &mut fresh())
+        .unwrap();
+    let mut program = g.compile(&r, &[plugin(3, 1)]).unwrap().allocate();
+    let mut calls = 0;
+    for n in [256, 97, 1024, 2048] {
+        let mut lanes = vec![vec![1.; n]];
+        program
+            .process(&mut lanes, n, |i, _| {
+                assert_eq!(i, 0);
+                calls += 1;
+                Ok(0)
+            })
+            .unwrap();
+        assert_eq!(lanes[0], vec![1.625; n]);
+    }
+    assert_eq!(calls, 4);
+    let mut g = Network::migrate(&r, &mut []).unwrap();
+    let mut units = vec![];
+    for i in 1..=15 {
+        g.insert(node(i), None).unwrap();
+        units.push(plugin(i, 127));
+    }
+    // 2 source + 1905 outputs + 127 local + 14 weighted sends.
+    for i in 1..=15 {
+        g.cables.push(Cable {
+            from: Pin(r.id, 0),
+            to: Pin(Id(i), 0),
+            weight: 2.,
+        });
+        if i == 14 {
+            assert_eq!(
+                g.compile(&r, &units).unwrap().allocate().bytes(),
+                PLANES * MAX_FRAMES * 4
+            )
+        }
+    }
+    assert!(g.compile(&r, &units).is_err());
+    for i in 16..=17 {
+        g.insert(node(i), None).unwrap();
+        units.push(plugin(i, 1));
+        let small: Vec<_> = (1..=i).map(|k| plugin(k, 1)).collect();
+        assert_eq!(g.compile(&r, &small).is_ok(), i == 16)
+    }
+}
