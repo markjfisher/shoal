@@ -1,4 +1,5 @@
-//! A read-only view of the saved rack plan. No renderer or link authority.
+//! Saved rack plan and proposed parameter targets. No renderer or link authority.
+mod controls;
 use super::{
     canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
     managed::State,
@@ -24,6 +25,7 @@ pub(super) enum Focus {
 pub struct Page {
     pub id: KeyId,
     snapshot: Arc<State>,
+    controls: controls::Editor,
     pub(super) focus: Option<Focus>,
 }
 
@@ -40,6 +42,7 @@ impl Navigation {
                 id,
                 snapshot,
                 focus: None,
+                controls: Default::default(),
             });
             self.hover = None;
             self.patch.hovered = None;
@@ -71,6 +74,7 @@ impl Navigation {
         };
         let worker = &state.racks.as_ref().unwrap().workers[i];
         let plan = &d.plan;
+        page.controls.refresh(patch, worker, current);
         let area = ui.max_rect();
         let p = ui.painter();
         p.rect_filled(area, 0, BG);
@@ -138,14 +142,24 @@ impl Navigation {
             if current
                 && patch.enabled
                 && patch.clicked(
-                    ui.add_enabled(!patch.status.pending, Button::new("External ports…")),
+                    ui.add_enabled(
+                        !patch.status.pending && !page.controls.busy(),
+                        Button::new("External ports…"),
+                    ),
                     "mixer_ports",
                 )
             {
                 patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
             }
         });
-        main.colored_label(MINT, "Saved processing targets   /   Read only");
+        main.colored_label(
+            MINT,
+            if current && patch.enabled {
+                "Saved processing targets   /   Select a parameter to propose a change"
+            } else {
+                "Saved processing targets   /   Read only"
+            },
+        );
         let sources = Sources::new(plan);
         if !sources.valid(plan, page.focus) {
             page.focus = None
@@ -154,11 +168,23 @@ impl Navigation {
         let before = focus;
         matrix(&mut main, patch, plan, &sources, &mut focus);
         outputs(&mut main, patch, plan, &sources, &mut focus);
+        if page.controls.busy() {
+            focus = before;
+        } else if focus != before {
+            page.controls = Default::default();
+        }
         ScrollArea::vertical()
             .id_salt(("inspect", id))
             .show(&mut inspector, |ui| {
                 ui.colored_label(DIM, "INSPECTOR");
                 inspect(ui, plan, &sources, focus);
+                ui.separator();
+                if current {
+                    page.controls
+                        .show(ui, patch, state, worker, focus, &sources);
+                } else {
+                    ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
+                }
                 ui.separator();
                 ui.colored_label(GOLD, "Safety mute enforced");
                 if current {
@@ -174,6 +200,10 @@ impl Navigation {
                     ui.label(id.to_string());
                 });
             });
+        back = page.controls.leave(ui.ctx(), patch, back);
+        if back && let Some(a) = &mut patch.managed {
+            a.hold = None;
+        }
         if before != focus || back {
             ui.ctx().request_repaint();
         }
@@ -436,15 +466,16 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
                 let label = send
                     .map(|v| format!("{:+}", v.coefficient))
                     .unwrap_or("—".into());
-                if item(
-                    ui,
-                    rect,
-                    &label,
-                    if send.is_some() { TEXT } else { DIM },
-                    *focus == cell,
-                )
-                .clicked()
-                {
+                if patch.clicked(
+                    item(
+                        ui,
+                        rect,
+                        &label,
+                        if send.is_some() { TEXT } else { DIM },
+                        *focus == cell,
+                    ),
+                    &format!("cell{i}_{j}"),
+                ) {
                     *focus = cell;
                 }
             }

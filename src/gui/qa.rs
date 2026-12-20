@@ -262,6 +262,7 @@ impl Driver {
                 .collect::<std::collections::BTreeMap<_, _>>();
             data["racks"] = serde_json::json!({
                 "workers":racks.workers, "labels":labels,
+                "saved":state.doc.racks, "revision":state.doc.revision,
                 "instance":state.data["instance"], "routes":state.data["routes"],
                 "detail":nav.rack_detail, "list":nav.rack_list
             });

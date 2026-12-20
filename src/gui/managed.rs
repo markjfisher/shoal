@@ -126,11 +126,13 @@ enum FrameUpdate {
 }
 type Slot = Arc<Mutex<Option<Result<FrameUpdate>>>>;
 struct Completion {
+    hold: Option<(String, std::os::unix::net::UnixStream)>,
     line: String,
     failed: bool,
     unknown: bool,
 }
 pub struct Attachment {
+    pub hold: Option<(String, std::os::unix::net::UnixStream)>,
     pub authority: Authority,
     slot: Slot,
     pub state: Option<Arc<State>>,
@@ -170,6 +172,7 @@ impl Attachment {
         });
         Self {
             authority,
+            hold: None,
             slot,
             state: None,
             open: false,
@@ -215,6 +218,52 @@ impl Attachment {
                         return Err("Session changed · review the operation again".into());
                     }
                 }
+                if matches!(
+                    msg.op.as_str(),
+                    "rack-adjust" | "rack-commit" | "rack-cancel"
+                ) {
+                    // Parameter transactions complete synchronously on the manager.
+                    // Retain only an accepted adjustment socket, never block paint.
+                    let (v, socket) = match ipc::parameter(&msg) {
+                        Ok(reply) => reply,
+                        Err(e) => {
+                            return Ok(Completion {
+                                hold: None,
+                                failed: true,
+                                unknown: true,
+                                line: format!(
+                                    "Unknown outcome · reconnect and verify saved targets · {e}"
+                                ),
+                            });
+                        }
+                    };
+                    let ticket = msg.expect.unwrap();
+                    let accepted = v["code"] == 0 && v["id"] == ticket;
+                    let unknown = v["code"] == 4 || (v["code"] == 0 && !accepted);
+                    let line = if unknown {
+                        format!(
+                            "Publication uncertain · reopen to verify · {}",
+                            v["message"]
+                        )
+                    } else if v["code"] == 3 {
+                        "Session changed · review current targets".to_string()
+                    } else if !accepted {
+                        v["message"].as_str().unwrap_or("Parameter refused").into()
+                    } else {
+                        match msg.op.as_str() {
+                            "rack-adjust" => "Temporary target accepted",
+                            "rack-cancel" => "Temporary target cancelled",
+                            _ => "Target saved · audio application unavailable",
+                        }
+                        .into()
+                    };
+                    return Ok(Completion {
+                        hold: (accepted && msg.op == "rack-adjust").then_some((ticket, socket)),
+                        line,
+                        failed: !accepted,
+                        unknown,
+                    });
+                }
                 Authority::call(msg)?;
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 loop {
@@ -223,6 +272,7 @@ impl Attachment {
                     match r["outcome"].as_str() {
                         Some("complete" | "failed") => {
                             return Ok(Completion {
+                                hold: None,
                                 line,
                                 failed: r["outcome"] == "failed",
                                 unknown: false,
@@ -233,6 +283,7 @@ impl Attachment {
                         }
                         _ => {
                             return Ok(Completion {
+                                hold: None,
                                 line: format!("Unknown outcome · inspect Routes · {line}"),
                                 failed: true,
                                 unknown: true,
@@ -298,10 +349,14 @@ impl Attachment {
             match rx.try_recv() {
                 Ok(r) => {
                     let outcome = r.unwrap_or_else(|e| Completion {
+                        hold: None,
                         line: e,
                         failed: true,
                         unknown: false,
                     });
+                    if outcome.hold.is_some() {
+                        self.hold = outcome.hold;
+                    }
                     status.failed = outcome.failed;
                     status.unknown |= outcome.unknown;
                     status.lines = vec![outcome.line];

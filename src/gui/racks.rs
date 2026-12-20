@@ -15,6 +15,7 @@ use std::collections::HashMap;
 #[derive(Deserialize)]
 #[cfg_attr(feature = "gui-qa", derive(serde::Serialize))]
 pub struct Worker {
+    pub transient: Option<Temporary>,
     pub id: Id,
     pub state: String,
     pub fault: Option<String>,
@@ -62,6 +63,16 @@ impl Racks {
                 || (w.state == "bound") != w.binding.is_some()
             {
                 return Err("Unexpected worker identity or safety state".into());
+            }
+            if let Some(t) = &w.transient
+                && (w.binding.is_none()
+                    || t.ticket.is_empty()
+                    || d.plan
+                        .clone()
+                        .set_target(t.address, t.target, true)
+                        .is_err())
+            {
+                return Err("Invalid temporary rack target".into());
             }
             let Some(b) = &w.binding else { continue };
             if w.pid.is_none() || w.generation.is_none() {
@@ -157,4 +168,12 @@ impl State {
             });
         Some((format!("{} / {}", d.name, p.label), target))
     }
+}
+
+#[derive(serde::Deserialize)]
+#[cfg_attr(feature = "gui-qa", derive(serde::Serialize))]
+pub struct Temporary {
+    pub ticket: String,
+    pub address: shoal::dsp::Address,
+    pub target: shoal::dsp::Value,
 }
