@@ -14,6 +14,7 @@ use eframe::egui::*;
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
+    pub created: Option<shoal::dsp::Id>,
     pub boundary: Option<super::boundary::Dialog>,
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,

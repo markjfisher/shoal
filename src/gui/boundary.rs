@@ -18,9 +18,13 @@ fn fresh() -> Result<Key> {
     serde_json::from_value(serde_json::Value::String(session::uuid()?)).map_err(|e| e.to_string())
 }
 fn port(output: bool, n: usize, stereo: bool) -> Result<Port> {
-    let side = if output { "Out" } else { "In" };
+    let side = if output { "Output" } else { "Input" };
     let label = if stereo {
-        format!("{side} {}", if n == 0 { "left" } else { "right" })
+        if n == 0 {
+            "Left".into()
+        } else {
+            "Right".into()
+        }
     } else {
         format!("{side} {}", n + 1)
     };
@@ -31,7 +35,182 @@ fn port(output: bool, n: usize, stereo: bool) -> Result<Port> {
     })
 }
 
+#[derive(Default)]
+struct Form {
+    preset: Preset,
+    advanced: bool,
+    focused: bool,
+    // Preset switches keep the exact draft, including manually edited rows.
+    drafts: [Option<Rack>; 3],
+    shrink: Option<(bool, usize)>,
+}
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Preset {
+    Mono,
+    #[default]
+    Stereo,
+    Custom,
+}
+
+fn blank(id: Key, preset: Preset) -> Result<Rack> {
+    let stereo = preset == Preset::Stereo;
+    let mut r = Rack {
+        id,
+        inputs: vec![],
+        outputs: vec![],
+        stages: vec![],
+    };
+    for i in 0..if preset == Preset::Mono { 1 } else { 2 } {
+        let mut input = port(false, i, stereo)?;
+        let mut output = port(true, i, stereo)?;
+        if preset == Preset::Mono {
+            input.label = "Input".into();
+            output.label = "Output".into()
+        }
+        r.inputs.push(Inlet {
+            port: input,
+            gain_db: 0.,
+        });
+        r.outputs.push(Outlet::muted(output));
+    }
+    Ok(r)
+}
+
+impl Form {
+    fn presets(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &mut Rack) -> Result<()> {
+        ui.horizontal_wrapped(|ui| -> Result<()> {
+            ui.label("Ports");
+            for (preset, label, key) in [
+                (Preset::Mono, "Mono", "mono"),
+                (Preset::Stereo, "Stereo", "stereo_rack"),
+                (Preset::Custom, "Custom", "custom"),
+            ] {
+                if p.clicked(
+                    ui.add(
+                        Button::new(label)
+                            .selected(self.preset == preset)
+                            .min_size(vec2(110., 34.)),
+                    ),
+                    key,
+                ) && preset != self.preset
+                {
+                    let next = match self.drafts[preset as usize].take() {
+                        Some(d) => d,
+                        None => blank(r.id, preset)?,
+                    };
+                    self.drafts[self.preset as usize] = Some(std::mem::replace(r, next));
+                    self.preset = preset;
+                    self.shrink = None;
+                }
+            }
+            Ok(())
+        })
+        .inner?;
+        if self.preset == Preset::Custom {
+            ui.horizontal_wrapped(|ui| -> Result<()> {
+                for out in [false, true] {
+                    let len = if out { r.outputs.len() } else { r.inputs.len() };
+                    let mut n = len;
+                    ui.label(if out { "Outputs" } else { "Inputs" });
+                    if action(ui, p, if out { "less_out" } else { "less_in" }, "−", n > 1) {
+                        n -= 1;
+                    }
+                    p.clicked(
+                        ui.add(
+                            DragValue::new(&mut n)
+                                .range(1..=MAX_PORTS)
+                                .update_while_editing(false),
+                        ),
+                        if out { "out_count" } else { "in_count" },
+                    );
+                    if action(
+                        ui,
+                        p,
+                        if out { "more_out" } else { "more_in" },
+                        "+",
+                        n < MAX_PORTS,
+                    ) {
+                        n += 1;
+                    }
+                    if n != len {
+                        self.shrink = (n < len).then_some((out, n));
+                        for i in len..n {
+                            let port = port(out, i, false)?;
+                            if out {
+                                r.outputs.push(Outlet::muted(port))
+                            } else {
+                                r.inputs.push(Inlet { port, gain_db: 0. })
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .inner?;
+            if let Some((out, n)) = self.shrink {
+                let names = racks::ports(r)
+                    .filter(|(o, _)| *o == out)
+                    .skip(n)
+                    .map(|(_, p)| p.label.as_str())
+                    .collect::<Vec<_>>();
+                ui.colored_label(
+                    Color32::LIGHT_YELLOW,
+                    format!(
+                        "Remove {} {}?  {}",
+                        names.len(),
+                        if out { "outputs" } else { "inputs" },
+                        names.join(", ")
+                    ),
+                );
+                ui.horizontal(|ui| {
+                    if action(ui, p, "keep_rows", "Keep ports", true) {
+                        self.shrink = None;
+                    }
+                    if action(ui, p, "drop_rows", "Remove listed ports", true) {
+                        if out {
+                            r.outputs.truncate(n)
+                        } else {
+                            r.inputs.truncate(n)
+                        }
+                        self.shrink = None;
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn summary(ui: &mut Ui, r: &Rack) {
+    for out in [false, true] {
+        ui.horizontal_wrapped(|ui| {
+            let count = if out { r.outputs.len() } else { r.inputs.len() };
+            ui.add_sized(
+                [98., 24.],
+                Label::new(format!(
+                    "{}  {count}",
+                    if out { "Outputs" } else { "Inputs" }
+                )),
+            );
+            for (_, port) in racks::ports(r).filter(|(o, _)| *o == out).take(4) {
+                let dot = ui.allocate_space(vec2(10., 18.)).1;
+                ui.painter().circle_filled(
+                    dot.center(),
+                    4.,
+                    super::canvas::channel_color(port.channel.as_deref()),
+                );
+                ui.add(Label::new(&port.label).truncate())
+                    .on_hover_text(&port.label);
+            }
+            if count > 4 {
+                ui.label(format!("+{} more", count - 4));
+            }
+        });
+    }
+}
+
 pub struct Dialog {
+    form: Form,
     token: String,
     op: &'static str,
     key: Option<Key>,
@@ -44,20 +223,13 @@ impl Dialog {
         let draft = match op {
             "rack-create" => Some(Definition {
                 name: String::new(),
-                plan: Rack {
-                    id: fresh()?,
-                    inputs: vec![Inlet {
-                        port: port(false, 0, false)?,
-                        gain_db: 0.,
-                    }],
-                    outputs: vec![Outlet::muted(port(true, 0, false)?)],
-                    stages: vec![],
-                },
+                plan: blank(fresh()?, Preset::Stereo)?,
             }),
             "rack-edit" => d.cloned(),
             _ => None,
         };
         Ok(Self {
+            form: Form::default(),
             token: s.token(),
             op,
             key: d.or(draft.as_ref()).map(|d| d.plan.id),
@@ -71,14 +243,22 @@ impl Dialog {
 fn action(ui: &mut Ui, p: &mut Patchbay, key: &str, label: &str, enabled: bool) -> bool {
     p.clicked(ui.add_enabled(enabled, Button::new(label)), key)
 }
-fn edit(ui: &mut Ui, p: &mut Patchbay, key: &str, value: &mut String, width: f32, hint: &str) {
+fn edit(
+    ui: &mut Ui,
+    p: &mut Patchbay,
+    key: &str,
+    value: &mut String,
+    width: f32,
+    hint: &str,
+) -> Response {
     let r = ui.add(
         TextEdit::singleline(value)
             .desired_width(width)
             .hint_text(hint)
             .id_salt(key),
     );
-    p.clicked(r, key);
+    p.clicked(r.clone(), key);
+    r
 }
 fn pins<T>(
     ui: &mut Ui,
@@ -164,38 +344,41 @@ fn fields(
     ui: &mut Ui,
     p: &mut Patchbay,
     d: &mut Definition,
+    form: &mut Form,
     create: bool,
     locked: bool,
 ) -> Result<()> {
     ui.horizontal(|ui| {
         ui.label("Rack name");
-        edit(ui, p, "rack_name", &mut d.name, 385., "e.g. Headphone mix");
+        let name = edit(ui, p, "rack_name", &mut d.name, 385., "e.g. Headphone mix");
+        if create && !form.focused {
+            name.request_focus();
+            form.focused = true;
+        }
     });
     let r = &mut d.plan;
     if create {
-        ui.horizontal(|ui| -> Result<()> {
-            ui.label("Start with");
-            for (key, title, n) in [("mono", "Mono", 1), ("stereo_rack", "Stereo", 2)] {
-                if action(ui, p, key, title, true) {
-                    let mut ins = vec![];
-                    let mut outs = vec![];
-                    for i in 0..n {
-                        ins.push(Inlet {
-                            port: port(false, i, n == 2)?,
-                            gain_db: 0.,
-                        });
-                        outs.push(Outlet::muted(port(true, i, n == 2)?));
-                    }
-                    r.inputs = ins;
-                    r.outputs = outs;
-                }
-            }
-            ui.colored_label(DIM, "Presets replace the port list.");
-            Ok(())
-        })
-        .inner?;
+        form.presets(ui, p, r)?;
     }
     ui.separator();
+    summary(ui, r);
+    if p.clicked(
+        ui.selectable_label(
+            form.advanced,
+            if form.advanced {
+                "−   Advanced port configuration"
+            } else {
+                "+   Advanced port configuration"
+            },
+        ),
+        "advanced",
+    ) {
+        form.advanced = !form.advanced;
+    }
+    if !form.advanced || form.shrink.is_some() {
+        return Ok(());
+    }
+    let before = (create && form.preset != Preset::Custom).then(|| r.clone());
     ui.colored_label(DIM,if locked {"Stop this rack to change port count, order or channels. Names can change while running."}
         else{"Use FL and FR for stereo, another channel such as AUX0, or leave blank. Labels are for display only."});
     pins(
@@ -217,6 +400,15 @@ fn fields(
         |o| &mut o.port,
         Outlet::muted,
     )?;
+    if let Some(before) = before
+        && *r != before
+    {
+        // Preserve any custom draft when refining a preset in Advanced.
+        if form.drafts[Preset::Custom as usize].is_none() {
+            form.drafts[form.preset as usize] = Some(before);
+            form.preset = Preset::Custom;
+        }
+    }
     Ok(())
 }
 
@@ -339,7 +531,9 @@ impl Patchbay {
             _ => "Remove rack",
         };
         ui.horizontal(|ui| {
-            ui.heading(if dialog.draft.is_some() {
+            ui.heading(if dialog.op == "rack-create" {
+                "New rack"
+            } else if dialog.draft.is_some() {
                 "External ports"
             } else {
                 title
@@ -350,10 +544,14 @@ impl Patchbay {
         let height = (ctx.content_rect().height() - 230.).max(130.);
         let scroll = if dialog.draft.is_some() {
             ScrollArea::vertical()
-                .max_height(height.min(if dialog.op == "rack-create" {
-                    500.
+                .max_height(height.min(if dialog.form.advanced {
+                    710.
+                } else if dialog.form.shrink.is_some() {
+                    416.
+                } else if dialog.op == "rack-edit" {
+                    440.
                 } else {
-                    600.
+                    292.
                 }))
                 .auto_shrink([false, false])
         } else {
@@ -365,6 +563,7 @@ impl Patchbay {
         scroll.show(ui, |ui| {
             proposed = self.review_boundary(ui, g, s, dialog);
         });
+        ready &= dialog.form.shrink.is_none();
         if dialog.op == "rack-edit"
             && proposed
                 .as_ref()
@@ -389,7 +588,7 @@ impl Patchbay {
                 Color32::LIGHT_YELLOW,
                 "Session or graph changed. Cancel and review again.",
             );
-        } else if dialog.draft.is_some() {
+        } else if !create && dialog.draft.is_some() {
             ui.colored_label(
                 DIM,
                 "Changing a channel replaces that port. Resolve affected routes first.",
@@ -408,6 +607,9 @@ impl Patchbay {
                 } else {
                     dialog.key.map(|k| k.to_string()).unwrap_or_default()
                 };
+                if create {
+                    self.created = dialog.key;
+                }
                 self.managed.as_mut().unwrap().action = Some((dialog.op, arg, stop));
                 close = true;
             }
@@ -431,7 +633,7 @@ impl Patchbay {
         let remove = dialog.op == "rack-remove";
         if let Some(d) = &mut dialog.draft {
             let locked = worker.is_some_and(|w| w.pid.is_some());
-            if let Err(e) = fields(ui, self, d, create, locked) {
+            if let Err(e) = fields(ui, self, d, &mut dialog.form, create, locked) {
                 dialog.error = Some(e);
             }
             ui.separator();
@@ -442,7 +644,7 @@ impl Patchbay {
                 }
                 changes(ui, old, &next);
             } else {
-                ui.label("Creates a stopped rack with muted, unmapped outputs. No connections are added.");
+                ui.label("Starts stopped and muted. No connections or processing paths.");
             }
             proposed = Some(next);
         } else if let Some(d) = old {

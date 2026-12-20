@@ -9,14 +9,14 @@ use crate::{
 use eframe::egui::*;
 use std::{collections::HashMap, path::Path};
 
-const BG: Color32 = Color32::from_rgb(14, 20, 27);
+pub(super) const BG: Color32 = Color32::from_rgb(14, 20, 27);
 pub(super) const PANEL: Color32 = Color32::from_rgb(24, 33, 44);
 const BORDER: Color32 = Color32::from_rgb(54, 70, 87);
 pub(super) const TEXT: Color32 = Color32::from_rgb(228, 237, 245);
 pub(super) const DIM: Color32 = Color32::from_rgb(153, 173, 193);
 pub(super) const MINT: Color32 = Color32::from_rgb(89, 224, 193);
 const BLUE: Color32 = Color32::from_rgb(122, 184, 255);
-const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
+pub(super) const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
 const LILAC: Color32 = Color32::from_rgb(189, 162, 255);
 const RED: Color32 = Color32::from_rgb(255, 136, 123);
 
@@ -29,7 +29,7 @@ fn legend(p: &Painter, at: Pos2, name: &str, accent: Color32) {
     label(p, at + vec2(12., 0.), Align2::LEFT_CENTER, name, 14., TEXT);
 }
 
-fn mark(p: &Painter, at: Pos2) {
+pub(super) fn mark(p: &Painter, at: Pos2) {
     for (i, h) in [4., 9., 15., 7., 11., 5.].into_iter().enumerate() {
         let pt = at + vec2(i as f32 * 5., 0.);
         p.rect_filled(Rect::from_center_size(pt, vec2(3., h * 2.)), 2, MINT);
@@ -280,7 +280,7 @@ struct Scene<'a> {
     titles: HashMap<Token, String>,
 }
 
-fn channel_color(ch: Option<&str>) -> Color32 {
+pub(super) fn channel_color(ch: Option<&str>) -> Color32 {
     match ch {
         Some("FL") => MINT,
         Some("FR") => BLUE,
