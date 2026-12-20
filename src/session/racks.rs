@@ -115,6 +115,13 @@ impl Session {
 // Conservative node reachability includes every wet and dry path, even
 // when a strip is currently muted. Paused routes remain outside the plan.
 pub fn feedback(s: &Session, observed: &[(String, String)]) -> Vec<String> {
+    feedback_racks(s, observed)
+        .into_iter()
+        .map(|(_, key)| format!("Blocked · combined feedback risk through rack {key}"))
+        .collect()
+}
+
+pub fn feedback_racks<'a>(s: &'a Session, observed: &[(String, String)]) -> Vec<(Id, &'a str)> {
     let mut edges = HashMap::<&str, Vec<&str>>::new();
     for r in s.routes.iter().filter(|r| r.paused.is_none()) {
         edges.entry(&r.output.node).or_default().push(&r.input.node);
@@ -124,9 +131,9 @@ pub fn feedback(s: &Session, observed: &[(String, String)]) -> Vec<String> {
     }
     let mut blocked = vec![];
     for n in &s.nodes {
-        if !matches!(n.selector, Selector::Rack { .. }) {
+        let Selector::Rack { id } = n.selector else {
             continue;
-        }
+        };
         let mut seen = HashSet::new();
         let mut stack = vec![n.key.as_str()];
         while let Some(at) = stack.pop() {
@@ -135,10 +142,7 @@ pub fn feedback(s: &Session, observed: &[(String, String)]) -> Vec<String> {
             }
             if let Some(next) = edges.get(at) {
                 if next.contains(&n.key.as_str()) {
-                    blocked.push(format!(
-                        "Blocked · combined feedback risk through rack {}",
-                        n.key
-                    ));
+                    blocked.push((id, n.key.as_str()));
                     break;
                 }
                 stack.extend(next)

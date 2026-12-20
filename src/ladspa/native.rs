@@ -5,7 +5,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use shoal::plugins::diagnostic::{Channel, Request};
 use std::{
     ffi::{CString, c_char},
-    os::{fd::FromRawFd, unix::net::UnixStream},
+    os::unix::net::UnixStream,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering::*},
@@ -13,9 +13,29 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn d5_worker(argc: i32, argv: *mut *mut c_char) -> i32;
+    fn d5_worker(argc: i32, argv: *mut *mut c_char, handles: *mut std::ffi::c_void) -> i32;
 }
 pub fn worker() -> i32 {
+    // Never let a plugin's stderr share the command channel.
+    let stderr = std::io::stderr();
+    let Ok(fd) = std::os::fd::AsFd::as_fd(&stderr).try_clone_to_owned() else {
+        return 2;
+    };
+    let Ok(null) = std::fs::File::options().write(true).open("/dev/null") else {
+        return 2;
+    };
+    if rustix::stdio::dup2_stderr(null).is_err() {
+        return 2;
+    }
+    let channel = Channel::new(UnixStream::from(fd));
+    let Ok(channel) = channel else { return 2 };
+    let mut handles = Handles {
+        control: Box::into_raw(Box::new(Control {
+            channel,
+            owner: None,
+        })),
+        audio: std::ptr::null_mut(),
+    };
     let args = std::env::args()
         .map(|s| CString::new(s).unwrap())
         .collect::<Vec<_>>();
@@ -25,7 +45,17 @@ pub fn worker() -> i32 {
         .collect::<Vec<_>>();
     ptrs.push(std::ptr::null_mut());
     // SAFETY: argument storage lives through loop shutdown.
-    unsafe { d5_worker(args.len() as i32, ptrs.as_mut_ptr()) }
+    let result = unsafe {
+        d5_worker(
+            args.len() as i32,
+            ptrs.as_mut_ptr(),
+            std::ptr::from_mut(&mut handles).cast(),
+        )
+    };
+    if result == 0 {
+        finish(handles);
+    }
+    result
 }
 #[repr(C)]
 struct Block {
@@ -34,6 +64,9 @@ struct Block {
 }
 #[derive(Default)]
 struct Stats {
+    requested: AtomicU64,
+    rendered: AtomicU64,
+    applied_at: AtomicU64,
     until: AtomicU64,
     first: AtomicU64,
     samples: AtomicU64,
@@ -71,6 +104,7 @@ struct Owner {
     target: u64,
     mixer: bool,
     applied: u64,
+    applied_at: Option<u64>,
 }
 impl Owner {
     fn prepare(r: Request) -> Result<(Self, Audio)> {
@@ -105,6 +139,7 @@ impl Owner {
             retired: collect,
             stats,
             applied: 0,
+            applied_at: None,
         };
         o.masks();
         Ok((o, a))
@@ -112,6 +147,8 @@ impl Owner {
     fn masks(&self) {
         self.stats.inputs.store(self.request.inputs, Release);
         self.stats.outputs.store(self.request.outputs, Release);
+        // Only a completed block that observed this publication can ack it.
+        self.stats.requested.store(self.request.sequence, Release);
     }
     fn change(&mut self, r: Request) -> Result<()> {
         let (q, old) = (&r.job, &self.request.job);
@@ -158,19 +195,21 @@ impl Owner {
         while self.retired.pop().is_ok() {}
         let s = &self.stats;
         let observed = if self.mixer { &s.mixer } else { &s.schedule };
+        let completed = s.rendered.load(Acquire);
         let status = self.control.status();
         if status.faulted || status.invalid_outputs != 0 {
             return Err("Renderer fault".into());
         }
-        if observed.load(Acquire) == self.target {
-            self.applied = self.request.sequence;
+        if completed == self.request.sequence && observed.load(Acquire) == self.target {
+            self.applied = completed;
+            self.applied_at = Some(s.applied_at.load(Acquire));
         }
         let m = self
             .control
             .meters()
             .map(|m| json!({"window":m.window,"inputs":m.inputs,"outputs":m.outputs}));
         Ok(
-            json!({"source":"private-native","generation":self.request.job.generation,"received":self.request.sequence,"applied":self.applied,
+            json!({"source":"private-native","generation":self.request.job.generation,"received":self.request.sequence,"applied":self.applied,"applied_at":self.applied_at,
             "first":s.first.load(Acquire),"until":s.until.load(Acquire),"samples":s.samples.load(Acquire),"foreign_ns":s.foreign.load(Relaxed),
             "peak_render_ns":s.max_ns.load(Relaxed),"late":s.late.load(Relaxed),"invalid_inputs":status.invalid_inputs,
             "ramping":status.ramping,"meters":m,"queue_peak":status.queue_peak,"retired_peak":status.retired_peak}),
@@ -181,6 +220,7 @@ impl Audio {
     fn run(&mut self, b: &mut Block, at: u64, n: usize, inputs: u64, outputs: u64) -> bool {
         let start = Instant::now();
         let s = &self.stats;
+        let requested = s.requested.load(Acquire);
         if self.position.is_some_and(|p| p != at)
             || s.inputs.load(Acquire) & !inputs != 0
             || s.outputs.load(Acquire) & !outputs != 0
@@ -218,6 +258,9 @@ impl Audio {
         ) else {
             return false;
         };
+        let Some(mixer) = self.renderer.diagnostic_sequence() else {
+            return false;
+        };
         for (out, src) in b.outputs.iter_mut().zip(&self.outs) {
             out[..n].copy_from_slice(&src[..n]);
         }
@@ -234,14 +277,33 @@ impl Audio {
         if elapsed * RATE as u64 >= n as u64 * 1_000_000_000 {
             s.late.fetch_add(1, Relaxed);
         }
-        s.mixer.store(self.renderer.applied(), Release);
-        s.schedule.store(self.active.sequence, Release);
+        if requested != s.rendered.load(Relaxed)
+            || s.mixer.load(Relaxed) != mixer
+            || s.schedule.load(Relaxed) != self.active.sequence
+        {
+            s.applied_at.store(at, Release);
+            s.mixer.store(mixer, Release);
+            s.schedule.store(self.active.sequence, Release);
+            s.rendered.store(requested, Release);
+        }
         true
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn d5_render(a: &mut Audio, b: &mut Block, at: u64, n: u32, i: u64, o: u64) -> bool {
-    a.run(b, at, n as usize, i, o)
+extern "C" fn d5_render(a: &mut Audio, b: &mut Block, at: u64, n: u32, i: u64, o: u64) -> u32 {
+    if a.position.is_some_and(|p| p != at) {
+        return 24;
+    }
+    if a.stats.inputs.load(Acquire) & !i != 0 {
+        return 25;
+    }
+    if a.stats.outputs.load(Acquire) & !o != 0 {
+        return 26;
+    }
+    if !a.run(b, at, n as usize, i, o) {
+        return 27;
+    }
+    0
 }
 struct Control {
     channel: Channel,
@@ -254,14 +316,6 @@ struct Handles {
 }
 impl Handles {
     fn tick(&mut self, ni: u32, no: u32) -> Result<()> {
-        if self.control.is_null() {
-            // SAFETY: supervisor reserves fd 2 as a private duplex channel.
-            let socket = unsafe { UnixStream::from_raw_fd(2) };
-            self.control = Box::into_raw(Box::new(Control {
-                channel: Channel::new(socket)?,
-                owner: None,
-            }));
-        }
         // SAFETY: only the main loop accesses this allocation.
         let c = unsafe { &mut *self.control };
         if let Some(r) = c.channel.receive::<Request>()? {
@@ -288,8 +342,7 @@ impl Handles {
 extern "C" fn d5_poll(h: &mut Handles, ni: u32, no: u32) -> bool {
     h.tick(ni, no).is_ok()
 }
-#[unsafe(no_mangle)]
-extern "C" fn d5_finish(h: Handles) {
+fn finish(h: Handles) {
     // SAFETY: filter destroyed and data callbacks quiesced, exactly once.
     unsafe {
         if !h.audio.is_null() {
@@ -308,8 +361,10 @@ fn native_pcm() {
     let read = |file: &str| std::fs::read(format!("target/d5/{file}")).unwrap();
     let pcm = |file: &str| {
         read(file)
-            .chunks_exact(4)
-            .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_ne_bytes(*b))
             .collect::<Vec<_>>()
     };
     let input = pcm("input.f32");
@@ -328,15 +383,30 @@ fn native_pcm() {
             inputs: [[0.; 2048]; 64],
             outputs: [[0.; 2048]; 64],
         };
+        let mut stale = request(2);
+        stale.job.generation += 1;
+        assert!(owner.change(stale).is_err());
         let mut peak = 0f32;
+        let mut gain = 1f32;
         for (i, src) in input.chunks_exact(n).enumerate() {
-            if i == 50 {
-                let mut edit = request(2);
-                // Equivalent return weights, same live instances.
+            if (50..150).contains(&i) {
+                let mut edit = request((i - 48) as u64);
+                // Alternating post-gain and equivalent weighted returns.
+                // Every other replacement flattens one nested boundary.
+                gain = if i % 2 == 0 { 0.5 } else { 1. };
+                edit.job.processors[2]
+                    .controls
+                    .insert("p0".into(), gain * 1.5);
+                if i % 2 == 0 {
+                    edit.job.network = Some(serde_json::from_slice(&read("flat.json")).unwrap());
+                }
                 let g = edit.job.network.as_mut().unwrap();
                 g.cables[1].weight = 0.25;
                 g.cables[3].weight = 0.5;
                 owner.change(edit).unwrap();
+                if i == 50 {
+                    assert!(owner.change(request(3)).is_err());
+                }
             }
             b.inputs[0][..n].copy_from_slice(src);
             let audit = stats_alloc::Region::new(ALLOC);
@@ -344,12 +414,13 @@ fn native_pcm() {
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             for k in 0..n {
                 let pos = i * n + k;
-                let x = expected[pos] * 0.75 * ((pos + 1).min(240) as f32 / 240.);
+                let x = expected[pos] * gain * 0.75 * ((pos + 1).min(240) as f32 / 240.);
                 peak = peak.max((x - b.outputs[0][k]).abs());
             }
             owner.feedback().unwrap();
         }
-        assert_eq!(owner.applied, 2);
+        assert_eq!(owner.applied, 101);
+        assert_eq!(owner.applied_at, Some(149 * n as u64));
         assert!(peak <= 1e-5, "{peak}");
         assert!(!audio.run(&mut b, input.len() as u64, n, 0, 1));
         eprintln!(

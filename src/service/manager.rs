@@ -1019,7 +1019,12 @@ impl Manager {
                 .unwrap()
                 .plan;
             let mut lines = vec![
-                "Safety mute enforced · review dry sources, including active bypass".to_string(),
+                if self.muted.as_ref().is_some_and(|s| s.diagnostic) {
+                    "Private diagnostic · review dry sources before applying"
+                } else {
+                    "Safety mute enforced · review dry sources, including active bypass"
+                }
+                .to_string(),
             ];
             for m in &edit.outputs {
                 let o = plan.outputs.iter().find(|o| o.port.id == m.output).unwrap();

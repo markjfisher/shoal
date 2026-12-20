@@ -399,7 +399,7 @@ pub fn fingerprint(file: &mut std::fs::File) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Job {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart: Vec<Id>,

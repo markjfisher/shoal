@@ -322,6 +322,9 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
 }
 
 pub fn rack_feedback(session: &Session, g: &Graph, index: &Index<'_>) -> Vec<String> {
+    racks::feedback(session, &rack_edges(session, g, index))
+}
+pub fn rack_edges(session: &Session, g: &Graph, index: &Index<'_>) -> Vec<(String, String)> {
     // Fold observed paths through unsaved intermediate nodes into
     // the proposed graph. Control characters are illegal in saved keys.
     let keys = session
@@ -333,10 +336,8 @@ pub fn rack_feedback(session: &Session, g: &Graph, index: &Index<'_>) -> Vec<Str
         keys.get(&k)
             .map_or_else(|| format!("\0{}", k.id), |s| (*s).clone())
     };
-    let observed = g
-        .wires
+    g.wires
         .iter()
         .map(|w| (key(w.from.0), key(w.to.0)))
-        .collect::<Vec<_>>();
-    racks::feedback(session, &observed)
+        .collect()
 }

@@ -398,6 +398,22 @@ impl Worker {
     }
     fn poll(&mut self, view: &View, d: &Definition) -> Result<()> {
         if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+            #[cfg(feature = "private-d5")]
+            if self.native.is_some() {
+                let reason = match status.code() {
+                    Some(8) => "control or preparation fault",
+                    Some(20) => "invalid frame count",
+                    Some(21) => "unsupported clock rate",
+                    Some(22) => "invalid borrowed buffer",
+                    Some(23) => "output publication failed",
+                    Some(24) => "clock discontinuity",
+                    Some(25) => "missing required input",
+                    Some(26) => "missing required output",
+                    Some(27) => "renderer or plugin fault",
+                    _ => "worker lost",
+                };
+                return Err(format!("Private diagnostic · {reason} · {status}"));
+            }
             return Err(format!("Worker terminated · {status}"));
         }
         self.read()?;
@@ -482,6 +498,20 @@ impl Manager {
                 }
                 let sup = self.muted.as_mut().unwrap();
                 sup.held.insert(key);
+                #[cfg(feature = "private-d5")]
+                if sup.diagnostic
+                    && let Some(w) = sup.workers.get_mut(&key)
+                {
+                    // Explicit clean stop lets the main loop retire instances.
+                    // Watchdog and authority failures still force immediate reap.
+                    let _ = w.channel.shutdown(std::net::Shutdown::Write);
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_millis(100)
+                        && matches!(w.child.try_wait(), Ok(None))
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 sup.workers.remove(&key);
                 return Ok("Stopped and reaped".into());
             }
@@ -742,7 +772,7 @@ impl Manager {
 }
 
 impl Manager {
-    // No parameter messages go to the native helper. Only a verified worker
+    // Only the explicit D5 path can dispatch a plan. A verified worker
     // can own a temporary target, so retirement also drops its lease.
     pub(super) fn muted_parameter(&mut self, msg: &Message, reply: &Reply) -> Result<String> {
         let sup = self.muted.as_ref().unwrap();
@@ -796,14 +826,18 @@ impl Manager {
             let mut lease = Lease::new(&change, reply);
             lease.ticket = msg.expect.clone().unwrap();
             w.adjustment = Some(lease);
-            return Ok("Temporary target held for up to 30 seconds · safety muted".into());
+            return Ok("Temporary target held for up to 30 seconds".into());
         }
         let changed = self.publish_plan(&draft)?;
         if let Some(w) = self.muted.as_mut().unwrap().workers.get_mut(&id) {
             w.adjustment = None;
         }
         Ok(if changed {
-            "Target saved · audio application unavailable"
+            if self.muted.as_ref().is_some_and(|s| s.diagnostic) {
+                "Target saved · check native acknowledgement"
+            } else {
+                "Target saved · audio application unavailable"
+            }
         } else {
             "Unchanged · temporary target cleared"
         }
@@ -880,7 +914,12 @@ impl Manager {
         }
         let draft = self.map_draft(&edit)?;
         self.publish_plan(&draft)?;
-        Ok("Output map saved · audio application unavailable".into())
+        Ok(if self.muted.as_ref().is_some_and(|s| s.diagnostic) {
+            "Output map saved · check native acknowledgement"
+        } else {
+            "Output map saved · audio application unavailable"
+        }
+        .into())
     }
 }
 

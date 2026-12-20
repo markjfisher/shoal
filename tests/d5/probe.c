@@ -1,107 +1,153 @@
 // Standalone, clock-indexed PCM generator / receiver. Only the explicit
 // M0 server socket and a bounded file in its disposable runtime.
 #define _GNU_SOURCE
-#include <pipewire/pipewire.h>
-#include <pipewire/filter.h>
 #include <assert.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <fcntl.h>
+#include <pipewire/filter.h>
+#include <pipewire/pipewire.h>
 #include <stdatomic.h>
-#include <unistd.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
+#include <unistd.h>
 
 static unsigned n, channels, capacity, voice;
 static bool source;
 static void *ports[16];
 static float speech[480000];
 static unsigned length;
-struct header { atomic_uint done; unsigned failed; uint64_t first, next, max_ns; };
+struct header {
+  atomic_uint done;
+  unsigned failed;
+  uint64_t first, next, max_ns;
+};
 static struct header *head;
 static float *samples;
-static uint64_t now(void){
- struct timespec t;
- clock_gettime(CLOCK_MONOTONIC,&t);
- return t.tv_sec*1000000000ull+t.tv_nsec;
+static uint64_t now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000000000ull + t.tv_nsec;
 }
-static void process(void *data, struct spa_io_position *p){
- uint64_t t=now();
- unsigned k=atomic_load(&head->done);
- if(k>=capacity) return;
- uint64_t at=p->clock.position;
- if(!k) head->first=at;
- if(p->clock.duration!=n || p->clock.rate.denom!=48000 || p->clock.rate.num!=1 || (k && at!=head->next)){
-   head->failed=1;
-   return;
- }
- head->next=at+n;
- for(unsigned ch=0;ch<channels;ch++){
-    struct pw_buffer *b=pw_filter_dequeue_buffer(ports[ch]);
-    if(!b){ head->failed=2; continue; }
-    struct spa_data *d=b->buffer->datas;
-    struct spa_chunk *c=d->chunk;
-    unsigned offset=source?0:c->offset;
-    assert(b->buffer->n_datas==1 && d->data && offset<=d->maxsize && n*4<=d->maxsize-offset);
-    float *plane=samples+(k*channels+ch)*n;
-    if(source){
-      for(unsigned i=0;i<n;i++){
-        unsigned h=(unsigned)(at+i)*2654435761u+ch*2246822519u;
-        plane[i]=voice?speech[(k*n+i)%length]:(at+i)%4096==0?1.f:((int)((h^(h>>16))&1023)-512)/4096.f;
-      }
-      memcpy(d->data,plane,n*4);
-      *c=(struct spa_chunk){.size=n*4,.stride=4};
-    }else{
-      assert(c->size>=n*4 && (!c->stride || c->stride==4) && !(c->flags & SPA_CHUNK_FLAG_CORRUPTED));
-      if(c->flags&SPA_CHUNK_FLAG_EMPTY)memset(plane,0,n*4);
-      else memcpy(plane,(char*)d->data+offset,n*4);
+static void process(void *data, struct spa_io_position *p) {
+  uint64_t t = now();
+  unsigned k = atomic_load(&head->done);
+  if (k >= capacity)
+    return;
+  uint64_t at = p->clock.position;
+  if (!k)
+    head->first = at;
+  if (p->clock.duration != n || p->clock.rate.denom != 48000 ||
+      p->clock.rate.num != 1 || (k && at != head->next)) {
+    if (!head->failed)
+      head->failed = p->clock.duration != n ? 4
+                     : p->clock.rate.denom != 48000 || p->clock.rate.num != 1
+                         ? 5
+                         : 1;
+    return;
+  }
+  head->next = at + n;
+  for (unsigned ch = 0; ch < channels; ch++) {
+    struct pw_buffer *b = pw_filter_dequeue_buffer(ports[ch]);
+    if (!b) {
+      head->failed = 2;
+      continue;
     }
-    if(pw_filter_queue_buffer(ports[ch],b)<0)head->failed=3;
- }
- uint64_t dt=now()-t;
- if(dt>head->max_ns)head->max_ns=dt;
- atomic_store(&head->done,k+1);
+    struct spa_data *d = b->buffer->datas;
+    struct spa_chunk *c = d->chunk;
+    unsigned offset = source ? 0 : c->offset;
+    assert(b->buffer->n_datas == 1 && d->data && offset <= d->maxsize &&
+           n * 4 <= d->maxsize - offset);
+    float *plane = samples + (k * channels + ch) * n;
+    if (source) {
+      for (unsigned i = 0; i < n; i++) {
+        unsigned h = (unsigned)(at + i) * 2654435761u + ch * 2246822519u;
+        plane[i] = voice ? speech[(k * n + i) % length]
+                   : (at + i) % 4096 == 0
+                       ? 1.f
+                       : ((int)((h ^ (h >> 16)) & 1023) - 512) / 4096.f;
+      }
+      memcpy(d->data, plane, n * 4);
+      *c = (struct spa_chunk){.size = n * 4, .stride = 4};
+    } else {
+      assert(c->size >= n * 4 && (!c->stride || c->stride == 4) &&
+             !(c->flags & SPA_CHUNK_FLAG_CORRUPTED));
+      if (c->flags & SPA_CHUNK_FLAG_EMPTY)
+        memset(plane, 0, n * 4);
+      else
+        memcpy(plane, (char *)d->data + offset, n * 4);
+    }
+    if (pw_filter_queue_buffer(ports[ch], b) < 0)
+      head->failed = 3;
+  }
+  uint64_t dt = now() - t;
+  if (dt > head->max_ns)
+    head->max_ns = dt;
+  atomic_store(&head->done, k + 1);
 }
-static const struct pw_filter_events events={PW_VERSION_FILTER_EVENTS,.process=process};
-int main(int argc,char **argv){
- assert(argc==8);
- char *root=getenv("XDG_RUNTIME_DIR");
- assert(root && !strncmp(root,"/tmp/shoal-",11) && !strcmp(root,getenv("PIPEWIRE_CONFIG_DIR")));
- struct sockaddr_un addr={.sun_family=AF_UNIX};
- assert(snprintf(addr.sun_path,sizeof addr.sun_path,"%s/shoal-m0",root)<sizeof addr.sun_path);
- int fd=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);
- assert(!connect(fd,(struct sockaddr*)&addr,sizeof addr));
- struct ucred cred;
- socklen_t size=sizeof cred;
- assert(!getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&size) && cred.uid==geteuid() && cred.pid==atoi(argv[1]));
- source=atoi(argv[2]);n=atoi(argv[3]);channels=atoi(argv[4]);capacity=atoi(argv[5]);voice=atoi(argv[6]);
- assert(n && n<=2048 && channels && channels<=16 && capacity && (uint64_t)n*channels*capacity<=16000000);
- if(source&&voice){
-    FILE *f=fopen("target/d5/input.f32","rb");assert(f);
-    length=fread(speech,4,480000,f);assert(length);fclose(f);
- }
- assert(!strchr(argv[7],'/'));
- int dir=open(root,O_DIRECTORY|O_RDONLY);
- int file=openat(dir,argv[7],O_CREAT|O_RDWR|O_EXCL,0600);
- size_t bytes=sizeof *head+n*channels*capacity*4;
- assert(file>=0 && !ftruncate(file,bytes));
- head=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,file,0);
- assert(head!=MAP_FAILED);
- memset(head,0,bytes);
- samples=(float*)(head+1);
- pw_init(NULL,NULL);
- struct pw_main_loop *loop=pw_main_loop_new(NULL);
- struct pw_context *ctx=pw_context_new(pw_main_loop_get_loop(loop),NULL,0);
- struct pw_core *core=pw_context_connect_fd(ctx,fd,NULL,0);assert(core);
- struct pw_filter *f=pw_filter_new(core,argv[7],pw_properties_new("node.name",argv[7],"node.autoconnect","false","media.class","Filter","node.want-driver","true",NULL));
- struct spa_hook hook;
- pw_filter_add_listener(f,&hook,&events,NULL);
- for(unsigned i=0;i<channels;i++){
-    char key[24];snprintf(key,sizeof key,"lane-%u",i);
-    ports[i]=pw_filter_add_port(f,source?PW_DIRECTION_OUTPUT:PW_DIRECTION_INPUT,PW_FILTER_PORT_FLAG_MAP_BUFFERS,1,pw_properties_new("format.dsp","32 bit float mono audio","port.name",key,NULL),NULL,0);
+static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS,
+                                               .process = process};
+int main(int argc, char **argv) {
+  assert(argc == 8);
+  char *root = getenv("XDG_RUNTIME_DIR");
+  assert(root && !strncmp(root, "/tmp/shoal-", 11) &&
+         !strcmp(root, getenv("PIPEWIRE_CONFIG_DIR")));
+  struct sockaddr_un addr = {.sun_family = AF_UNIX};
+  assert(snprintf(addr.sun_path, sizeof addr.sun_path, "%s/shoal-m0", root) <
+         sizeof addr.sun_path);
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  assert(!connect(fd, (struct sockaddr *)&addr, sizeof addr));
+  struct ucred cred;
+  socklen_t size = sizeof cred;
+  assert(!getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &size) &&
+         cred.uid == geteuid() && cred.pid == atoi(argv[1]));
+  source = atoi(argv[2]);
+  n = atoi(argv[3]);
+  channels = atoi(argv[4]);
+  capacity = atoi(argv[5]);
+  voice = atoi(argv[6]);
+  assert(n && n <= 2048 && channels && channels <= 16 && capacity &&
+         (uint64_t)n * channels * capacity <= 16000000);
+  if (source && voice) {
+    FILE *f = fopen("target/d5/input.f32", "rb");
+    assert(f);
+    length = fread(speech, 4, 480000, f);
+    assert(length);
+    fclose(f);
+  }
+  assert(!strchr(argv[7], '/'));
+  int dir = open(root, O_DIRECTORY | O_RDONLY);
+  int file = openat(dir, argv[7], O_CREAT | O_RDWR | O_EXCL, 0600);
+  size_t bytes = sizeof *head + n * channels * capacity * 4;
+  assert(file >= 0 && !ftruncate(file, bytes));
+  head = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+  assert(head != MAP_FAILED);
+  memset(head, 0, bytes);
+  samples = (float *)(head + 1);
+  pw_init(NULL, NULL);
+  struct pw_main_loop *loop = pw_main_loop_new(NULL);
+  struct pw_context *ctx = pw_context_new(pw_main_loop_get_loop(loop), NULL, 0);
+  struct pw_core *core = pw_context_connect_fd(ctx, fd, NULL, 0);
+  assert(core);
+  struct pw_filter *f =
+      pw_filter_new(core, argv[7],
+                    pw_properties_new("node.name", argv[7], "node.autoconnect",
+                                      "false", "media.class", "Filter",
+                                      "node.want-driver", "true", NULL));
+  struct spa_hook hook;
+  pw_filter_add_listener(f, &hook, &events, NULL);
+  for (unsigned i = 0; i < channels; i++) {
+    char key[24];
+    snprintf(key, sizeof key, "lane-%u", i);
+    ports[i] = pw_filter_add_port(
+        f, source ? PW_DIRECTION_OUTPUT : PW_DIRECTION_INPUT,
+        PW_FILTER_PORT_FLAG_MAP_BUFFERS, 1,
+        pw_properties_new("format.dsp", "32 bit float mono audio", "port.name",
+                          key, NULL),
+        NULL, 0);
     assert(ports[i]);
- }
- assert(!pw_filter_connect(f,PW_FILTER_FLAG_RT_PROCESS,NULL,0));
- pw_main_loop_run(loop);
+  }
+  assert(!pw_filter_connect(f, PW_FILTER_FLAG_RT_PROCESS, NULL, 0));
+  pw_main_loop_run(loop);
 }

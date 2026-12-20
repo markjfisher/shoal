@@ -209,6 +209,12 @@ impl Manager {
                     v["racks"][id.to_string()] = r.frame.clone();
                 }
             }
+            #[cfg(feature = "private-d5")]
+            if let Some(s) = &self.muted
+                && s.diagnostic
+            {
+                s.levels(&mut v, self.sequence);
+            }
             let bytes = ipc::frame(&v);
             st.subscribers
                 .retain(|s| s.client.strong_count() > 0 && s.queue.try_send(bytes.clone()).is_ok());

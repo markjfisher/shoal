@@ -19,7 +19,10 @@ static atomic_bool fault;
 static char nonce[37];
 #ifdef SHOAL_QA
 static atomic_bool stall;
-static void inject(int sig) { (void)sig; atomic_store(&stall, true); }
+static void inject(int sig) {
+  (void)sig;
+  atomic_store(&stall, true);
+}
 #endif
 
 #ifdef SHOAL_PRIVATE_D5
@@ -68,10 +71,15 @@ static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS,
                                                .process = process};
 
 static void heartbeat(void *data, uint64_t expirations) {
-  (void)data; (void)expirations;
+  (void)data;
+  (void)expirations;
 #ifdef SHOAL_PRIVATE_D5
-  if (!d5_poll(&state, count[0], count[1])) _exit(8);
-  atomic_store(&audio,state.audio);
+  unsigned code = atomic_load(&reason);
+  if (code)
+    _exit(code);
+  if (!d5_poll(handles, count[0], count[1]))
+    _exit(8);
+  atomic_store(&audio, handles->audio);
 #endif
   if (atomic_load(&fault) ||
       pw_filter_get_state(filter, NULL) == PW_FILTER_STATE_ERROR)
@@ -87,9 +95,18 @@ static void heartbeat(void *data, uint64_t expirations) {
   if (send(0, reply, sizeof reply, MSG_DONTWAIT | MSG_NOSIGNAL) != sizeof reply)
     _exit(6);
 }
-static void stop(void *data, int fd, uint32_t mask) { (void)data; (void)fd; (void)mask; pw_main_loop_quit(loop); }
+static void stop(void *data, int fd, uint32_t mask) {
+  (void)data;
+  (void)fd;
+  (void)mask;
+  pw_main_loop_quit(loop);
+}
 
+#ifdef SHOAL_PRIVATE_D5
+int d5_worker(int argc, char **argv, void *state) {
+#else
 int main(int argc, char **argv) {
+#endif
   if (argc < 12 || (argc - 6) % 3 || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
       getppid() != atoi(argv[1]) || getppid() == 1)
     return 2;
@@ -123,6 +140,9 @@ int main(int argc, char **argv) {
   }
   if (getenv("SHOAL_EARLY_EXIT"))
     return 7;
+#endif
+#ifdef SHOAL_PRIVATE_D5
+  handles = state;
 #endif
   pw_init(NULL, NULL);
   loop = pw_main_loop_new(NULL);
@@ -172,9 +192,6 @@ int main(int argc, char **argv) {
   pw_main_loop_run(loop);
   pw_filter_set_active(filter, false);
   pw_filter_destroy(filter);
-#ifdef SHOAL_PRIVATE_D5
-  d5_finish(state);
-#endif
   pw_core_disconnect(core);
   pw_context_destroy(context);
   pw_main_loop_destroy(loop);

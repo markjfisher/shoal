@@ -45,12 +45,28 @@ impl Supervisor {
         self.diagnostic = true;
         Ok(())
     }
+    pub(in crate::service::manager) fn levels(&self, v: &mut Value, stamp: u64) {
+        for (id, w) in &self.workers {
+            let Some(l) = &w.native else { continue };
+            if l.last.is_none_or(|(s, _, _)| s != stamp)
+                || l.feedback["applied"] != l.sent
+                || l.feedback["samples"] == 0
+                || !w.running
+            {
+                continue;
+            }
+            let mut frame = l.feedback.clone();
+            frame["frames"] = frame["samples"].clone();
+            v["racks"][id.to_string()] = json!({"stamp":stamp,"report":frame});
+        }
+    }
     pub(in crate::service::manager) fn player(&self, id: Id) -> bool {
         self.diagnostic && self.workers.contains_key(&id)
     }
 }
 pub(super) struct Link {
     io: Channel,
+    plan: Option<Job>,
     pub(super) sent: u64,
     pub(super) feedback: Value,
     last: Option<(u64, u64, u64)>,
@@ -63,6 +79,7 @@ impl Link {
             .stderr(Stdio::from(OwnedFd::from(child)));
         Ok(Self {
             io: Channel::new(parent)?,
+            plan: None,
             sent: 0,
             feedback: Value::Null,
             last: None,
@@ -81,7 +98,16 @@ impl Link {
             let Some(msg) = self.io.receive::<Value>()? else {
                 break;
             };
-            if msg["source"] != "private-native"
+            let monotone = |key: &str| {
+                msg[key]
+                    .as_u64()
+                    .is_some_and(|v| v >= self.feedback[key].as_u64().unwrap_or_default())
+            };
+            if !monotone("received")
+                || !monotone("applied")
+                || !monotone("samples")
+                || msg["applied"].as_u64() > msg["received"].as_u64()
+                || msg["source"] != "private-native"
                 || msg["generation"] != generation
                 || msg["received"].as_u64().is_none_or(|s| s > self.sent)
                 || msg["applied"].as_u64().is_none_or(|s| s > self.sent)
@@ -104,11 +130,24 @@ impl Manager {
             return Ok(());
         };
         for id in sup.workers.keys() {
-            let find = |s: &Session| s.chains.iter().flatten().find(|c| c.rack == *id).cloned();
-            match (find(&self.editor.base),find(draft)){
-                (None,None)=>(),
-                (Some(a),Some(b)) if a.network.is_some()==b.network.is_some() &&compatible(&a.processors,&b.processors)=>(),
-                _=>return Err("Stop this diagnostic rack before changing plugin instances, mappings or saved state".into())
+            let old = self
+                .editor
+                .base
+                .chains
+                .iter()
+                .flatten()
+                .find(|c| c.rack == *id);
+            let new = draft.chains.iter().flatten().find(|c| c.rack == *id);
+            let supported = match (old, new) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.network.is_some() == b.network.is_some()
+                        && compatible(&a.processors, &b.processors)
+                }
+                _ => false,
+            };
+            if !supported {
+                return Err("Stop this diagnostic rack before changing plugin instances, mappings or saved state".into());
             }
         }
         Ok(())
@@ -123,20 +162,21 @@ impl Manager {
         }
         let base = &self.editor.base;
         let graph = self.view.graph.as_deref();
-        let safe = self.fault.is_none()
-            && self.active
-            && self.live()
-            && graph.is_some_and(|g| {
-                session::resolve::rack_feedback(base, g, &self.proofs_for_check().index(base, g))
-                    .is_empty()
-            });
+        let safe = self.fault.is_none() && self.active && self.live() && graph.is_some();
+        let risks = graph
+            .map(|g| {
+                let edges =
+                    session::resolve::rack_edges(base, g, &self.proofs_for_check().index(base, g));
+                session::racks::feedback_racks(base, &edges)
+            })
+            .unwrap_or_default();
         let sup = self.muted.as_mut().unwrap();
         let st = self.studio.as_ref().unwrap();
         sup.workers.retain(|id, w| {
-            let result = if !safe {
+            let result = if !safe || risks.iter().any(|(rack, _)| rack == id) {
                 Err("Unsafe topology or lost authority".to_string())
             } else {
-                w.dispatch(base, graph.unwrap(), st, self.sequence)
+                w.dispatch(*id, base, graph.unwrap(), st, self.sequence)
             };
             if let Err(e) = result {
                 self.dirty = true;
@@ -148,7 +188,14 @@ impl Manager {
     }
 }
 impl Worker {
-    fn dispatch(&mut self, s: &Session, g: &Graph, studio: &Studio, sequence: u64) -> Result<()> {
+    fn dispatch(
+        &mut self,
+        id: Id,
+        s: &Session,
+        g: &Graph,
+        studio: &Studio,
+        sequence: u64,
+    ) -> Result<()> {
         let Some(b) = self.binding.as_ref() else {
             return Ok(());
         };
@@ -156,15 +203,10 @@ impl Worker {
         if link.sent > 0 && link.feedback["received"] != link.sent {
             return Ok(());
         }
-        let id = s
-            .racks
-            .iter()
-            .flatten()
-            .find(|d| name(&s.uuid, d.plan.id) == self.name)
-            .unwrap()
-            .plan
-            .id;
         let d = s.racks.iter().flatten().find(|d| d.plan.id == id).unwrap();
+        if link.last.is_some_and(|(stamp, _, _)| stamp == sequence) {
+            return Ok(());
+        }
         let mut inputs = 0;
         let mut outputs = 0;
         for (i, (_, t, _)) in b.ports.iter().enumerate() {
@@ -177,9 +219,7 @@ impl Worker {
             }
         }
         let key = (sequence, inputs, outputs);
-        if link.last == Some(key) {
-            return Ok(());
-        }
+
         let mut job = Job {
             generation: self.generation,
             plan: d.plan.clone(),
@@ -198,6 +238,33 @@ impl Worker {
         if let Some(c) = s.chains.iter().flatten().find(|c| c.rack == id) {
             studio.prepare_native(c, &mut job)?;
         }
+        let previous = link.plan.as_ref();
+        if let Some(old) = previous {
+            let mixer = old.plan != job.plan;
+            let graph = old.network != job.network || old.processors != job.processors;
+            if old.paths != job.paths {
+                return Err("Plugin location changed · restart required".into());
+            }
+            if !mixer
+                && !graph
+                && link
+                    .last
+                    .is_some_and(|(_, i, o)| (i, o) == (inputs, outputs))
+            {
+                link.last = Some(key);
+                return Ok(());
+            }
+            // Never combine two independent publications into one acknowledgement.
+            if mixer && graph {
+                return Err(
+                    "Concurrent mixer and graph changes · explicit restart required".into(),
+                );
+            }
+            if (mixer || graph) && link.feedback["applied"] != link.sent && self.running {
+                return Ok(());
+            }
+        }
+        link.plan = Some(job.clone());
         link.sent += 1;
         link.io.send(&Request {
             job,

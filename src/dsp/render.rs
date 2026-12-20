@@ -140,8 +140,9 @@ pub struct Renderer {
 }
 impl Renderer {
     #[cfg(feature = "private-d5")]
-    pub fn applied(&self) -> u64 {
-        self.shared.applied.load(Acquire)
+    pub fn diagnostic_sequence(&self) -> Option<u64> {
+        (self.shared.invalid_outputs.load(Acquire) == 0 && !self.shared.stop.load(Acquire))
+            .then(|| self.shared.applied.load(Acquire))
     }
 
     pub(super) fn new(
