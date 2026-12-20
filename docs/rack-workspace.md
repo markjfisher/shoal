@@ -37,6 +37,6 @@ scripts/start-fixture --rack-studio --import-session tests/m3/sessions/studio.js
 
 Stay in view mode. Open **Matrix**. Select **Gain 1** and **Mix 2**. The intermediate mix takes the gain stage at −0.5 and Aux A at +0.25 in that order. Select the Main mix output to see its own saved sum. The two AUX0 ports remain independent. Try Ctrl++ to increase interface scale.
 
-Press Enter in the terminal to open another window. You can enable editing and activate in one window while the other follows Matrix. A reviewed stop should leave the viewer on the saved plan with a stopped worker. Explicit restart should update the worker status. The controls in this checkpoint are for inspection. No parameter, bypass or map editing is enabled.
+Press Enter in the terminal to open another window. You can enable editing and activate in one window while the other follows Matrix. A reviewed stop should leave the viewer on the saved plan with a stopped worker. Explicit restart should update the worker status. D3a covered inspection. Continue with [D3b parameter editing](rack-parameters.md) to try saved and temporary targets. Map editing remains deferred.
 
 Close the windows and type `quit` when finished. [Evidence and screenshots](reports/M3-D3a.md)

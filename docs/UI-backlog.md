@@ -22,3 +22,7 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 | Connection status | Make the live owner and the presence or absence of saved routing intent readily discoverable. Include external matches satisfying saved routes and protected links. |
 | Saved routing panel | Review presentation, grouping, terminology and action labels for preview, active management, edit access, paused, missing and divergent routes. Check that the effects of Resume, Forget and disconnect are clear. |
 | Rack UI | Show friendly port labels and allow editable display names without changing durable endpoint keys. Keep the full machine identifiers visible in the inspector, including when canvas labels are clipped. |
+
+## Active studio workflow · D3a acceptance
+
+Review routine rack creation, configuration and operation from the perspective of working directly with audio components. Compare the steps in an already active, authorised studio with importing a session, restoring saved routes and recovering a failed worker. Keep explicit authority, activation review, identity checks, safety inhibition and recovery decisions wherever needed. Identify repeated lifecycle steps and service terminology that can be removed from ordinary interaction without hiding faults or granting permission. This is a future UX review. D3b leaves the lifecycle unchanged.

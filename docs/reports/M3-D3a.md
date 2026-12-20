@@ -2,7 +2,7 @@
 
 20 December 2026 · [Approved checks](../milestones/M3-D3.md#d3a--create-and-open--r0103-r06-r09) · [Owner walkthrough](../rack-workspace.md) · [Wayland transcript](M3-D3a/wayland.txt)
 
-**D3a graphical checks passed. Hyprland owner review pending.** Processing is read-only. All rack workers remain forcibly muted. Live continuity remains failed.
+**D3a graphical checks passed. D3a accepted by owner.** Processing was read-only at this checkpoint. All rack workers remain forcibly muted. Live continuity remains failed.
 
 [![Matrix showing its saved plan and selected built-in sum](M3-D3a/stage.png)](M3-D3a/stage.png)
 

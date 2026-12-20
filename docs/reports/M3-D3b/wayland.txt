@@ -1,0 +1,42 @@
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+apply_boundary Started 3 muted children · inspect binding status
+trim 2.462 12 [152] None None [1.25, -1147.75, -878.5]
+draft 2.881 12 [152] None None [1.25, -1147.75, -878.5]
+temporary Temporary target accepted
+viewer 2.652 13 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+held 3.521 13 [152] None None [1.25, -1147.75, -878.5]
+cancel_target Temporary target cancelled
+save_target Target saved · audio application unavailable
+saved 4.149 15 [152] None None [1.25, -1147.75, -878.5]
+save_target Target saved · audio application unavailable
+save_target Target saved · audio application unavailable
+bypass 5.836 17 [152] None None [1.25, -1147.75, -878.5]
+save_target Target saved · audio application unavailable
+temporary Temporary target accepted
+save_target Target saved · audio application unavailable
+save_target Target saved · audio application unavailable
+stage 7.714 21 [152] None None [1.25, -1147.75, -878.5]
+save_target Target saved · audio application unavailable
+save_target Target saved · audio application unavailable
+save_target Target saved · audio application unavailable
+PASS GUI all kinds, slider, Enter, default, dry review, backups, cancel, navigation, layout
+temporary Temporary target accepted
+scene 22 87 16 [1.25, -1147.75, -878.5] [1454.0, 856.0]
+PASS GUI kill, reopen view-only
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+conflict 1.98 11 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+PASS exactly one competing commit [3, 0]
+PASS 100 CLI commits, 200 GUI observations and 100 disk comparisons, revisions 8 107 seconds 5.97
+PASS stopped save, read-only, foreign ID, invalid range/type, non-finite, stale, excess batch
+PASS 256 adjusted, 255 superseded, competing lease refused, kill, expiry seconds 30.007
+C4 route restoration revisions 7 11
+PASS stop priority and generation retirement
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+save_target Target saved · audio application unavailable
+temporary Temporary target accepted
+PASS GUI stopped save, keep editing and disconnect on discard
+PASS four held, fifth refused, stop at saturation and no writes
+PASS stale review and dry monitor cycle refused, both external links preserved
+PASS private save failure and frozen writes
