@@ -10,42 +10,51 @@ pub(super) fn matrix(
 ) {
     ui.heading("Ordered sends");
     ui.label("Zero keeps the connection. Unequal or unknown path latency can cause phase cancellation. No compensation.");
-    ScrollArea::vertical().show(ui, |ui| {
-        for (i, e) in g.cables.iter().enumerate() {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(
+    ScrollArea::both().show(ui, |ui| {
+        Grid::new(("sends", g.id))
+            .min_row_height(34.)
+            .show(ui, |ui| {
+                for (i, e) in g.cables.iter().enumerate() {
+                    let path = ui.selectable_label(
                         v.wire == Some(i),
-                        format!("{}   →   {}", title(g, e.from, true), title(g, e.to, false)),
-                    )
-                    .clicked()
-                {
-                    v.wire = Some(i);
-                    v.chosen.clear();
-                }
-                weight(ui, i, e.weight, edit, a, p);
-                let value = info[&(g.id, e.from)];
-                let mismatch = g.cables.iter().any(|other| {
-                    other.to == e.to
-                        && other.from != e.from
-                        && (value.is_none() || info[&(g.id, other.from)] != value)
-                });
-                let note = value.map_or_else(|| "unknown".into(), |x| format!("{x:.2} frames"));
-                ui.colored_label(
-                    if mismatch { GOLD } else { DIM },
-                    format!(
-                        "Reported latency   {note}{}",
-                        if mismatch { "   ·   Check paths" } else { "" }
-                    ),
-                );
-                if g.node(e.from.0).is_some() && ui.button("Select source").clicked() {
-                    v.select(e.from.0)
-                }
-                if ui.add_enabled(edit, Button::new("Disconnect")).clicked() {
-                    *a = Some(Action::Cut(i))
+                        format!(
+                            "{}   to   {}",
+                            title(g, e.from, true),
+                            title(g, e.to, false)
+                        ),
+                    );
+                    if p.clicked(path, &format!("send_path{i}")) {
+                        v.wire = Some(i);
+                        v.chosen.clear();
+                    }
+                    weight(ui, i, e.weight, edit, a, p);
+                    let value = info[&(g.id, e.from)];
+                    let mismatch = g.cables.iter().any(|other| {
+                        other.to == e.to
+                            && other.from != e.from
+                            && (value.is_none() || info[&(g.id, other.from)] != value)
+                    });
+                    let note = value.map_or_else(|| "unknown".into(), |x| format!("{x:.2} frames"));
+                    ui.colored_label(
+                        if mismatch { GOLD } else { DIM },
+                        format!(
+                            "Reported latency   {note}{}",
+                            if mismatch { "   ·   Check paths" } else { "" }
+                        ),
+                    );
+                    if g.node(e.from.0).is_some() {
+                        if ui.button("Select source").clicked() {
+                            v.select(e.from.0)
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                    if click(ui, p, edit, "Disconnect", &format!("send_disconnect{i}")) {
+                        *a = Some(Action::Cut(i))
+                    }
+                    ui.end_row();
                 }
             });
-        }
     });
 }
 

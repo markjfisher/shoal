@@ -153,16 +153,24 @@ impl Editor {
                     port.channel = (n == 2).then(|| if i == 0 { "FL" } else { "FR" }.into())
                 }
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(i > 0, Button::new("↑")).clicked() {
+                    if ui
+                        .add_enabled(i > 0, Button::new("Up"))
+                        .on_hover_text("Move this port up")
+                        .clicked()
+                    {
                         up = Some(i)
                     }
-                    ui.add(TextEdit::singleline(&mut port.label).desired_width(140.));
+                    let channel = 100.;
+                    let label =
+                        (ui.available_width() - channel - ui.spacing().item_spacing.x - 20.)
+                            .max(60.);
+                    ui.add(TextEdit::singleline(&mut port.label).desired_width(label));
                     let mut s = port.channel.clone().unwrap_or_default();
                     if ui
                         .add(
                             TextEdit::singleline(&mut s)
                                 .hint_text("Channel")
-                                .desired_width(76.),
+                                .desired_width(channel),
                         )
                         .changed()
                     {
@@ -178,7 +186,7 @@ impl Editor {
         for e in &g.cables {
             if e.to.0 == b.id || e.from.0 == b.id {
                 ui.label(format!(
-                    "{} → {}",
+                    "{} to {}",
                     title(g, e.from, true),
                     title(g, e.to, false)
                 ));
@@ -187,7 +195,7 @@ impl Editor {
         if click(ui, p, edit, "Apply ports", "apply_ports") {
             *a = Some(Action::Boundary(Box::new(self.boundary.take().unwrap())))
         }
-        if ui.button("Cancel").clicked() {
+        if click(ui, p, true, "Cancel", "cancel_ports") {
             self.boundary = None
         }
     }

@@ -826,10 +826,8 @@ fn simple(ui: &mut Ui, n: &Node, edit: bool, action: &mut Option<Action>, p: &mu
     }
 }
 fn weight(ui: &mut Ui, i: usize, x: f32, edit: bool, a: &mut Option<Action>, p: &mut Patchbay) {
-    ui.horizontal(|ui| {
-        ui.label("Send  ×");
-        if let Some(y) = number(ui, p, &format!("weight{i}"), x, edit) {
-            *a = Some(Action::Weight(i, y))
-        }
-    });
+    ui.label("Send  ×");
+    if let Some(y) = number(ui, p, &format!("weight{i}"), x, edit) {
+        *a = Some(Action::Weight(i, y))
+    }
 }

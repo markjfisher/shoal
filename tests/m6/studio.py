@@ -152,7 +152,15 @@ def check(stack, old=False):
     number("weight0", 0.75)
     number("weight5", 0.25)
     d.shot("sends")
+    buttons = d.view["buttons"]
+    for i in range(6):
+        ys = [buttons[f"{key}{i}"][1] for key in ("send_path", "weight", "send_disconnect")]
+        assert max(ys) - min(ys) <= 1, (i, ys)
+        assert buttons[f"weight{i}"][0] == buttons["weight0"][0]
     d.button("sends")
+    d.button("child_add")
+    d.shot("ports")
+    d.button("cancel_ports")
     d.button("node3")
     for key in ["add", "unadd"]:
         d.pointer(key, d.view["buttons"]["node4"])

@@ -68,7 +68,7 @@ impl Editor {
             for e in &g.cables {
                 if view.chosen.contains(&e.from.0) || view.chosen.contains(&e.to.0) {
                     ui.label(format!(
-                        "{} → {} × {}",
+                        "{} to {} × {}",
                         title(g, e.from, true),
                         title(g, e.to, false),
                         e.weight
@@ -102,7 +102,7 @@ impl Editor {
                 title(g, e.from, true),
                 title(g, e.to, false)
             ));
-            weight(ui, i, e.weight, edit, action, p);
+            ui.horizontal(|ui| weight(ui, i, e.weight, edit, action, p));
             if click(ui, p, edit, "Disconnect", "cut") {
                 *action = Some(Action::Cut(i))
             }
@@ -192,7 +192,7 @@ impl Editor {
                 && let Some(e) = g.cables.get(i)
             {
                 ui.label(format!(
-                    "Replace {} → {} with {} → {} at × {}",
+                    "Replace {} to {} with {} to {} at × {}",
                     title(g, e.from, true),
                     title(g, e.to, false),
                     title(g, a, true),
