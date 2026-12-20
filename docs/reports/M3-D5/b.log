@@ -1,0 +1,27 @@
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 1.19s
+Evidence in target/m3b/run-zHrCpr
+Running boundaries
+Running faults
+Running ownership
+Running latency
+Running direct-1024
+Running local-1024
+Running child-1024
+Running direct-256
+Running local-256
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m3/signals.py", line 52, in <module>
+    streams(int(sys.argv[1]), float(sys.argv[2]), sys.argv[3])
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/signals.py", line 48, in streams
+    clean(r, 48000, n, seconds)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/lab.py", line 208, in clean
+    assert not any(
+           ^^^^^^^^
+        row[k] for k in ["bad", "missing", "gaps", "changes", "late", "faults"]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ), row["id"]
+    ^
+AssertionError: 1

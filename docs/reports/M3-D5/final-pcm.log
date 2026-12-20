@@ -1,0 +1,24 @@
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `release` profile [optimized] target(s) in 2.05s
+     Running unittests src/ladspa/main.rs (target/release/deps/shoal_ladspa-1146984fe4ce2934)
+
+running 2 tests
+
+thread 'offline_blocks' (2265516) panicked at src/ladspa/main.rs:273:13:
+assertion `left == right` failed
+  left: Stats { allocations: 1, deallocations: 0, reallocations: 0, bytes_allocated: 20, bytes_deallocated: 0, bytes_reallocated: 0 }
+ right: Stats { allocations: 0, deallocations: 0, reallocations: 0, bytes_allocated: 0, bytes_deallocated: 0, bytes_reallocated: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test offline_blocks ... FAILED
+n=256 frames=258048 peak=0 {"applied":101,"first":0,"foreign_ns":475561311,"generation":1,"invalid_inputs":0,"late":0,"meters":{"inputs":[{"hold":0.881132960319519,"over_range":false,"peak":0.0,"rms":0.0}],"outputs":[{"hold":1.0014221668243408,"over_range":true,"peak":0.013809355907142162,"rms":0.0026108827258206836}],"window":53},"peak_render_ns":970893,"queue_peak":0,"ramping":false,"received":101,"retired_peak":0,"samples":258048,"source":"private-native","until":258048}
+n=1024 frames=258048 peak=0 {"applied":101,"first":0,"foreign_ns":117030499,"generation":1,"invalid_inputs":0,"late":0,"meters":{"inputs":[{"hold":0.881132960319519,"over_range":false,"peak":0.0,"rms":0.0}],"outputs":[{"hold":2.1480026245117188,"over_range":true,"peak":0.006592421792447567,"rms":0.00045077448742341725}],"window":53},"peak_render_ns":802138,"queue_peak":0,"ramping":false,"received":101,"retired_peak":0,"samples":258048,"source":"private-native","until":258048}
+test native::native_pcm ... ok
+
+failures:
+
+failures:
+    offline_blocks
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+
+error: test failed, to rerun pass `--bin shoal-ladspa`

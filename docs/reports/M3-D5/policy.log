@@ -1,0 +1,16 @@
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+private policy 1 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'master_gain_input'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition service #118 · active Service · #118 · active · Games sink #61 / monitor_FL [FL] #64 to Recorder sink #26 / playback_FL [FL] #30 {118: 204} [('-', 'Link'), ('+', 'Link')]
+private policy 0 links 22 nodes [{'subject': 0, 'key': 'default.audio.sink', 'type': 'Spa:String:JSON', 'value': {'name': 'null_sink'}}, {'subject': 0, 'key': 'default.audio.source', 'type': 'Spa:String:JSON', 'value': {'name': 'capture'}}]
+policy transition Uncertain link loss across observation gap · review Service · #125 · active · Games sink #26 / monitor_FL [FL] #29 to Recorder sink #61 / playback_FL [FL] #62 {} [('-', 'Link')]
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 760, in <module>
+    globals()[case[3:]](f)
+    ~~~~~~~~~~~~~~~~~~~^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 283, in cycles
+    assert f.route(current)["state"] == "satisfied" and f.wp_events == [
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+    ]
+    ^
+AssertionError

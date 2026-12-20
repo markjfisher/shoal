@@ -1,0 +1,18 @@
+PCM ae81dc8fc5a81a028eac7d6a5c6141cc14e00a90c61aece7a315b9e154b33737
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 400984 5058 787
+[50, 0, 0.7] max error 0.0 latency 0.0
+lag 1536
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 404884 4954 754
+[0, 0, 0.7] max error 0.0 latency 0.0
+lag 1536
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 413721 5081 942
+[50, 0, 0] max error 0.0 latency 0.0
+lag 1536
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 404150 5090 906
+[50, 10, 0.7] max error 0.0 latency 0.0
+lag 3393
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 408299 7819 1051
+isolated 0 0.0
+frames 354395 foreign run / Rust wrapper+matrix / peak block us 412284 7876 930
+isolated 1 0.0
+PASS mixed PCM

@@ -1,0 +1,15 @@
+# M8 · Carla replacement inventory
+
+Preparation only. [Owner requirements](../PROJECT.md#replacement-acceptance-scenario-cross-milestone) and the [17 December discovery snapshot](discovery.md#observed-edge-inventory) have different evidential weight. No new desktop inventory, routing, hardware test or cutover. This is not an importable routing plan.
+
+| Path | What to reproduce privately | Before authorising migration |
+| --- | --- | --- |
+| Voice | One distinct mono signal through gain, suppression and gain. Measure both channels at both `mic_sink` and `discord_mic_sink`. Require the same wet content where duplication is intended. | Confirm Clarett socket corresponding to AUX0, mono expansion, gain law and exact destinations. D5 attempted FL only and failed. |
+| Line | Exercise two independent channels with different markers. Discovery saw AUX1/2 through Line 4-5 Gain to `games_sink`. | Confirm physical inputs, order and gains. AUX labels alone are insufficient. |
+| Desktop | Six independent stereo monitor pairs from games, music, desktop, Discord, Slack and Chrome summed into `master_sink`. Check each contribution and silence the others one at a time. | Confirm whether both observed game sends to Null and Games are desired and who owns application links. |
+| Master | Keep the external `master_gain_input` and `master_gain_output` filter intact. Compare downstream gain and Clarett AUX0/1 separately. | Distinguish the existing system filter from Carla's additional Master Gain stage. Avoid double gain. |
+| Voice chat and recording | Check Discord Mic Reduce plus Discord monitor fan-in to discord-fx, monitor to AUX2/3, recorder and transcribe branches, recorder meter. | Confirm monitor mix, feedback boundaries, level settings, compressor and limiter requirements. No direct microphone-to-recorder assumption. |
+
+The owner accepts LADSPA/LV2 equivalents. The saved Carla example used two gain settings of 4 and two host volumes of 1.27. The M5/D5 test gains of 2 and 1.5 exercise processing only. Compare measured levels before translating controls. Verify RNNoise version, property readback and wet behaviour at 48 kHz. The test values 70%, 500 ms and 0 ms map to 0.70, 50 and 0 for the tested LV2 build. Measure actual delay independently of its latency port. Confirm any LoudMax or ZamComp function from the current project before adding dependencies.
+
+**Cutover remains blocked.** Require D5 acceptance and separate permission. Then capture the approved port map, gains, defaults, session, plugin fingerprints, Carla project and `99-custom-sinks.conf` with rollback copies. Compare equivalent loads at the same rate and quantum for sample mapping, latency, CPU, memory, xruns and long-run stability. Rehearse restart, hotplug and GUI loss first. A rollback must silence Shoal, retire only its owned links and workers, restore the original Carla project, and verify defaults, microphone privacy and recorded levels against the baseline. No unattended activation or package changes are implied.
