@@ -124,7 +124,11 @@ impl Navigation {
         bar.painter().text(
             title.right_center(),
             Align2::RIGHT_CENTER,
-            "Safety mute · silent",
+            if state.diagnostic() {
+                "Private diagnostic"
+            } else {
+                "Safety mute · silent"
+            },
             FontId::proportional(16.),
             GOLD,
         );
@@ -154,6 +158,7 @@ impl Navigation {
         }
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
+            st.refresh_levels(&mut main, state, plan, current);
             main.horizontal(|ui| {
                 if state.data["studio"]["lv2"] == true
                     && patch.clicked(
@@ -212,7 +217,16 @@ impl Navigation {
                     st.modular.graph = true;
                     st.modular.matrix = true
                 }
-                ui.colored_label(MINT, "Test signal   ·   48 kHz   ·   No playback");
+                if state.diagnostic() && worker.fault.is_some() {
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        "Private worker failed · restart required",
+                    );
+                } else if state.diagnostic() && worker.binding.is_some() {
+                    st.native_levels(ui, plan);
+                } else {
+                    ui.colored_label(MINT, "Test signal   ·   48 kHz   ·   No playback");
+                }
             });
             if !st.mixer {
                 st.show(&mut main, &mut inspector, patch, state, plan, current);
@@ -286,7 +300,14 @@ impl Navigation {
                     ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
                 }
                 ui.separator();
-                ui.colored_label(GOLD, "Safety mute enforced");
+                ui.colored_label(
+                    GOLD,
+                    if state.diagnostic() {
+                        "Private processing permitted"
+                    } else {
+                        "Safety mute enforced"
+                    },
+                );
                 if current {
                     ui.label(format!("Worker   /   {}", worker.state));
                     if let Some(fault) = &worker.fault {
@@ -295,7 +316,14 @@ impl Navigation {
                 } else {
                     ui.colored_label(Color32::LIGHT_RED, "Worker status unknown");
                 }
-                ui.colored_label(DIM, "Live applied values and levels unavailable");
+                ui.colored_label(
+                    DIM,
+                    if state.diagnostic() {
+                        "See Processors for confirmed output levels"
+                    } else {
+                        "Live applied values and levels unavailable"
+                    },
+                );
                 ui.collapsing("Rack identity", |ui| {
                     ui.label(id.to_string());
                 });
@@ -473,11 +501,7 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
             } else {
                 "Bypass off"
             });
-            ui.label(if o.mute {
-                "Mute on"
-            } else {
-                "Mute off · safety mute still applies"
-            });
+            ui.label(if o.mute { "Mute on" } else { "Mute off" });
             id
         }
     };

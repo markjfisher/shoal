@@ -567,7 +567,7 @@ impl Navigation {
             ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
             ui.push_id(v.revision,|ui|{
                 if s.racks.is_some(){
-                    ui.colored_label(MINT,if patch.enabled {"Safety mute · routing changes save immediately"}else{"View only · use Racks to enable editing"});
+                    ui.colored_label(MINT,if s.diagnostic(){"Private diagnostic · processing permitted"}else if patch.enabled {"Safety mute · routing changes save immediately"}else{"View only · use Racks to enable editing"});
                 }else if !s.active() {
                     ui.label("Review the routes below. Activation restores enabled routes, including future arrivals.");
                     let activate=ui.add_enabled(ready,Button::new("Activate reviewed routes"));

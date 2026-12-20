@@ -41,7 +41,9 @@ impl Navigation {
         let r = ui
             .selectable_label(
                 self.rack_list || self.rack_detail.is_some(),
-                RichText::new(if s.doc.schema >= 3 {
+                RichText::new(if s.diagnostic() {
+                    format!("Private racks   {bound}/{}", workers.len())
+                } else if s.doc.schema >= 3 {
                     format!("Racks   {}   ·   Offline", workers.len())
                 } else {
                     format!("Racks   {bound}/{}", workers.len())
@@ -77,6 +79,10 @@ impl Navigation {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if state.diagnostic() {
+                        ui.colored_label(GOLD, "Private diagnostic · processing permitted");
+                        return;
+                    }
                     ui.colored_label(GOLD, "Safety mute");
                     ui.colored_label(DIM, "All rack outputs are silent");
                 });
@@ -137,6 +143,8 @@ impl Navigation {
                             "View only. Enable editing in this window to manage racks and routes."
                         } else if defs.is_empty() {
                             "Create a rack to declare its inputs and outputs."
+                        } else if state.diagnostic() {
+                            "Private server only · active racks process their connected inputs."
                         } else if state.doc.schema >= 3 {
                             "Open a rack for offline processing · native audio disabled"
                         } else if state.data["service"] == "active" {

@@ -223,7 +223,7 @@ impl Navigation {
             );
             let status = if !live {
                 "Disconnected"
-            } else if state.doc.schema >= 3 {
+            } else if state.doc.schema >= 3 && !state.diagnostic() {
                 "Offline only"
             } else if w.fault.is_some() {
                 "Failed · inspect"

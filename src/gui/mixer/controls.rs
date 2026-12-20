@@ -434,7 +434,7 @@ impl Editor {
                 target = None;
             }
         }
-        if meta.unit == Unit::Boolean {
+        if meta.unit == Unit::Boolean && !state.diagnostic() {
             ui.colored_label(GOLD, "Safety mute remains enforced.");
         }
         self.buttons(

@@ -103,6 +103,106 @@ impl Panel {
         });
         panel
     }
+    pub(super) fn refresh_levels(&mut self, main: &mut Ui, state: &State, r: &Rack, current: bool) {
+        let rack = r.id;
+        let k = rack.to_string();
+        let s = &state.data["studio"];
+        let native = state
+            .diagnostic()
+            .then(|| {
+                state
+                    .racks
+                    .as_ref()?
+                    .workers
+                    .iter()
+                    .find(|w| w.id == rack && w.binding.is_some())?
+                    .generation
+            })
+            .flatten();
+        let runner = &s["runners"][&k];
+        self.shown = self
+            .slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(at, v)| {
+                current
+                    && at.elapsed() < Duration::from_millis(500)
+                    && v["instance"] == state.data["instance"]
+                    && v["racks"][&k]["stamp"] == state.data["sequence"]
+                    && {
+                        let report = &v["racks"][&k]["report"];
+                        if let Some(generation) = native {
+                            report["generation"] == generation
+                                && report["source"] == "private-native"
+                        } else {
+                            !runner.is_null()
+                                && report["generation"] == runner["generation"]
+                                && report["offline"] == true
+                        }
+                    }
+            })
+            .map(|(_, v)| v["racks"][&k]["report"].clone())
+            .unwrap_or_default();
+        main.ctx().request_repaint_after(Duration::from_millis(250));
+    }
+    pub(super) fn native_levels(&self, ui: &mut Ui, r: &Rack) {
+        let v = &self.shown;
+        if v["source"] != "private-native" || !v["meters"].is_object() {
+            ui.colored_label(GOLD, "Private PipeWire   ·   No current levels");
+            return;
+        }
+        let peak = |x: f64| {
+            if x > 0. {
+                format!("{:.1} dBFS", 20. * x.log10())
+            } else {
+                "Silence".into()
+            }
+        };
+        let highest = v["meters"]["outputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["peak"].as_f64())
+            .fold(0., f64::max);
+        ui.colored_label(
+            MINT,
+            format!(
+                "Private PipeWire   ·   Peak {}{}",
+                peak(highest),
+                if v["ramping"] == true {
+                    "   ·   Ramping"
+                } else {
+                    ""
+                }
+            ),
+        )
+        .on_hover_ui(|ui| {
+            ui.label(format!(
+                "48 kHz   ·   Applied {} at frame {}",
+                v["applied"], v["applied_at"]
+            ));
+            for (side, labels) in [
+                (
+                    "inputs",
+                    r.inputs.iter().map(|p| &p.port.label).collect::<Vec<_>>(),
+                ),
+                ("outputs", r.outputs.iter().map(|p| &p.port.label).collect()),
+            ] {
+                ui.strong(side);
+                for (i, label) in labels.iter().enumerate() {
+                    let m = &v["meters"][side][i];
+                    if let (Some(x), Some(y)) = (m["peak"].as_f64(), m["rms"].as_f64()) {
+                        ui.label(format!(
+                            "{label}   ·   Peak {}   ·   RMS {}",
+                            peak(x),
+                            peak(y)
+                        ));
+                    }
+                }
+            }
+        });
+    }
     pub fn show(
         &mut self,
         main: &mut Ui,
@@ -115,25 +215,8 @@ impl Panel {
         let rack = r.id;
         let k = rack.to_string();
         let s = &state.data["studio"];
-        let runner = &s["runners"][&k];
         let temp = &s["temporary"][&k];
         let ready = current && p.enabled && !p.status.pending;
-        self.shown = self
-            .slot
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(at, v)| {
-                current
-                    && at.elapsed() < Duration::from_millis(500)
-                    && v["instance"] == state.data["instance"]
-                    && v["racks"][&k]["stamp"] == state.data["sequence"]
-                    && v["racks"][&k]["report"]["generation"] == runner["generation"]
-                    && !runner.is_null()
-            })
-            .map(|(_, v)| v["racks"][&k]["report"].clone())
-            .unwrap_or_default();
-        main.ctx().request_repaint_after(Duration::from_millis(250));
         let list = state
             .doc
             .chains
@@ -327,7 +410,7 @@ impl Panel {
                 if let Some(frames)=self.shown["frames"].as_u64(){
                     ui.colored_label(MINT,format!("{:.1} s",frames as f64/48000.));
                 }else{
-                    ui.colored_label(DIM,"No current synthetic levels");
+                    ui.colored_label(DIM,if state.diagnostic(){"Awaiting current levels"}else{"No current synthetic levels"});
                 }
             });
             for (n,o) in r.outputs.iter().enumerate(){

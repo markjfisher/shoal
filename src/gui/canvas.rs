@@ -148,8 +148,13 @@ pub fn draw(
             pos2(bottom.left() + 206., y),
             Align2::LEFT_CENTER,
             format!(
-                "{}   /   Safety mute",
-                state.data["session"].as_str().unwrap_or_default()
+                "{}   /   {}",
+                state.data["session"].as_str().unwrap_or_default(),
+                if state.diagnostic() {
+                    "Private diagnostic"
+                } else {
+                    "Safety mute"
+                }
             ),
             14.,
             GOLD,
@@ -637,7 +642,14 @@ impl<'a> Scene<'a> {
         };
         let class = class.as_deref().unwrap_or("Unknown");
         let (kind, accent) = if nav.patch.rack_name(card.node.key).is_some() {
-            ("Rack   ·   Safety mute", GOLD)
+            (
+                if nav.patch.diagnostic() {
+                    "Rack   ·   Private DSP"
+                } else {
+                    "Rack   ·   Safety mute"
+                },
+                GOLD,
+            )
         } else if device.is_some() {
             ("Device", GOLD)
         } else if class.starts_with("Stream/") {

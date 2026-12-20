@@ -1,4 +1,4 @@
-//! Display-only projection of an attached muted session. A declaration never
+//! Display-only projection of an attached session. A declaration never
 //! supplies a graph object. Labels exist only for complete, current bindings.
 use super::{managed::State, patchbay::Patchbay};
 use crate::{
@@ -45,6 +45,12 @@ impl Racks {
         let Some(rows) = data.get("muted_workers") else {
             return Ok(None);
         };
+        let private = data["private_diagnostic"] == true;
+        if private
+            && (!cfg!(feature = "private-d5") || data["fixture_routing"] != true || doc.schema < 3)
+        {
+            return Err("Private native diagnostic requires the matching diagnostic client".into());
+        }
         let workers: Vec<Worker> =
             serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?;
         let defs = doc.racks.as_deref().ok_or("Missing rack declarations")?;
@@ -58,8 +64,8 @@ impl Racks {
                     w.state.as_str(),
                     "bound" | "stopped" | "starting" | "quarantined"
                 )
-                || !w.safety_mute
-                || w.render_permitted
+                || w.safety_mute == w.render_permitted
+                || (w.render_permitted && (!private || w.binding.is_none()))
                 || (w.state == "bound") != w.binding.is_some()
             {
                 return Err("Unexpected worker identity or safety state".into());
@@ -137,6 +143,9 @@ impl Patchbay {
             .as_deref()
             .filter(|s| s.racks.is_some())
     }
+    pub fn diagnostic(&self) -> bool {
+        self.rack_state().is_some_and(State::diagnostic)
+    }
     pub fn rack_name(&self, k: Token) -> Option<&str> {
         self.rack_state()?
             .racks
@@ -148,6 +157,9 @@ impl Patchbay {
 }
 
 impl State {
+    pub fn diagnostic(&self) -> bool {
+        self.data["private_diagnostic"] == true
+    }
     pub fn rack_endpoint(&self, e: &session::Endpoint) -> Option<(String, Option<Target>)> {
         let (i, d) = self
             .doc

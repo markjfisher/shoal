@@ -181,7 +181,11 @@ impl Draft {
         });
         ui.colored_label(
             GOLD,
-            "Safety mute enforced · mute, bypass and trim stay unchanged",
+            if p.diagnostic() {
+                "Private processing · mute, bypass and trim stay unchanged"
+            } else {
+                "Safety mute enforced · mute, bypass and trim stay unchanged"
+            },
         );
         if token != self.token {
             ui.colored_label(GOLD, "Session changed · cancel and review the latest plan");

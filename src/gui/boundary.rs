@@ -538,7 +538,14 @@ impl Patchbay {
             } else {
                 title
             });
-            ui.colored_label(Color32::from_rgb(255, 190, 108), "Safety mute");
+            ui.colored_label(
+                Color32::from_rgb(255, 190, 108),
+                if s.diagnostic() {
+                    "Private diagnostic"
+                } else {
+                    "Safety mute"
+                },
+            );
         });
         let mut proposed = None;
         let height = (ctx.content_rect().height() - 230.).max(130.);
@@ -658,7 +665,7 @@ impl Patchbay {
                         .on_hover_text(p.machine_name());
                 }
             } else if !stop {
-                ui.label("Start a fresh muted worker and restore eligible saved routes. Pauses remain in force.");
+                ui.label(if s.diagnostic(){"Restart private processing and restore eligible routes. Pauses remain in force."}else{"Start a fresh muted worker and restore eligible saved routes. Pauses remain in force."});
             }
         } else if dialog.op == "activate" {
             ui.label(
