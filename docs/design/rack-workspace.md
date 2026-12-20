@@ -1,6 +1,6 @@
 # From patchbay to rack workspace
 
-**Design proposal for owner review · 20 December 2026.** D2 is functionally accepted. These four 1440 × 900 illustrations show proposed interactions. They are neither running builds nor acceptance evidence. [D3 scope and tests](../milestones/M3-D3.md) · [R06 and roadmap](../../PROJECT.md#3-product-requirements)
+**Approved design direction · 20 December 2026.** D2 is functionally accepted. These four 1440 × 900 illustrations show proposed interactions. They are neither running builds nor acceptance evidence. [D3 scope and tests](../milestones/M3-D3.md) · [R06 and roadmap](../../PROJECT.md#3-product-requirements)
 
 ## One rack, two places to work
 

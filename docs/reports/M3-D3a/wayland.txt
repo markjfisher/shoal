@@ -1,0 +1,58 @@
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+stereo 1.355 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+verified Game mix 2 2
+apply_boundary Rack configuration saved
+verified Solo 1 1
+apply_boundary Rack configuration saved
+verified Split 1 2
+apply_boundary Rack configuration saved
+verified Combine 2 1
+apply_boundary Rack configuration saved
+verified Custom 2 2
+custom 8.14 12 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+verified Monitor mix 3 2
+large 10.435 14 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+apply_boundary Rack configuration saved
+verified Wide 64 64
+last 11.112 16 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+removed 11.581 18 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+PASS create
+65 inputs refused shoal: Rack 6f187280-541e-4253-aaf2-03c3ac43ee67 · Limit
+65 outputs refused shoal: Rack 6f187280-541e-4253-aaf2-03c3ac43ee67 · Limit
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+sparse 0.881 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+PASS sparse reopen
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+failure 1.733 12 [152] None None [1.25, -1147.75, -723.5]
+stale 2.906 19 [] None None [1.25, -1147.75, -723.5]
+PASS gesture guards, context, worker loss/replacement, stale snapshot
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+create-3840-1.00 2.04 2 [] None None [1.9836065769195557, 49.8021240234375, 116.0]
+advanced-3840-1.00 3.724 2 [] None None [1.9836065769195557, 49.8021240234375, 116.0]
+apply_boundary Rack configuration saved
+stereo-3840-1.00 4.673 4 [] None None [1.9836065769195557, 49.8021240234375, 116.0]
+create-3840-1.20 6.344 4 [] None None [1.6147540807724, 40.5621337890625, 116.0]
+advanced-3840-1.20 7.771 4 [] None None [1.6147540807724, 40.5621337890625, 116.0]
+apply_boundary Rack configuration saved
+stereo-3840-1.20 8.642 6 [] None None [1.6147540807724, 40.5621337890625, 116.0]
+create-1920-1.20 9.907 6 [] None None [0.6926229596138, 17.4619140625, 116.0]
+advanced-1920-1.20 10.79 6 [] None None [0.6926229596138, 17.4619140625, 116.0]
+apply_boundary Rack configuration saved
+stereo-1920-1.20 11.296 8 [] None None [0.6926229596138, 17.4619140625, 116.0]
+PASS scale
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8734694123268127, 78.1632080078125, 116.0] [1454.0, 856.0]
+stopped 0.877 2 [] None None [0.8734694123268127, 78.1632080078125, 116.0]
+apply_boundary Started 3 muted children · inspect binding status
+graph 2.631 11 [152] None None [1.25, -1147.75, -723.5]
+mixer 3.009 11 [152] None None [1.25, -1147.75, -723.5]
+stage 3.331 11 [152] None None [1.25, -1147.75, -723.5]
+moved 3.76 11 [152] None None [1.25, -1147.75, -723.5]
+double 25 round trips ms 4805.1
+button 25 round trips ms 5233.47
+worker fields changed ['control']
+worker fields changed ['control']
+worker fields changed ['callbacks', 'control']
+PASS navigation

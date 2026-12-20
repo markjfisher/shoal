@@ -6,7 +6,7 @@ R04, R08–10, R13 with R01–03 and R12 safeguards. [Original D criteria](M3.md
 
 ## Delivery sequence
 
-Deliver the rack inspector, editing and managed patching against genuine private workers with enforced silence. Prove the control path separately using deterministic offline rendering. Hold native non-silent application and continuity for a separate decision. **D1 and D2 complete. [D3 workspace proposal](M3-D3.md) awaiting review before implementation.** No dependency on upstream feedback for D1–D4.
+Deliver the rack inspector, editing and managed patching against genuine private workers with enforced silence. Prove the control path separately using deterministic offline rendering. Hold native non-silent application and continuity for a separate decision. **D1 and D2 complete. [D3 workspace plan](M3-D3.md) approved. [D3a rack workspace](../reports/M3-D3a.md) awaiting owner review. Stop before D3b.** No dependency on upstream feedback for D1–D4.
 
 | Checkpoint | Evidence sufficient for this checkpoint | Still unproven |
 | --- | --- | --- |
