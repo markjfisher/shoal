@@ -2,7 +2,7 @@
 
 20 December 2026 · [Original report](M3-C4.md#separate-live-signal-verdict--failed) · [Unmodified capture](M3-C4/b/local-256.jsonl)
 
-**Continuity failed.** The first clock discontinuity remains unexplained. A latched safety stop on the six stereo racks accounts exactly for the subsequent receiver totals under the zero-output hypothesis. Those totals do not require millions of independent corruptions or replay of the preceding quantum. This analysis establishes no connection to PipeWire #5667 or the earlier transient churn case.
+**Owner accepted the offline reconstruction. Continuity failed.** The first clock discontinuity remains unexplained. A latched safety stop on the six stereo racks accounts exactly for the subsequent receiver totals under the zero-output hypothesis. Those totals do not require millions of independent corruptions or replay of the preceding quantum. This analysis establishes no connection to PipeWire #5667 or the earlier transient churn case.
 
 ## What the capture records
 

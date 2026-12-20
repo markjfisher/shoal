@@ -1,0 +1,123 @@
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+inactive 22 87 16 stopped None None owners 0
+inactive 1.312 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+activated 25 98 19 bound 3 171 owners 3
+normal 2.081 10 [147] None None [1.25, -1147.75, -593.5]
+identifiers 2.892 10 [147] 149 None [1.25, -1147.75, -618.5]
+missing 3.048 10 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+read only 25 98 19 bound 3 171 owners 3
+stop 24 93 17 stopped None None owners 1
+stopped 4.405 14 [] None None [1.25, -1147.75, -618.5]
+restart 25 98 18 bound 4 196 owners 2
+paused 4.981 19 [147] 150 None [1.25, -1331.336181640625, -588.5]
+resume 25 98 19 bound 4 196 owners 3
+arrival 26 102 20 bound 4 196 owners 4
+missing again 25 98 19 bound 4 196 owners 3
+diverged 25 98 18 bound 4 196 owners 2
+diverged 5.703 27 [147] 150 None [1.25, -1331.336181640625, -588.5]
+crash 24 93 17 quarantined None None owners 1
+failed 6.05 28 [] None None [1.25, -1331.336181640625, -588.5]
+restart 25 98 18 bound 5 225 owners 2
+restored 25 98 19 bound 5 225 owners 3
+restored 6.875 37 [147] None None [1.25, -1331.336181640625, -593.5]
+replaced 22 87 16 stopped None None owners 0
+reattach ms 89.04
+reactivated 25 98 19 bound 3 253 owners 3
+kill 25 98 19 bound 3 253 owners 3
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal binding
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal instance
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal mute
+scene 25 98 16 [0.8512880802154541, 34.0, 128.57138061523438] [1454.0, 856.0]
+source missing 25 98 16 bound 3 282 owners 0
+source-missing 0.969 6 [147] None None [1.25, -645.25, -593.4998779296875]
+source arrived 26 102 17 bound 3 282 owners 1
+source gone 25 98 16 bound 3 282 owners 0
+external incident 25 98 17 bound 3 282 owners 0
+external 1.498 13 [147] None None [1.25, -645.25, -593.4998779296875]
+PASS D1
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+inactive 22 87 16 stopped None None owners 0
+inactive 1.309 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+activated 25 98 19 bound 3 176 owners 3
+normal 2.091 10 [152] None None [1.25, -1147.75, -748.5]
+identifiers 2.94 10 [152] 154 None [1.25, -1147.75, -773.5]
+missing 3.1 10 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+read only 25 98 19 bound 3 176 owners 3
+stop 24 93 17 stopped None None owners 1
+stopped 4.405 14 [] None None [1.25, -1147.75, -773.5]
+restart 25 98 18 bound 4 196 owners 2
+paused 4.983 19 [152] 155 None [1.25, -1331.336181640625, -743.5]
+resume 25 98 19 bound 4 196 owners 3
+arrival 26 102 20 bound 4 196 owners 4
+missing again 25 98 19 bound 4 196 owners 3
+diverged 25 98 18 bound 4 196 owners 2
+diverged 5.707 27 [152] 155 None [1.25, -1331.336181640625, -743.5]
+crash 24 93 17 quarantined None None owners 1
+failed 6.068 29 [] None None [1.25, -1331.336181640625, -743.5]
+restart 25 98 18 bound 5 225 owners 2
+restored 25 98 19 bound 5 225 owners 3
+restored 6.919 38 [152] None None [1.25, -1331.336181640625, -748.5]
+replaced 22 87 16 stopped None None owners 0
+reattach ms 96.95
+reactivated 25 98 19 bound 3 253 owners 3
+kill 25 98 19 bound 3 253 owners 3
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal binding
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal instance
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal mute
+scene 25 98 16 [0.8512880802154541, 34.0, 128.57138061523438] [1454.0, 856.0]
+source missing 25 98 16 bound 3 282 owners 0
+source-missing 0.967 6 [152] None None [1.25, -1147.75, 461.5]
+source arrived 26 102 17 bound 3 282 owners 1
+source gone 25 98 16 bound 3 282 owners 0
+external incident 25 98 17 bound 3 282 owners 0
+external 1.508 13 [152] None None [1.25, -1147.75, 461.5]
+PASS D1
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+scene 22 87 16 [0.8770492076873779, 22.0819091796875, 116.0] [1454.0, 856.0]
+inactive 22 87 16 stopped None None owners 0
+inactive 1.477 2 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+activated 25 98 19 bound 3 171 owners 3
+normal 2.278 11 [147] None None [1.25, -1147.75, -718.5]
+identifiers 3.079 11 [147] 149 None [1.25, -1147.75, -743.5]
+missing 3.152 11 [] None None [0.8770492076873779, 22.0819091796875, 116.0]
+read only 25 98 19 bound 3 171 owners 3
+stop 24 93 17 stopped None None owners 1
+stopped 4.522 15 [] None None [1.25, -1147.75, -743.5]
+restart 25 98 18 bound 4 196 owners 2
+paused 5.093 20 [147] 150 None [1.25, -1331.336181640625, -713.5]
+resume 25 98 19 bound 4 196 owners 3
+arrival 26 102 20 bound 4 196 owners 4
+missing again 25 98 19 bound 4 196 owners 3
+diverged 25 98 18 bound 4 196 owners 2
+diverged 5.805 28 [147] 150 None [1.25, -1331.336181640625, -713.5]
+crash 24 93 17 quarantined None None owners 1
+failed 6.165 29 [] None None [1.25, -1331.336181640625, -713.5]
+restart 25 98 18 bound 5 225 owners 2
+restored 25 98 19 bound 5 225 owners 3
+restored 6.999 38 [147] None None [1.25, -1331.336181640625, -718.5]
+replaced 22 87 16 stopped None None owners 0
+reattach ms 72.57
+reactivated 25 98 19 bound 3 245 owners 3
+kill 25 98 19 bound 3 245 owners 3
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal binding
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal instance
+scene 25 98 19 [0.7508772015571594, 34.0, 122.00701904296875] [1454.0, 856.0]
+PASS provisional recovery and refusal mute
+scene 25 98 16 [0.8512880802154541, 34.0, 128.57138061523438] [1454.0, 856.0]
+source missing 25 98 16 bound 3 282 owners 0
+source-missing 0.961 5 [159] None None [1.25, -1147.75, 336.5]
+source arrived 26 102 17 bound 3 282 owners 1
+source gone 25 98 16 bound 3 282 owners 0
+external incident 25 98 17 bound 3 282 owners 0
+external 1.507 12 [159] None None [1.25, -1147.75, 336.5]
+PASS D1
