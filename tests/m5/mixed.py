@@ -60,8 +60,28 @@ def check(stack, old):
     def inline(index, value):
         rev = disk()["revision"]
         d.text("inline" + index, str(value))
+
+        # The next processor must not move when current feedback expires.
+        def positions(v):
+            return [
+                v["buttons"][k][1] for k in ("instance2", "inline2_0", "offline_mute0")
+            ]
+
+        check = index.startswith("1_") and index != "1_0"
+        if check:
+            baseline = positions(d.view)
+
+        def confirmed(v):
+            if check:
+                assert positions(v) == baseline, (positions(v), baseline)
+            return (
+                disk()["revision"] == rev + 1
+                and not v["pending"]
+                and v.get("plugin_feedback")
+            )
+
         d.send("enter")
-        d.wait(lambda v: disk()["revision"] == rev + 1 and not v["pending"])
+        d.wait(confirmed)
         frame()
         assert disk()["revision"] == rev + 1
 

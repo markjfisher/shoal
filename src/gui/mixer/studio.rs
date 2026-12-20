@@ -48,7 +48,41 @@ fn lane(r: &Rack, id: Option<KeyId>) -> &str {
         .find(|i| Some(i.port.id) == id)
         .map_or("Silence", |i| &i.port.label)
 }
+fn latency(t: &Instance, i: usize) -> bool {
+    let b = &t.plugin.ports[i];
+    !b.input
+        && !b.audio
+        && (b.name.to_ascii_lowercase().contains("latency")
+            || t.plugin
+                .lv2
+                .as_ref()
+                .is_some_and(|l| l.pins[i].designation.ends_with("#latency")))
+}
 impl Panel {
+    // Keep one line per declared control output across telemetry gaps. Never
+    // reuse the last number after an edit or a change of generation.
+    fn feedback_row(&self, ui: &mut Ui, t: &Instance, i: usize, pending: bool) {
+        if t.plugin
+            .lv2
+            .as_ref()
+            .is_some_and(|l| l.pins[i].kind == "sequence")
+        {
+            return;
+        }
+        let (name, suffix) = if latency(t, i) {
+            ("Reported latency", " frames")
+        } else {
+            (t.plugin.ports[i].name.as_str(), "")
+        };
+        let value = self.shown["readings"][t.id.to_string()][t.plugin.key(i)].as_f64();
+        let (text, color) = match (pending, value) {
+            (true, _) => ("Pending".into(), GOLD),
+            (false, Some(x)) => (format!("{x:.2}{suffix}"), MINT),
+            _ => ("No current reading".into(), DIM),
+        };
+        ui.add(Label::new(RichText::new(format!("{name}   {text}")).color(color)).truncate());
+    }
+
     pub fn new(ctx: &Context, a: &Attachment) -> Self {
         let panel = Self::default();
         let slot = Arc::downgrade(&panel.slot);
@@ -383,12 +417,7 @@ impl Panel {
             }
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
-        if !t
-            .plugin
-            .ports
-            .iter()
-            .any(|port| !port.input && port.name.to_lowercase().contains("latency"))
-        {
+        if !(0..t.plugin.ports.len()).any(|i| latency(t, i)) {
             ui.colored_label(DIM, "Latency unreported");
         }
         ui.separator();
@@ -405,10 +434,7 @@ impl Panel {
             }
             let (label, scale, unit) = card::units(t, i);
             if !b.input {
-                let x = self.shown["readings"][id.to_string()][&key]
-                    .as_f64()
-                    .map_or("—".into(), |x| format!("{x:.2}"));
-                ui.colored_label(MINT, format!("{}   {x}", b.name));
+                self.feedback_row(ui, t, i, p.status.pending);
                 continue;
             }
             if !t.plugin.editable(i) {

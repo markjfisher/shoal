@@ -86,19 +86,8 @@ impl Panel {
             let b = &d.ports[i];
             let key = d.key(i);
             if !d.editable(i) {
-                if expanded
-                    && !b.audio
-                    && !b.input
-                    && let Some(x) = self.shown["readings"][id.to_string()][&key].as_f64()
-                {
-                    ui.colored_label(
-                        DIM,
-                        format!(
-                            "{}   {x:.2} {}",
-                            b.name,
-                            if b.name == "Latency" { "frames" } else { "" }
-                        ),
-                    );
+                if expanded && !b.audio && !b.input {
+                    self.feedback_row(ui, t, i, p.status.pending);
                 }
                 continue;
             }
