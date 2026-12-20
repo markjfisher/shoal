@@ -387,7 +387,7 @@ impl Navigation {
                     }
                     Key::F if !modifiers.command => {
                         self.manual_camera = false;
-                        self.ws.fit(g, self.size)
+                        self.fit_all(g)
                     }
                     Key::Home => {
                         self.manual_camera = false;

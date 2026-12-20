@@ -211,6 +211,27 @@ impl Navigation {
             if self.patch.clicked(ui.button("Open rack"), "inspect_open") {
                 self.enter_rack(ui.ctx(), d.plan.id);
             }
+            #[cfg(feature = "studio")]
+            if self.patch.enabled
+                && s.doc
+                    .chains
+                    .iter()
+                    .flatten()
+                    .any(|c| c.rack == w.id && c.network.is_some())
+                && self.patch.clicked(
+                    ui.add_enabled(
+                        !self.patch.status.pending,
+                        Button::new("Duplicate rack").shortcut_text("muted"),
+                    ),
+                    "duplicate_rack",
+                )
+            {
+                self.patch.managed.as_mut().unwrap().action = Some((
+                    "rack-plugin",
+                    serde_json::to_string(&shoal::plugins::Edit::Duplicate { rack: w.id }).unwrap(),
+                    false,
+                ));
+            }
             if let Some(b) = live
                 && ui.button("Centre node").clicked()
             {

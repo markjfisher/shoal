@@ -168,6 +168,7 @@ pub fn draw(
         if live {
             nav.resize(graph, rect.size());
             lib.sync(view, nav, graph);
+            nav.declarations(graph);
             nav.toolbar(ui, top, graph);
             nav.panel(ui, body, graph);
         }
@@ -192,7 +193,9 @@ pub fn draw(
                 nav.hover = None;
                 nav.patch.hovered = None;
             } else {
-                nav.input(ui, clip, graph);
+                if !nav.definition_input(ui, clip) {
+                    nav.input(ui, clip, graph);
+                }
             }
             lib.track(ui.ctx(), nav);
         }
@@ -225,6 +228,7 @@ pub fn draw(
         }
         let mut scene = Scene::default();
         scene.paint(ui, body, graph, nav);
+        nav.paint_definitions(ui, body, live);
         if let Some(r) = nav.marquee {
             p.rect(
                 r,

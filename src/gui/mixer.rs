@@ -129,7 +129,10 @@ impl Navigation {
             GOLD,
         );
         #[cfg(feature = "studio")]
-        let editing = page.studio.as_ref().is_some_and(|s| s.draft.is_some());
+        let editing = page
+            .studio
+            .as_ref()
+            .is_some_and(|s| s.draft.is_some() || s.modular.busy());
         #[cfg(not(feature = "studio"))]
         let editing = false;
         back |= !editing
@@ -152,14 +155,33 @@ impl Navigation {
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             main.horizontal(|ui| {
+                if state.data["studio"]["lv2"] == true
+                    && patch.clicked(
+                        ui.add_enabled(
+                            !page.controls.busy(),
+                            Button::new("Graph").selected(st.modular.graph && !st.mixer),
+                        ),
+                        "tab_graph",
+                    )
+                {
+                    st.modular.leave_canvas();
+                    st.browse = false;
+                    st.mixer = false;
+                    st.modular.graph = true;
+                    st.modular.matrix = false;
+                }
                 if patch.clicked(
                     ui.add_enabled(
                         !page.controls.busy(),
-                        Button::new("Processors").selected(!st.mixer),
+                        Button::new("Processors").selected(!st.mixer && !st.modular.graph),
                     ),
                     "tab_processors",
                 ) {
-                    st.mixer = false
+                    st.modular.leave_canvas();
+                    st.browse = false;
+                    st.mixer = false;
+                    st.modular.graph = false;
+                    st.modular.matrix = false;
                 }
                 if patch.clicked(
                     ui.add_enabled(
@@ -168,7 +190,27 @@ impl Navigation {
                     ),
                     "tab_mixer",
                 ) {
+                    st.modular.leave_canvas();
+                    st.browse = false;
                     st.mixer = true
+                }
+                if state
+                    .doc
+                    .chains
+                    .iter()
+                    .flatten()
+                    .any(|c| c.rack == id && c.network.is_some())
+                    && st.mixer
+                    && patch.clicked(
+                        ui.add_enabled(!page.controls.busy(), Button::new("Internal sends")),
+                        "internal_sends",
+                    )
+                {
+                    st.modular.leave_canvas();
+                    st.browse = false;
+                    st.mixer = false;
+                    st.modular.graph = true;
+                    st.modular.matrix = true
                 }
                 ui.colored_label(MINT, "Test signal   ·   48 kHz   ·   No playback");
             });

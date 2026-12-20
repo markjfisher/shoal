@@ -226,7 +226,7 @@ def main():
     parser.add_argument(
         "--import-session",
         type=Path,
-        help="Start the studio from a matching export (rack schema 2, plugin schema 3 or 4)",
+        help="Start the studio from a matching export (rack schema 2, plugin schema 3, 4 or 5)",
     )
     parser.add_argument(
         "--offline-demo",

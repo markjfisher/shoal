@@ -1,6 +1,7 @@
 //! Editor for the wet lanes in front of the built-in mixer.
 use super::*;
 mod card;
+mod modular;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
 use shoal::plugins::{Catalog, Edit, Instance, can_map};
@@ -12,11 +13,12 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
+    pub(super) modular: modular::Editor,
     pub(super) draft: Option<card::Draft>,
     expanded: std::collections::HashSet<KeyId>,
     preset_name: String,
     preview: Option<(KeyId, bool, String)>,
-    browse: bool,
+    pub(super) browse: bool,
     search: String,
     folder: String,
     candidate: Option<Instance>,
@@ -139,6 +141,12 @@ impl Panel {
             .flatten()
             .find(|c| c.rack == rack)
             .map_or(&[][..], |c| &c.processors[..]);
+        let chain = state.doc.chains.iter().flatten().find(|c| c.rack == rack);
+        if !self.modular.initialized {
+            self.modular.initialized = true;
+            self.modular.graph =
+                chain.is_some_and(|c| c.network.is_some()) || state.doc.schema == 5;
+        }
         let target = list
             .iter()
             .find(|t| Some(t.id) == self.selected)
@@ -198,6 +206,12 @@ impl Panel {
                     self.field = None
                 }
             });
+        }
+        if !self.browse && (self.modular.graph || chain.is_some_and(|c| c.network.is_some())) {
+            let mut editor = std::mem::take(&mut self.modular);
+            editor.show(self, main, side, p, state, r, chain, ready, temp.is_null());
+            self.modular = editor;
+            return;
         }
         main.horizontal_wrapped(|ui| {
             ui.heading(if self.browse {
@@ -542,7 +556,7 @@ impl Panel {
             DIM,
             "Select a control for precise entry or a temporary test.",
         );
-        if state.doc.schema == 4 {
+        if state.doc.schema >= 4 {
             ui.add_enabled_ui(ready && tmp.is_null(), |ui| self.presets(ui, p, t, rack));
         } else if state.data["studio"]["lv2"] == true {
             upgrade(ui, p, state, ready && tmp.is_null());
@@ -761,6 +775,21 @@ impl Panel {
                 return;
             };
             ui.heading(&t.plugin.name);
+            if let Some(c) = state
+                .doc
+                .chains
+                .iter()
+                .flatten()
+                .find(|c| c.rack == r.id && c.network.is_some())
+            {
+                if self.modular.plugin(ui, p, c, t, ready, r) {
+                    self.selected = Some(t.id);
+                    self.browse = false;
+                    self.candidate = None;
+                    self.field = None;
+                }
+                return;
+            }
             if t.plugin.lv2.is_some() && state.doc.schema == 3 {
                 upgrade(ui, p, state, ready);
                 return;

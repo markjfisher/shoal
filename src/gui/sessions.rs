@@ -169,6 +169,7 @@ impl Library {
                 // in the unsaved local layout. Adopt its durable key only.
                 let draft = &mut d.layout.draft;
                 draft.revision = next.revision;
+                draft.schema = next.schema;
                 draft.routes = next.routes.clone();
                 draft.racks.clone_from(&next.racks);
                 draft.chains.clone_from(&next.chains);
@@ -295,7 +296,11 @@ impl Library {
         }
         if doc.edit != nav.ws.edit {
             doc.edit = nav.ws.edit;
-            if let Err(e) = doc.layout.capture(&nav.ws) {
+            if let Err(e) = doc
+                .layout
+                .capture(&nav.ws)
+                .and_then(|_| nav.defs.capture(&mut doc.layout.draft))
+            {
                 self.message = e;
                 self.page = Some(Page::Session);
             }

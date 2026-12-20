@@ -221,7 +221,7 @@ impl Navigation {
         }
         if self.patch.clicked(ui.button("Fit all"), "fit_all") {
             self.manual_camera = false;
-            self.ws.fit(g, self.size);
+            self.fit_all(g);
             return false;
         }
         if self.patch.rack_state().is_none() && ui.button("Sessions and bookmarks").clicked() {

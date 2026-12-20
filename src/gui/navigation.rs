@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use eframe::egui::*;
+mod definitions;
 mod gestures;
 mod menu;
 mod racks;
@@ -17,6 +18,7 @@ use menu::Menu;
 
 #[derive(Default)]
 pub struct Navigation {
+    pub(super) defs: definitions::Definitions,
     pub mixer: Option<super::mixer::Page>,
     last_click: Option<Token>,
     pub patch: super::patchbay::Patchbay,
@@ -55,6 +57,7 @@ impl Navigation {
         self.menu = None;
         self.patch.enabled = false;
         self.patch.stereo = false;
+        self.defs = Default::default();
         if restore {
             self.revision = None;
         } else {
@@ -65,7 +68,7 @@ impl Navigation {
         if self.viewport != size {
             self.cancel_press();
             if !self.manual_camera {
-                self.ws.fit(graph, self.size);
+                self.fit_all(graph);
             }
             self.viewport = size;
         }
@@ -144,7 +147,7 @@ impl Navigation {
             .clicked()
         {
             self.manual_camera = false;
-            self.ws.fit(graph, self.size);
+            self.fit_all(graph);
         }
         if controls
             .button("Reset")
@@ -269,11 +272,40 @@ impl Navigation {
             }
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let matches = results(graph, &self.query, &self.patch);
+            let q = self.query.to_lowercase();
+            let offline: Vec<_> = self
+                .patch
+                .rack_state()
+                .into_iter()
+                .flat_map(|st| {
+                    st.doc
+                        .racks
+                        .iter()
+                        .flatten()
+                        .zip(&st.racks.as_ref().unwrap().workers)
+                })
+                .filter(|(d, w)| {
+                    w.binding.is_none()
+                        && (d.name.to_lowercase().contains(&q)
+                            || w.id.to_string().contains(&q)
+                            || crate::session::racks::ports(&d.plan)
+                                .any(|(_, p)| p.label.to_lowercase().contains(&q)))
+                })
+                .map(|(d, w)| (w.id, d.name.clone()))
+                .collect();
+            for (id, name) in &offline {
+                if ui.button(format!("Rack   /   {name}   ·   Open")).clicked()
+                    || enter && matches.is_empty() && *id == offline[0].0
+                {
+                    self.enter_rack(ui.ctx(), *id);
+                    break;
+                }
+            }
             ui.label(
-                RichText::new(if matches.is_empty() {
+                RichText::new(if matches.is_empty() && offline.is_empty() {
                     "No matches".into()
                 } else {
-                    format!("{} matches", matches.len())
+                    format!("{} matches", matches.len() + offline.len())
                 })
                 .color(DIM),
             );
