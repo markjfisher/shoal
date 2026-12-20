@@ -218,7 +218,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-00000000000b",
-              "label": "Channel 11",
+              "label": "Mic in",
               "channel": null
             },
             "gain_db": -3
@@ -229,7 +229,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-00000000000f",
-              "label": "Channel 15",
+              "label": "Voice out",
               "channel": null
             },
             "sends": [
@@ -254,7 +254,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000015",
-              "label": "Channel 21",
+              "label": "Left in",
               "channel": "FL"
             },
             "gain_db": -3
@@ -262,7 +262,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000016",
-              "label": "Channel 22",
+              "label": "Right in",
               "channel": "FR"
             },
             "gain_db": -3
@@ -273,7 +273,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000019",
-              "label": "Channel 25",
+              "label": "Left out",
               "channel": "FL"
             },
             "sends": [
@@ -290,7 +290,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-00000000001a",
-              "label": "Channel 26",
+              "label": "Right out",
               "channel": "FR"
             },
             "sends": [
@@ -315,7 +315,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-00000000001f",
-              "label": "Channel 31",
+              "label": "Aux A",
               "channel": "AUX0"
             },
             "gain_db": -3
@@ -323,7 +323,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000020",
-              "label": "Channel 32",
+              "label": "Aux B",
               "channel": "AUX0"
             },
             "gain_db": -3
@@ -331,7 +331,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000021",
-              "label": "Channel 33",
+              "label": "Program",
               "channel": null
             },
             "gain_db": -3
@@ -367,7 +367,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000023",
-              "label": "Channel 35",
+              "label": "Main mix",
               "channel": null
             },
             "sends": [
@@ -384,7 +384,7 @@
           {
             "port": {
               "id": "c1000000-0000-4000-8000-000000000024",
-              "label": "Channel 36",
+              "label": "Cue mix",
               "channel": null
             },
             "sends": [
