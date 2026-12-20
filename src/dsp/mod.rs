@@ -235,7 +235,8 @@ pub struct Metadata {
     pub committable: bool,
 }
 impl Metadata {
-    fn new(address: Address) -> Self {
+    /// Parameter schema only. Rack::set_target also verifies the instance.
+    pub fn new(address: Address) -> Self {
         let (unit, range, default) = match address.key {
             Key::Gain | Key::Trim => (Unit::Decibels, Some((-90., 24.)), Value::Number(0.)),
             Key::Send(_) => (Unit::Linear, Some((-1., 1.)), Value::Number(0.)),

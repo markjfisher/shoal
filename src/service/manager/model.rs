@@ -1,16 +1,14 @@
 //! Explicit headless control experiment. No filter, routing or audio authority.
 //! Apply is synchronous on the sole manager thread. A later queued edit must
 //! present a fresh ticket even if the first client has already disconnected.
+use super::parameters::{Change, Lease, MAX_LEASES, checkpoint};
 use super::*;
 use session::{
     Selector,
     racks::{Definition, propose},
 };
-use shoal::dsp::{Address, Id, Value as Target};
+use shoal::dsp::Id;
 
-// At most six watches and four transient sockets. Leave capacity for
-// inspection, explicit cancel and safety controls.
-const MAX_LEASES: usize = ipc::CLIENTS / 3;
 pub(super) struct Model {
     pub edit: bool,
     workers: HashMap<Id, Worker>,
@@ -33,19 +31,6 @@ struct Ack {
     target: Definition,
 }
 
-struct Lease {
-    client: std::sync::Weak<()>,
-    _hold: std::sync::mpsc::SyncSender<Arc<Vec<u8>>>,
-    address: Address,
-    target: Target,
-}
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Change {
-    address: Address,
-    values: Vec<Target>,
-}
-
 impl Model {
     pub fn new(edit: bool) -> Self {
         Self {
@@ -57,10 +42,7 @@ impl Model {
     pub fn expire(&mut self) -> bool {
         let mut changed = false;
         for w in self.workers.values_mut() {
-            if w.lease
-                .as_ref()
-                .is_some_and(|l| l.client.strong_count() == 0)
-            {
+            if w.lease.as_ref().is_some_and(|l| l.expired(None)) {
                 w.lease = None;
                 changed = true
             }
@@ -82,10 +64,7 @@ impl Model {
             } else {
                 ("stopped", "rack-restart")
             };
-            let transient = w
-                .lease
-                .as_ref()
-                .map(|l| json!({"address":l.address,"target":l.target}));
+            let transient = w.lease.as_ref().map(Lease::report);
             rows.push(json!({
                 "id":id,"committed":d,"state":state,"generation":w.generation,"next":next,
                 "binding":null,"inhibition":"control model only · safety mute forced","safety_mute":true,
@@ -96,15 +75,6 @@ impl Model {
         status["racks"] = Value::Array(rows);
     }
 }
-
-#[cfg(feature = "service-qa")]
-fn checkpoint(at: &str) {
-    if std::env::var("SHOAL_INTERRUPT").as_deref() == Ok(at) {
-        std::process::exit(72)
-    }
-}
-#[cfg(not(feature = "service-qa"))]
-fn checkpoint(_: &str) {}
 
 impl Manager {
     pub(super) fn check_model(&self, s: &Session) -> Result<()> {
@@ -154,7 +124,7 @@ impl Manager {
                 id
             }
             "rack-commit" | "rack-adjust" => {
-                let c: Change = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+                let c = Change::parse(arg)?;
                 let id = c.address.rack;
                 change = Some(c);
                 id
@@ -229,24 +199,11 @@ impl Manager {
             "rack-commit" | "rack-adjust" => {
                 let c = change.unwrap();
                 let transient = op == "rack-adjust";
-                if worker
-                    .lease
-                    .as_ref()
-                    .is_some_and(|l| l.address != c.address)
-                {
-                    return Err("Commit the adjusted address or cancel first".into());
-                }
-                if c.values.is_empty()
-                    || c.values.len() > 256
-                    || (!transient && c.values.len() != 1)
-                {
-                    return Err("Expected one commit value or 1–256 adjustment values".into());
-                }
-                let rack = &mut defs[index.unwrap()].plan;
-                for &value in &c.values {
-                    rack.set_target(c.address, value, transient)
-                        .map_err(|e| format!("Parameter · {e:?}"))?;
-                }
+                c.apply(
+                    &mut defs[index.unwrap()].plan,
+                    transient,
+                    worker.lease.as_ref(),
+                )?;
                 if transient {
                     if !running {
                         return Err("Start the model before adjusting".into());
@@ -259,28 +216,14 @@ impl Manager {
                     self.check_model(&draft)?;
                     let w = self.model.as_mut().unwrap().workers.get_mut(&id).unwrap();
                     w.coalesced += c.values.len() as u64 - 1;
-                    w.lease = Some(Lease {
-                        client: reply.client.clone(),
-                        _hold: reply.queue.clone(),
-                        address: c.address,
-                        target: *c.values.last().unwrap(),
-                    });
+                    w.lease = Some(Lease::new(&c, reply));
                     return Ok("Transient held until cancel, commit or disconnect".into());
                 }
             }
             _ => unreachable!(),
         }
         self.check_model(&draft)?;
-        session::racks::diff(base, &draft)?;
-        let changed = base != &draft;
-        if changed {
-            checkpoint("before-publication");
-            if let Err(e) = self.editor.stage(&draft) {
-                self.fault = Some(e.clone());
-                return Err(e);
-            }
-            checkpoint("before-dispatch");
-        }
+        let changed = self.publish_plan(&draft)?;
         let model = self.model.as_mut().unwrap();
         if op == "rack-remove" {
             model.workers.remove(&id);

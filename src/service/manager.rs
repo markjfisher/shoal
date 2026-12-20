@@ -1,6 +1,7 @@
 use super::*;
 mod model;
 mod muted;
+mod parameters;
 use ipc::{Listener, Message, Reply};
 use plan::{Bound, Row};
 
@@ -873,6 +874,11 @@ impl Manager {
         }
         let arg = msg.argument.as_deref();
         let rack = msg.op.starts_with("rack-");
+        let parameter = matches!(
+            msg.op.as_str(),
+            "rack-adjust" | "rack-cancel" | "rack-commit"
+        );
+        let definition = matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove");
         if rack && self.model.is_none() && self.muted.is_none() {
             return error(2, "Requires serve-model");
         }
@@ -939,9 +945,7 @@ impl Manager {
         }
         if self.muted.is_some()
             && (!msg.edit
-                || (!self.fixture_routing()
-                    || rack
-                        && !matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove"))
+                || (!self.fixture_routing() || rack && !definition && !parameter)
                     && !matches!(
                         (msg.op.as_str(), arg),
                         ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
@@ -1014,15 +1018,17 @@ impl Manager {
         }
         self.sequence += 1;
         let result = if self.muted.is_some() && (rack || msg.op == "activate") {
-            self.muted_edit(&msg)
+            if parameter {
+                self.muted_parameter(&msg, reply)
+            } else {
+                self.muted_edit(&msg)
+            }
         } else if rack {
             self.model_edit(&msg, reply, &ticket)
         } else {
             self.edit(&msg, &ticket)
         };
-        if (self.model.is_some()
-            || self.fixture_routing()
-                && matches!(msg.op.as_str(), "rack-create" | "rack-edit" | "rack-remove"))
+        if (self.model.is_some() || self.fixture_routing() && (definition || parameter))
             && self.fault.is_none()
             && let Err(e) = &result
         {
@@ -1043,7 +1049,11 @@ impl Manager {
                 }
             }
         }
-        self.dirty = self.model.is_none() && (self.muted.is_none() || self.fixture_routing());
+        // A scalar target changes no possible paths. Never trigger routing
+        // reconciliation merely because someone adjusted a slider.
+        if !parameter {
+            self.dirty = self.model.is_none() && (self.muted.is_none() || self.fixture_routing());
+        }
         match result {
             Ok(text) => {
                 if self.pending.is_none()

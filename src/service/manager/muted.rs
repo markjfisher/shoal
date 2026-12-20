@@ -1,5 +1,7 @@
 //! Verified private workers. Managed routing is separately opted in at launch.
+use super::parameters::{Change, Lease, MAX_LEASES};
 use super::*;
+const TTL: Duration = Duration::from_secs(30);
 use crate::model::{Direction, Media};
 use session::racks::Definition;
 use shoal::dsp::Id;
@@ -146,8 +148,13 @@ impl Supervisor {
               "pid":w.map(|w|w.child.id()),"generation":w.map(|w|w.generation),
               "binding":binding,"links":links,"callbacks":w.map(|w|w.beats),
               "control":w.map(|w|w.messages),"restart_required":self.held.contains(&id)||fault.is_some(),"safety_mute":true,"render_permitted":false,
+              "transient":w.and_then(|w|w.adjustment.as_ref()).map(|l|{let mut v=l.report(); v["ticket"]=json!(l.ticket); v}),
+              "coalesced":w.map_or(0,|w|w.superseded),
+              "audio_applied":null,"applied_sequence":null,"ramp":"unavailable",
               "next":if w.is_some(){"rack-stop"}else{"rack-restart"}}))
         }
+        v["limits"]["adjustments"] = json!(MAX_LEASES);
+        v["limits"]["adjustment_seconds"] = json!(TTL.as_secs());
         v["muted_workers"] = json!(rows);
         v["fixture_routing"] = json!(self.routing);
         v["fixture_pid"] = json!(self.pid);
@@ -169,6 +176,13 @@ impl Supervisor {
                 self.failures.insert(*id, reason);
                 changed = true;
                 return false;
+            }
+            if w.adjustment
+                .as_ref()
+                .is_some_and(|l| w.binding.is_none() || l.expired(Some(TTL)))
+            {
+                w.adjustment = None;
+                changed = true;
             }
             changed |= old != w.binding.is_some();
             true
@@ -200,6 +214,8 @@ struct Worker {
     checked: Option<u64>,
     running: bool,
     binding: Option<Binding>,
+    adjustment: Option<Lease>,
+    superseded: u64,
     used: usize,
     buffer: [u8; 64],
 }
@@ -290,6 +306,8 @@ impl Worker {
             checked: None,
             running: false,
             binding: None,
+            adjustment: None,
+            superseded: 0,
             buffer: [0; 64],
             used: 0,
         })
@@ -632,6 +650,9 @@ impl Manager {
             (d.plan.id, Some(d))
         };
         let base = &self.editor.base;
+        if sup.workers.get(&id).is_some_and(|w| w.adjustment.is_some()) {
+            return Err("Cancel or save the temporary target first".into());
+        }
         let (draft, disruptive) = session::racks::configure(base, id, d, msg.op == "rack-create")?;
         let g = self.view.graph.as_deref().ok_or("No snapshot")?;
         let named_now = !named(g, &name(&base.uuid, id)).is_empty();
@@ -665,5 +686,95 @@ impl Manager {
             }
         }
         Ok("Rack configuration saved".into())
+    }
+}
+
+impl Manager {
+    // No parameter messages go to the native helper. Only a verified worker
+    // can own a temporary target, so retirement also drops its lease.
+    pub(super) fn muted_parameter(&mut self, msg: &Message, reply: &Reply) -> Result<String> {
+        let sup = self.muted.as_ref().unwrap();
+        if !sup.routing || self.verified != sup.pid || self.view.generation != self.connected {
+            return Err("Require verified private edit manager".into());
+        }
+        socket(&self.remote, sup.pid)?;
+        let arg = msg.argument.as_deref().ok_or("Missing parameter")?;
+        if msg.op == "rack-cancel" {
+            let id: Id = serde_json::from_value(json!(arg)).map_err(|_| "Expected rack UUID")?;
+            let w = self
+                .muted
+                .as_mut()
+                .unwrap()
+                .workers
+                .get_mut(&id)
+                .ok_or("Worker unavailable")?;
+            w.adjustment.take().ok_or("No temporary target")?;
+            return Ok("Temporary target cancelled".into());
+        }
+        let change = Change::parse(arg)?;
+        let id = change.address.rack;
+        let temporary = msg.op == "rack-adjust";
+        let base = &self.editor.base;
+        let mut draft = base.clone();
+        let d = draft
+            .racks
+            .iter_mut()
+            .flatten()
+            .find(|d| d.plan.id == id)
+            .ok_or("Unknown rack")?;
+        let g = self.view.graph.as_deref().ok_or("Missing graph")?;
+        let index = self.proofs().index(base, g);
+        let running = sup.workers.get(&id);
+        if let Some(w) = running {
+            index
+                .unique(&session::Selector::Rack { id })
+                .map_err(|_| "Wait for a verified binding")?;
+            if temporary && w.adjustment.is_some() {
+                return Err("Temporary target already held".into());
+            }
+        } else if temporary
+            || sup.failures.contains_key(&id)
+            || sup.held.contains(&id)
+            || !named(g, &name(&base.uuid, id)).is_empty()
+        {
+            return Err("Requires a verified worker or a clean stopped definition".into());
+        }
+        change.apply(
+            &mut d.plan,
+            temporary,
+            running.and_then(|w| w.adjustment.as_ref()),
+        )?;
+        self.preflight(&draft)?;
+        let risks = session::resolve::rack_feedback(&draft, g, &index);
+        if !risks.is_empty() {
+            return Err(risks.join(" / "));
+        }
+        if temporary {
+            if sup
+                .workers
+                .values()
+                .filter(|w| w.adjustment.is_some())
+                .count()
+                >= MAX_LEASES
+            {
+                return Err("Temporary target limit reached".into());
+            }
+            let w = self.muted.as_mut().unwrap().workers.get_mut(&id).unwrap();
+            w.superseded += change.values.len() as u64 - 1;
+            let mut lease = Lease::new(&change, reply);
+            lease.ticket = msg.expect.clone().unwrap();
+            w.adjustment = Some(lease);
+            return Ok("Temporary target held for up to 30 seconds · safety muted".into());
+        }
+        let changed = self.publish_plan(&draft)?;
+        if let Some(w) = self.muted.as_mut().unwrap().workers.get_mut(&id) {
+            w.adjustment = None;
+        }
+        Ok(if changed {
+            "Target saved · audio application unavailable"
+        } else {
+            "Unchanged · temporary target cleared"
+        }
+        .into())
     }
 }

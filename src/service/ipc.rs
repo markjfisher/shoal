@@ -243,7 +243,7 @@ pub fn incomplete_rack_view(v: &Value) -> Option<&str> {
     }
 }
 
-pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
+fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
     let mut stream = UnixStream::connect(path(&msg.remote)?)
         .map_err(|e| format!("Service unavailable · {e}"))?;
     peer(&stream)?;
@@ -253,7 +253,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
             .set_read_timeout(Some(Duration::from_secs(6)))
             .map_err(|e| e.to_string())?;
     }
-    let data = serde_json::to_vec(&msg).map_err(|e| e.to_string())?;
+    let data = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
     if data.len() >= FRAME {
         return Err("Request exceeds IPC frame limit".into());
     }
@@ -264,7 +264,26 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
         .write_all(&data)
         .and_then(|_| stream.write_all(b"\n"))
         .map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(stream);
+    Ok(BufReader::new(stream))
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn parameter(msg: &Message) -> Result<(Value, UnixStream)> {
+    let mut reader = connect(msg)?;
+    reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(6)))
+        .map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_slice(&read(&mut reader)?).map_err(|e| e.to_string())?;
+    if value["version"] != 1 || !value["code"].is_u64() {
+        return Err("Invalid control reply".into());
+    }
+    Ok((value, reader.into_inner()))
+}
+
+pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
+    let mut reader = connect(&msg)?;
+    let watch = matches!(msg.op.as_str(), "watch" | "canvas" | "rack-adjust");
     let mut last = None;
     loop {
         let value: Value =
