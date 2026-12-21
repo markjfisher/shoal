@@ -44,9 +44,10 @@ context.objects = [
     } }
 ]
 """)
-    if initial_256 or swap_sources:
+    if swap_sources:
         assert audio and audit_cycles
     if initial_256:
+        assert audio
         config.write_text(config.read_text().replace(
             "context.properties = {", "context.properties = {\n    default.clock.quantum = 256"
         ))

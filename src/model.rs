@@ -114,6 +114,19 @@ impl Inventory {
         }
     }
 
+    // A core sync only covers bind requests issued before it.
+    #[cfg(feature = "service")]
+    pub fn bind_watermark(&self) -> u64 {
+        self.next
+    }
+
+    #[cfg(feature = "service")]
+    pub fn needs_bind_sync(&self, covered: u64) -> bool {
+        self.entries
+            .values()
+            .any(|e| e.binding > covered && e.record.is_none())
+    }
+
     pub fn announce(&mut self, id: u32) -> Token {
         self.next += 1;
         self.entries.insert(
@@ -331,4 +344,21 @@ mod tests {
         assert_eq!(Media::from_format("8 bit raw midi"), Some(Media::Midi));
         assert_eq!(Media::from_format("other"), None);
     }
+}
+
+#[cfg(all(test, feature = "service"))]
+#[test]
+fn manager_sync_covers_only_preceding_binds() {
+    let mut inv = Inventory::new(1);
+    inv.announce(3);
+    let covered = inv.bind_watermark();
+    assert!(!inv.needs_bind_sync(covered));
+    assert!(inv.snapshot().is_err());
+    inv.remove(3);
+    inv.announce(3);
+    assert!(inv.needs_bind_sync(covered));
+    assert!(!inv.needs_bind_sync(inv.bind_watermark()));
+    assert!(inv.snapshot().is_err());
+    inv.remove(3);
+    assert!(!inv.needs_bind_sync(covered));
 }

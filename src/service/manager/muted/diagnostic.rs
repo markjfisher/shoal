@@ -21,6 +21,17 @@ impl Supervisor {
             "context.modules = [",
             "context.modules = [\n    { name = libpipewire-module-spa-node-factory }",
         ) + "\ncontext.objects = [\n    { factory = spa-node-factory args = {\n        factory.name = support.node.driver\n        node.name = Private-Driver\n        priority.driver = 20000\n    } }\n]\n";
+        // The QA build can select one other exact fixture. Keep the full
+        // byte comparison and per-invocation checks for both quanta.
+        #[cfg(feature = "service-qa")]
+        let expected = if std::env::var_os("SHOAL_QA_INITIAL_256").is_some() {
+            expected.replace(
+                "context.properties = {",
+                "context.properties = {\n    default.clock.quantum = 256",
+            )
+        } else {
+            expected
+        };
         if !studio
             || !self.routing
             || permit != format!("{}:{}", remote.display(), self.pid).as_str()

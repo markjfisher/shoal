@@ -66,8 +66,8 @@ class Score:
         )
         self.check(not bad, name + " PCM")
 
-    def events(self, name, rows, n):
-        self.require(len(rows) < 1024, name + " trace overflow")
+    def events(self, name, rows, n, *, limit=1024):
+        self.require(len(rows) < limit, name + " trace overflow")
         prev = None
         for r in rows:
             self.require(r["finished"], name + " incomplete record")

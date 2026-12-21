@@ -1,0 +1,11 @@
+1024 0 nine bound, zero links or samples
+1024 1 nine bound, zero links or samples
+1024 2 nine bound, zero links or samples
+256 0 nine bound, zero links or samples
+256 1 nine bound, zero links or samples
+256 2 nine bound, zero links or samples
+idle prepared 1 1
+quarantined 9 4.8 ms Private diagnostic · worker lost · signal: 9 (SIGKILL)
+quarantined 19 595.7 ms Control watchdog
+wrong grant refused
+restart without grant refused audio

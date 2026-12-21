@@ -1,0 +1,12 @@
+PASS edit access, guards, replay, 256→1 lease, cancel, disconnect, explicit commit, layout and route independence
+PASS typed gain, send, mute and bypass, safety retained, conflicting clients serialised
+PASS before-publication revision 0 [] unknown ticket, stopped on reopen
+PASS before-dispatch revision 1 [] unknown ticket, stopped on reopen
+PASS during-apply revision 2 ['dispatch'] unknown ticket, stopped on reopen
+PASS before-ack revision 3 ['dispatch', 'applied'] unknown ticket, stopped on reopen
+PASS apply failure, lost ack, explicit recovery, failed save freeze
+PASS oversized request and combined snapshot refused, request bytes 4143796
+PASS forced gap and full model resync ms 6.37
+PASS saturated adjustments, safety mute and stop {'adjustments': 4, 'clients': 12, 'disconnected_watchers': 0, 'frame': 4194304, 'history': 128, 'peak_clients': 5, 'queue': 8, 'queue_peak': 1}
+PASS uncertain publication froze writes, zero dispatch, explicit reopen
+PASS stall ms 30107.89 resync ms 7.83 {'adjustments': 4, 'clients': 12, 'disconnected_watchers': 1, 'frame': 4194304, 'history': 128, 'peak_clients': 2, 'queue': 8, 'queue_peak': 1}

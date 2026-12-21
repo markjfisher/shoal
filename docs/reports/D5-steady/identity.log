@@ -1,0 +1,11 @@
+ok passed
+drop failed
+duplicate failed
+stale failed
+swap failed
+one sample failed
+previous quantum failed
+invalid failed
+common pause without cycle proof blocked
+common missed driver cycle failed
+overflow blocked

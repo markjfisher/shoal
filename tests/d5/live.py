@@ -12,9 +12,31 @@ from lab import Lab, REMOTE
 
 
 class Live(Fixture):
-    def __init__(self, stack, n, voice, *, audit_cycles=False, private_build=None):
-        lab = Lab(stack, n, audit_cycles=audit_cycles, private_build=private_build)
+    def __init__(
+        self,
+        stack,
+        n,
+        voice,
+        *,
+        audit_cycles=False,
+        private_build=None,
+        initial_256=False,
+        document=None,
+        test_plugins=None,
+    ):
+        lab = Lab(
+            stack,
+            n,
+            audit_cycles=audit_cycles,
+            private_build=private_build,
+            initial_256=initial_256,
+        )
         self.__dict__.update(vars(lab))
+        self.lab = lab
+        if test_plugins is not None:
+            self.env["LADSPA_PATH"] = test_plugins
+        if initial_256:
+            self.env["SHOAL_QA_INITIAL_256"] = "1"
         self.socket = self.root / REMOTE
         self.session = self.root / "data/shoal/sessions/studio.json"
         self.env.update(
@@ -29,8 +51,12 @@ class Live(Fixture):
             "--session",
             "studio",
         ]
-        doc = json.loads((out / "voice.json").read_text())
-        if not voice:
+        doc = (
+            document
+            if document is not None
+            else json.loads((out / "voice.json").read_text())
+        )
+        if document is None and not voice:
             doc["chains"] = []
             doc["racks"][0]["name"] = "Line"
             doc["racks"][0]["plan"]["outputs"][0]["sends"][0]["coefficient"] = -0.5

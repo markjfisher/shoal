@@ -4,11 +4,11 @@ from lab import Lab, ExitStack, clean, ask
 import sys, time
 
 
-def streams(n, seconds, mode):
+def streams(n, seconds, mode, *, matched=False):
     assert mode in ("direct", "local", "child") and n in (1024, 256, 128, 64)
     assert 0 < seconds <= (65536 * n / 48000) - 1
     with ExitStack() as stack:
-        f = Lab(stack, n)
+        f = Lab(stack, n, initial_256=matched and n == 256)
         f.spawn((0, 0, 15))
         f.spawn((1, 15, 0))
         racks = [(j + 2, w, w) for j, w in enumerate([1] * 3 + [2] * 6)]

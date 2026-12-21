@@ -1,0 +1,26 @@
+['Quarantined /tmp/shoal-8_p50fr9/lv2/escape.lv2 · Probe exit status: 1 · Invalid Turtle or external LV2 resource', 'Quarantined /tmp/shoal-8_p50fr9/lv2/feature.lv2 · Probe exit status: 1 · Unsupported required feature · urn:studio:unsupported', 'Quarantined /tmp/shoal-8_p50fr9/lv2/malformed.lv2 · Probe exit status: 1 · Invalid Turtle or external LV2 resource', 'Quarantined /tmp/shoal-8_p50fr9/lv2/remote.lv2 · Probe exit status: 1 · Invalid Turtle or external LV2 resource', 'Ambiguous LV2 URI · urn:studio:test', 'Quarantined /usr/lib/ladspa/la_LoudMax.so · Probe exit status: 1 · /proc/self/fd/3: wrong ELF class: ELFCLASS32', 'Quarantined /usr/lib/ladspa/noise.so · Probe exit status: 1 · Unsupported descriptor or control bounds', 'Quarantined /usr/lib/ladspa/sine.so · Probe exit status: 1 · Unsupported descriptor or control bounds', 'Unreadable /usr/lib/lv2/carla.lv2']
+insert Ambiguous URI · urn:studio:test
+scan Scanning trusted folders · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2.
+insert Processor chain saved · offline history restarted
+insert Processor chain saved · offline history restarted
+apply_preset Processor chain saved · offline history restarted
+set Processor chain saved
+set Stale, replayed or missing --expect · request fresh status
+set Invalid LV2 Atom event or host resource limit
+failure s 5 0.103
+set Connection closed
+failure s 6 0.103
+set Preparation timeout · 2 s
+failure s 7 2.141
+set Unconfirmed LV2 value NaN expected 8 · urn:studio:gain
+failure s 8 0.103
+Processor timeout · 2 s
+recover Offline restart requested · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2
+Offline process signal: 9 (SIGKILL)
+recover Offline restart requested · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2
+Changed library · rescan
+scan Scanning trusted folders · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2.
+recover Missing or changed · Reply test
+scan Scanning trusted folders · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2.
+recover Offline restart requested · result 71ab0480-8dfb-42df-bc26-2c2af3b535f1.1.2
+PASS LV2 preparation, containment and explicit recovery

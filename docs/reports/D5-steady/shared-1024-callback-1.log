@@ -1,0 +1,2 @@
+control passed [] [] {'line': {'samples': 40960, 'bad': 0, 'first': None, 'max_error': 0}, 'witness': {'samples': 40960, 'bad': 0, 'first': None, 'max_error': 0}, 'target': {'samples': 39936, 'bad': 0, 'first': None, 'max_error': 0}}
+incident failed ['incomplete driver cycle', 'driver deadline', 'target coverage'] [] {'line': {'samples': 100352, 'bad': 0, 'first': None, 'max_error': 0}, 'witness': {'samples': 100352, 'bad': 0, 'first': None, 'max_error': 0}, 'target': {'samples': 44032, 'bad': 0, 'first': None, 'max_error': 0}}

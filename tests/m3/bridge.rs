@@ -64,6 +64,16 @@ pub extern "C" fn prepare_rack(id: u32, ni: u32, no: u32, rate: u32) -> Handles 
             })
             .collect(),
     };
+    #[cfg(d5_sum)]
+    let declaration = {
+        assert_eq!((ni, no), (3, 2));
+        let mut rack = declaration;
+        rack.outputs[0].sends.push(Send {
+            source: port(3).id,
+            coefficient: 0.25,
+        });
+        rack
+    };
     let (control, engine) = prepare(&declaration, rate).unwrap();
     Handles {
         owner: Box::new(Owner {

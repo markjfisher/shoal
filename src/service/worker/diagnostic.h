@@ -116,10 +116,12 @@ static void process(void *data, struct spa_io_position *pos) {
   if (ok && rt)
     d5_complete(rt, outs);
 #ifdef SHOAL_D5_TRACE
+#ifndef SHOAL_D5_TIMINGS
   if (event && ok && rt) {
     memcpy(pcm[event - events_log][0], planes.in[0], bytes);
     memcpy(pcm[event - events_log][1], planes.out[0], bytes);
   }
+#endif
   trace_finish(event, ins, outs, ok ? 0 : error ? error : 23);
 #endif
   if (!ok) {

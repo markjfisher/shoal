@@ -7,7 +7,7 @@ struct observation {
     char kind;
     uint64_t ns;
 };
-static struct observation logbook[16384];
+static struct observation logbook[65536];
 static atomic_uint total;
 static void record_event(unsigned id, char kind)
 {
@@ -26,8 +26,8 @@ static void started(void *data) { record_event(((struct counter *)data)->id, 'S'
 static void completed(void *data) { record_event(((struct counter *)data)->id, 'C'); }
 static void incomplete(void *data) { record_event(((struct counter *)data)->id, 'I'); }
 
-static struct spa_hook link_hooks[32];
-static unsigned link_count, link_ids[32];
+static struct spa_hook link_hooks[128];
+static unsigned link_count, link_ids[128];
 static void changed(void *data, enum pw_link_state old,
                     enum pw_link_state state, const char *error)
 {

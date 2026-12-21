@@ -9,14 +9,23 @@ struct event {
 };
 static struct event *events_log;
 static unsigned cursor;
+#ifdef SHOAL_D5_TIMINGS
+// Long private measurements store timing and masks only. No PCM in the worker.
+enum { LIMIT = 65536 };
+#else
 enum { LIMIT = 1024 };
-#ifdef SHOAL_PRIVATE_D5
+#endif
+#if defined(SHOAL_PRIVATE_D5) && !defined(SHOAL_D5_TIMINGS)
 static float (*pcm)[2][2048];
 #endif
 static void trace_init(const char *root) {
   int dir = open(root, O_DIRECTORY | O_RDONLY);
   char name[64];
+#ifdef SHOAL_D5_TIMINGS
+  snprintf(name, sizeof name, "timings-%d", getpid());
+#else
   snprintf(name, sizeof name, "clock-%d", getpid());
+#endif
   int fd = openat(dir, name, O_CREAT | O_RDWR | O_EXCL, 0600);
   size_t bytes = LIMIT * sizeof(struct event);
   if (fd < 0 || ftruncate(fd, bytes))
@@ -26,7 +35,7 @@ static void trace_init(const char *root) {
     _exit(92);
   memset(events_log, 0, bytes);
   close(fd);
-#ifdef SHOAL_PRIVATE_D5
+#if defined(SHOAL_PRIVATE_D5) && !defined(SHOAL_D5_TIMINGS)
   snprintf(name, sizeof name, "planes-%d", getpid());
   fd = openat(dir, name, O_CREAT | O_RDWR | O_EXCL, 0600);
   bytes = LIMIT * sizeof(*pcm);
@@ -61,6 +70,13 @@ static void trace_finish(struct event *e, uint64_t i, uint64_t o, unsigned s) {
     e->inputs = i;
     e->outputs = o;
     e->status = s;
+#ifdef SHOAL_D5_TIMINGS
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    uint64_t dt = t.tv_sec * 1000000000ull + t.tv_nsec - e->ns;
+    e->finished = dt > UINT32_MAX ? UINT32_MAX : (uint32_t)dt;
+#else
     e->finished = 1;
+#endif
   }
 }

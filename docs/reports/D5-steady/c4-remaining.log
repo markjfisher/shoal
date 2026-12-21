@@ -1,0 +1,4 @@
+PASS rack to rack, stopped and failed holds across manager restart
+PASS lost ordering persisted for review, no replay of stale client addition
+PASS 10 repeated activations, 25 changes without repair ms 30117.93
+PASS divergence through restart, resume, no resurrection, defaults and serials

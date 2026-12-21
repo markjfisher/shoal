@@ -64,7 +64,10 @@ static void process(void *data, struct spa_io_position *p) {
   for (unsigned ch = 0; ch < channels; ch++) {
     struct pw_buffer *b = pw_filter_dequeue_buffer(ports[ch]);
     if (!b) {
+#ifndef SHOAL_D5_TIMINGS
       head->failed = 2;
+#endif
+      // The steady harness scores required planes from server link lifetimes.
       continue;
     }
 #ifdef SHOAL_D5_TRACE
@@ -78,11 +81,19 @@ static void process(void *data, struct spa_io_position *p) {
     float *plane = samples + (k * channels + ch) * n;
     if (source) {
       for (unsigned i = 0; i < n; i++) {
+#ifdef SHOAL_D5_TIMINGS
+        unsigned frame = k*n + i;
+        unsigned h = frame * 2654435761u + ch * 2246822519u;
+        plane[i] = voice ? speech[frame % length] :
+          frame % 4096 == 0 ? 0.625f + (float)(frame / 4096) / 32768.f :
+          ((int)((h ^ (h >> 16)) & 65535) - 32768) / 262144.f;
+#else
         unsigned h = (unsigned)(at + i) * 2654435761u + ch * 2246822519u;
         plane[i] = voice ? speech[(k * n + i) % length]
                    : (at + i) % 4096 == 0
                        ? 1.f
                        : ((int)((h ^ (h >> 16)) & 1023) - 512) / 4096.f;
+#endif
       }
       memcpy(d->data, plane, n * 4);
       *c = (struct spa_chunk){.size = n * 4, .stride = 4};
@@ -138,8 +149,13 @@ int main(int argc, char **argv) {
   channels = atoi(argv[4]);
   capacity = atoi(argv[5]);
   voice = atoi(argv[6]);
+#ifdef SHOAL_D5_TIMINGS
+  assert((n == 256 || n == 1024) && channels && channels <= 15 &&
+         capacity && capacity < LIMIT && (uint64_t)n * channels * capacity <= 450000000);
+#else
   assert(n && n <= 2048 && channels && channels <= 16 && capacity &&
          (uint64_t)n * channels * capacity <= 16000000);
+#endif
   if (source && voice) {
     FILE *f = fopen(identity ? getenv("SHOAL_D5_IDENTITY") : "target/d5/input.f32", "rb");
     assert(f);

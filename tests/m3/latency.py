@@ -4,9 +4,9 @@ from lab import Lab, ExitStack, clean, by
 import time, json
 
 
-def run(n, local, *, probe=None):
+def run(n, local, *, probe=None, matched=False):
     with ExitStack() as stack:
-        f = Lab(stack, n)
+        f = Lab(stack, n, initial_256=matched and n == 256)
         f.env["SHOAL_PROBE_STAMPS"] = "1"
         if probe:
             assert n == 256

@@ -455,11 +455,20 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         // Never drain the event loop with an outstanding inventory borrow.
         #[cfg(feature = "service")]
         if sink.manager_pid().is_some() && model.borrow().dirty {
-            let seq = core.sync(0)?;
+            // New globals can arrive while dispatching the barrier. Their
+            // bind requests follow it. Cover outstanding new binds before
+            // classifying the snapshot, under the same absolute deadline.
             let since = Instant::now();
-            while done.get() != Some(seq) {
-                dispatch();
-                health.check(since.elapsed(), "manager sync")?;
+            loop {
+                let covered = model.borrow().bind_watermark();
+                let seq = core.sync(0)?;
+                while done.get() != Some(seq) {
+                    dispatch();
+                    health.check(since.elapsed(), "manager sync")?;
+                }
+                if !model.borrow().needs_bind_sync(covered) {
+                    break;
+                }
             }
             probe = None;
             last_probe = Instant::now();

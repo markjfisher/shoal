@@ -41,7 +41,10 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
     .arg(&obj);
     if name == "native.o" {
         println!("cargo:rerun-if-env-changed=SHOAL_D5_TRACE");
-        if std::env::var_os("SHOAL_D5_TRACE").is_some() {
+        println!("cargo:rerun-if-env-changed=SHOAL_D5_TIMINGS");
+        if std::env::var_os("SHOAL_D5_TIMINGS").is_some() {
+            cc.args(["-DSHOAL_D5_TRACE", "-DSHOAL_D5_TIMINGS"]);
+        } else if std::env::var_os("SHOAL_D5_TRACE").is_some() {
             cc.arg("-DSHOAL_D5_TRACE");
         }
     }

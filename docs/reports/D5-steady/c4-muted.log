@@ -1,0 +1,28 @@
+[('existing', 'external #125 · active'), ('record-left', 'service #158 · active'), ('record-right', 'Owner paused'), ('late-arrival', 'late · Waiting · no matching node'), ('feed', 'service #159 · active'), ('mix', 'service #160 · active')]
+[('existing', 'external #125 · active'), ('record-left', 'service #158 · active'), ('record-right', 'Owner paused'), ('late-arrival', 'late · Waiting · no matching node'), ('feed', 'c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required'), ('mix', 'c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required')]
+PASS smoke
+PASS binding and convergence ms {'independent': [[69.48, 77.75]], 'rack-first': [[None, 54.98], [None, 77.34], [None, 56.04], [None, 53.65], [None, 56.2]], 'source-first': [[72.59, 130.82], [72.44, 130.64], [73.79, 132.56], [72.44, 130.58], [72.83, 132.31]], 'worker': [[72.25, 130.64], [72.03, 130.42], [72.89, 131.01], [71.97, 130.2], [72.39, 130.47]], 'service': [[69.78, 99.34], [69.99, 99.82], [74.05, 132.6], [69.73, 99.43], [74.13, 132.3]], 'replacement-independent': [[None, 224.06], [None, 204.59], [None, 224.57], [None, 229.8], [None, 225.29]], 'replacement-rack': [[71.86, 130.27], [72.11, 130.09], [71.8, 129.77], [72.3, 130.65], [72.57, 131.04]]}
+PASS external satisfaction, mixed refusal, monitor cycle, ownership and release guard
+PASS stereo independent deletion
+PASS stereo rejected
+PASS stereo interrupted
+PASS storage freeze, intent and link retained
+PASS active manager cleanup ms 16.96
+PASS uncertain recovery with explicit restart and resume
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 763, in <module>
+    globals()[case](f)
+    ~~~~~~~~~~~~~~~^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 597, in residual
+    f.stop()
+    ~~~~~~^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 77, in stop
+    self.edit("stop", "--release")
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 74, in edit
+    return self.call(*args, "--edit", "--expect", expect, allow=allow)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m2/service.py", line 55, in call
+    assert r.returncode in allow, (args, r.returncode, r.stdout[:500], r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (('stop', '--release', '--edit', '--expect', '5424d8f9-02b7-4169-8ad0-1be2d451ff01.1.7.2.11'), 3, '{"code":3,"message":"Stale, replayed or missing --expect · request fresh status","version":1}\n', '')

@@ -1,0 +1,13 @@
+fixture Counter({'Port': 87, 'Node': 22, 'Link': 16, 'Device': 1})
+B1/B2 one-shot ms [5.158, 5.201, 6.095, 5.294, 5.932, 5.376, 5.521, 5.264, 5.517, 5.48]
+watch initial ms 4.362
+B3 cycle 1 ms [0.859, 0.695, 1.128, 0.634, 0.812]
+B3 cycle 2 ms [1.386, 1.013, 0.907, 0.46, 0.845]
+B3 cycle 3 ms [0.917, 0.657, 0.913, 0.454, 0.943]
+B3 cycle 4 ms [1.051, 0.926, 0.886, 0.472, 0.749]
+B3 cycle 5 ms [0.885, 0.982, 0.826, 0.465, 0.782]
+B6 independent info events Counter({'Port': 70, 'Node': 20, 'Link': 5})
+B6 audit Counter({'+Client': 198, '-Client': 198, '+Port': 20, '-Port': 20, '+Node': 5, '+Link': 5, '-Link': 5, '-Node': 5}) frames 30 pw-dump warnings Counter({'optional SPA params': 52})
+B5 absent 2.132 ms No such file or directory (os error 2)
+B5 silent 4012.833 ms timeout waiting for registry sync
+B5 terminated server 3.144 ms shoal: /tmp/shoal-0usjvfqu/shoal-m0: PipeWire error on proxy 0 (-32): connection error
