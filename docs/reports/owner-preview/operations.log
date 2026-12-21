@@ -1,0 +1,27 @@
+loaded d607facadd74a9740e036b285756cfec58170cd71d770c0f3517777c5fccb3ff 39
+missing plugins refused
+Released managed links, baseline intact
+refused Private rehearsal requires verified fixture grant
+refused Review the current session digest
+loaded a8c8773ab17441111ab0cbc9fba2aa664cb5857211b614887f66270da425105d 39
+peer or duplicate refused Private server PID or executable mismatch
+
+peer or duplicate refused Remote already managed
+
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Traceback (most recent call last):
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 113, in <module>
+    globals()[key](Preview(stack))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 59, in exercise
+    s = ready(f)
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 9, in ready
+    f.edit("owner-arm")
+    ~~~~~~^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/m3/c4.py", line 74, in edit
+    return self.call(*args, "--edit", "--expect", expect, allow=allow)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m2/service.py", line 55, in call
+    assert r.returncode in allow, (args, r.returncode, r.stdout[:500], r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (('owner-arm', '--edit', '--expect', 'a3ba9b00-56b5-4b21-b2be-e4a7f932375d.1.68.79.71'), 2, '{"code":2,"message":"Paused route route-6","version":1}\n', '')

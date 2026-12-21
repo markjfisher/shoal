@@ -151,7 +151,7 @@ pub fn draw(
                 "{}   /   {}",
                 state.data["session"].as_str().unwrap_or_default(),
                 if state.diagnostic() {
-                    "Private diagnostic"
+                    state.native_label()
                 } else {
                     "Safety mute"
                 }
@@ -644,7 +644,7 @@ impl<'a> Scene<'a> {
         let (kind, accent) = if nav.patch.rack_name(card.node.key).is_some() {
             (
                 if nav.patch.diagnostic() {
-                    "Rack   ·   Private DSP"
+                    "Rack   ·   Native DSP"
                 } else {
                     "Rack   ·   Safety mute"
                 },

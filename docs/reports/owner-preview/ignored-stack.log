@@ -1,0 +1,45 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/lib.rs (target/debug/deps/shoal-a89e630aed5773bd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/shoal-2e2b6f10134e87d0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s
+
+     Running unittests src/ladspa/main.rs (target/debug/deps/shoal_ladspa-86cb69e41b264ec4)
+
+running 3 tests
+test offline_blocks ... FAILED
+test native::native_pcm ... FAILED
+test native::irregular_handover ... ok
+
+failures:
+
+---- offline_blocks stdout ----
+
+thread 'offline_blocks' (2699818) panicked at src/ladspa/main.rs:273:13:
+assertion `left == right` failed
+  left: Stats { allocations: 3, deallocations: 0, reallocations: 0, bytes_allocated: 108, bytes_deallocated: 0, bytes_reallocated: 0 }
+ right: Stats { allocations: 0, deallocations: 0, reallocations: 0, bytes_allocated: 0, bytes_deallocated: 0, bytes_reallocated: 0 }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- native::native_pcm stdout ----
+
+thread 'native::native_pcm' (2699817) panicked at src/ladspa/native.rs:452:13:
+assertion `left == right` failed
+  left: Stats { allocations: 6, deallocations: 8, reallocations: 0, bytes_allocated: 368, bytes_deallocated: 628, bytes_reallocated: 0 }
+ right: Stats { allocations: 0, deallocations: 0, reallocations: 0, bytes_allocated: 0, bytes_deallocated: 0, bytes_reallocated: 0 }
+
+
+failures:
+    native::native_pcm
+    offline_blocks
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.71s
+
+error: test failed, to rerun pass `--bin shoal-ladspa`

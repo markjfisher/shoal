@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+out="$PWD/target/owner"
+mkdir -p "$out"
+chmod 700 "$out"
+unset SHOAL_D5_TRACE SHOAL_D5_TIMINGS
+case "${1:-tools}" in
+ tools)
+    test ! -e "$out/shoal"
+    cargo build --release --locked --features owner-preview
+    cp target/release/{shoal,shoal-ladspa} "$out/"
+    cc -O2 -Wall -Werror tests/owner/gain.c -o "$out/gain" -ldl
+    cc -O2 tests/owner/reference.c -o "$out/reference" -ldl -lm
+    cc -O3 -Wall -Werror tests/owner/long.c -o "$out/long" -lm
+    cc -O3 tests/owner/lag.c -o "$out/lag" -lm
+    cc -O2 -Wall -Werror -DSHOAL_D5_TIMINGS -DSHOAL_D5_TRACE -DSHOAL_OWNER_SIGNAL tests/d5/probe.c $(pkg-config --cflags --libs libpipewire-0.3) -o "$out/probe"
+    python -B tests/owner/studio.py
+    ;;
+ pin)
+    test "$#" = 2
+    printf '%s  %s\n' "$2" "$out/studio.json" | sha256sum --check -
+    "$out/shoal" --validate "$out/studio.json"
+    SHOAL_OWNER_PROFILE="$out/studio.json" cargo build -j2 --locked --release --features owner-preview
+    mkdir "$out/release"
+    cp target/release/{shoal,shoal-ladspa} "$out/studio.json" "$out/release/"
+    cd "$out/release"
+    sha256sum shoal shoal-ladspa studio.json "$HOME/audio/plugins/ladspa/librnnoise_ladspa.so" /usr/lib/ladspa/{ZamCompX2-ladspa,la_LoudMax64}.so >SHA256SUMS
+    ;;
+ *) exit 2;;
+esac

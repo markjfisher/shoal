@@ -125,7 +125,7 @@ impl Navigation {
             title.right_center(),
             Align2::RIGHT_CENTER,
             if state.diagnostic() {
-                "Private diagnostic"
+                state.native_label()
             } else {
                 "Safety mute · silent"
             },

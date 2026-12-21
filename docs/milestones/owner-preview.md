@@ -1,6 +1,6 @@
 # Owner preview · one studio, one reversible migration
 
-**Proposal for review · 21 December 2026.** Bring forward the deployment, session, baseline and rollback work from [M8](../M8-replacement.md). Deliver one pinned Arch build and one owner-approved studio for routine use on Hyprland, with Shoal replacing Carla processing and qpwgraph patching. **No hardware trial or cutover is authorised.** Plan approval would permit private implementation and verification only.
+**Approved for private work · 21 December 2026.** [Candidate report](../reports/owner-preview.md) · [Handover sheet](../owner-preview.md). Bring forward the deployment, session, baseline and rollback work from [M8](../M8-replacement.md). Deliver one pinned Arch build and one owner-approved studio for routine use on Hyprland, with Shoal replacing Carla processing and qpwgraph patching. **No hardware trial or cutover is authorised.** Approval permits private implementation and verification only.
 
 Keep three separate decisions in the release record.
 
@@ -8,7 +8,7 @@ Keep three separate decisions in the release record.
 2. **Owner acceptance** covers only the tested build, device, plugins, routing and operating profile. A trial ends in rollback. Daily use needs a separate explicit decision.
 3. **Public/live acceptance remains failed.** Preserve [D5 and B criteria, failures and stop rules](D5-continuation.md), [synchronous fault verdicts](D5-synchronous.md) and all earlier results. No retrospective pass, general hardware support or M8 sign-off follows from a preview pass.
 
-**Decision requested.** Approve one integrated private delivery against the contract below, including the external monitor age rule, ten-minute private run, one fault set and mandatory trial rollback. The route worksheet and normal quantum need owner confirmation before qualifying the build. If several quanta are routine, one profile cannot stand in for the others.
+**Approved scope.** One integrated private delivery against the contract below, including the external monitor age rule, ten-minute private run, one fault set and mandatory trial rollback. The route worksheet and normal quantum need owner confirmation before qualifying the build. If several quanta are routine, one profile cannot stand in for the others.
 
 ## Freeze the intended studio first
 

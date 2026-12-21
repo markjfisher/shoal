@@ -85,17 +85,32 @@ pub fn run(
     model: Option<bool>,
     fixture: Option<(i32, bool)>,
     studio: bool,
+    owner: Option<&str>,
 ) -> Result<()> {
     let mut muted = fixture
-        .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing))
+        .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing, owner.is_some()))
         .transpose()?;
     #[cfg(feature = "private-d5")]
     if let Some(s) = &mut muted {
+        #[cfg(feature = "owner-preview")]
+        if owner.is_some() {
+            s.owner_authorize(&remote)?;
+        } else {
+            s.authorize(&remote, studio)?;
+        }
+        #[cfg(not(feature = "owner-preview"))]
         s.authorize(&remote, studio)?;
     }
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
+    #[cfg(feature = "owner-preview")]
+    if let Some(hash) = owner {
+        muted
+            .as_mut()
+            .unwrap()
+            .pin(&remote, &path, hash, &editor.base)?;
+    }
     if editor.base.schema >= 4 && !cfg!(feature = "lv2") {
         return Err("Schema 4+ requires --features lv2".into());
     }
@@ -564,6 +579,14 @@ impl Manager {
                     },
                 );
             } else if row.state == "ready" && eligible.is_none() {
+                #[cfg(feature = "owner-preview")]
+                if self.owner_mode()
+                    && r.input.node == "playback"
+                    && r.output.node == "discord_sink"
+                {
+                    // External hardware monitor must never be made by staging.
+                    continue;
+                }
                 eligible = Some((r.key.clone(), row.pair.unwrap()));
             }
         }
@@ -1018,11 +1041,18 @@ impl Manager {
         if matches!(msg.op.as_str(), "offline" | "offline-test") {
             return self.lab_command(&msg);
         }
+        #[cfg(feature = "owner-preview")]
+        if self.owner_mode()
+            && let Err(e) = self.owner_command(&msg)
+        {
+            return error(2, &e);
+        }
         if self.editor.base.schema >= 3
             && !(self.muted.as_ref().is_some_and(|s| s.diagnostic)
                 && matches!(
                     msg.op.as_str(),
                     "activate"
+                        | "owner-arm"
                         | "rack-stop"
                         | "rack-restart"
                         | "rack-adjust"
@@ -1146,6 +1176,10 @@ impl Manager {
                 } else {
                     "Muted fixture · links are never created or restored · stopping removes any incident links"
                 }.into();
+                #[cfg(feature = "owner-preview")]
+                if self.owner_mode() {
+                    lines[0]="Owner preview · activate stages routing and muted workers · owner-arm permits live output".into();
+                }
                 lines.extend(session::resolve::rack_feedback(
                     &self.editor.base,
                     g,
@@ -1178,7 +1212,7 @@ impl Manager {
                 };
             }
             (_, Some(_)) if rack => {}
-            ("activate" | "stop", None)
+            ("activate" | "stop" | "owner-arm", None)
             | ("layout" | "patch" | "manage" | "add" | "pause" | "resume" | "forget", Some(_)) => {}
             _ => {
                 return error(
@@ -1192,7 +1226,8 @@ impl Manager {
                 || (!self.fixture_routing() || rack && !definition && !parameter)
                     && !matches!(
                         (msg.op.as_str(), arg),
-                        ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
+                        ("activate" | "stop" | "owner-arm", None)
+                            | ("rack-restart" | "rack-stop", Some(_))
                     ))
         {
             return error(
@@ -1222,7 +1257,7 @@ impl Manager {
             return error(3, "Operation pending · inspect result and resync");
         }
         if let Some(s) = &self.muted
-            && (rack || matches!(msg.op.as_str(), "activate" | "stop"))
+            && (rack || matches!(msg.op.as_str(), "activate" | "stop" | "owner-arm"))
             && !s.reviewed(&ticket)
         {
             return error(3, "Run rack-preview before authorising");
@@ -1263,6 +1298,19 @@ impl Manager {
             Ok(doc) if doc == self.editor.base => {}
             Ok(_) => return error(3, "Stale session on disk · restart and review"),
             Err(e) => return error(4, &e),
+        }
+        if msg.op == "owner-arm" {
+            #[cfg(feature = "owner-preview")]
+            if self.owner_mode() {
+                return match self.owner_arm() {
+                    Ok(()) => {
+                        self.sequence += 1;
+                        self.snapshot(None)
+                    }
+                    Err(e) => error(2, &e),
+                };
+            }
+            return error(2, "Not an owner preview");
         }
         self.sequence += 1;
         let result = if self.muted.is_some() && (rack || msg.op == "activate") {

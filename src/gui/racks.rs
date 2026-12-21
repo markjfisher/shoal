@@ -45,7 +45,8 @@ impl Racks {
         let Some(rows) = data.get("muted_workers") else {
             return Ok(None);
         };
-        let private = data["private_diagnostic"] == true;
+        let private = data["private_diagnostic"] == true
+            || (cfg!(feature = "owner-preview") && data["owner_preview"].is_object());
         if private
             && (!cfg!(feature = "private-d5") || data["fixture_routing"] != true || doc.schema < 3)
         {
@@ -157,8 +158,16 @@ impl Patchbay {
 }
 
 impl State {
+    pub fn native_label(&self) -> &'static str {
+        match self.data["owner_preview"]["armed"].as_bool() {
+            Some(true) => "Owner preview · live",
+            Some(false) => "Owner preview · inhibited",
+            None => "Private diagnostic",
+        }
+    }
     pub fn diagnostic(&self) -> bool {
         self.data["private_diagnostic"] == true
+            || (cfg!(feature = "owner-preview") && self.data["owner_preview"].is_object())
     }
     pub fn rack_endpoint(&self, e: &session::Endpoint) -> Option<(String, Option<Target>)> {
         let (i, d) = self

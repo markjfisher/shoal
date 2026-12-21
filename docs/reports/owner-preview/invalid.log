@@ -1,0 +1,19 @@
+loaded 95a018b84cb3cb2ea1ff609276b75a74f50eea65d1e97a032ddf1ec9b01da27a 4
+staged 6 [('Voice', 'bound'), ('Line', 'bound')]
+incident [('quarantined', 'Private diagnostic · renderer or plugin fault · exit status: 27'), ('bound', None)]
+[W][13:18:11.404329] spa.mixer-dsp | [     mixer-dsp.c:  855 impl_node_process()] 0x5619c11b39b8: (0 suppressed) out of buffers (1)
+[W][13:18:11.679588] spa.mixer-dsp | [     mixer-dsp.c:  855 impl_node_process()] 0x557708e909b8: (0 suppressed) out of buffers (1)
+Traceback (most recent call last):
+  File "~/dev/rust/shoal/tests/owner/faults.py", line 175, in <module>
+    trial(f, kind, folder)
+    ~~~~~^^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/faults.py", line 131, in trial
+    stage = f.wait(
+        lambda s: all(
+    ...<3 lines>...
+        timeout=5,
+    )
+  File "tests/m2/service.py", line 66, in wait
+    assert time.monotonic() < end, (
+           ^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (None, [('leg-0', 'paused', 'Interrupted operation · review before resume', 'Storage failure · inspect residuals · Owner binding lost · disarmed · review before restart · Failed or unconfirmed · Failed · Creation proxy was removed'), ('leg-1', 'waiting', '3bbed26a-c029-5f17-88a0-3e2639648a7b · Waiting · verified rack binding required', 'Service · #139 · active · Shoal · Voice · private diagnostic #132 / port-b2613eb417a15507a2903762c06cc879 [FL] #134 to App0 #94 / input_FL [FL] #95'), ('leg-2', 'waiting', '97ff52dc-deae-501d-ad04-6fc23b772679 · Waiting · verified rack binding required', 'Service · #140 · active · Synthetic · capture #17 / capture_AUX2 [AUX2] #23 to Shoal · Line · private diagnostic #135 / port-c19065990bb85c2390fe6aa050d14057 [FL] #136'), ('leg-3', 'waiting', '97ff52dc-deae-501d-ad04-6fc23b772679 · Waiting · verified rack binding required', 'Service · #141 · active · Shoal · Line · private diagnostic #135 / port-3915ce6635185198afbcd40f67e7855f [FL] #137 to App1 #99 / input_FL [FL] #100')])

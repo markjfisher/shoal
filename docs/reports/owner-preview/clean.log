@@ -1,0 +1,7 @@
+loaded da059477fd8c2f71997d6afc1e93fa2d4ea7e64f28e51e55c68d2ec59f00ae91 4
+staged 6 [('Voice', 'bound'), ('Line', 'bound')]
+driver 17 cycles 61 incomplete 0 xruns {} journal 2864
+outstanding Counter()
+misses []
+healthy errors 0 blocks 39 of 39 transitions [(0, 'silent'), (3, 'audio'), (4, 'silent'), (16, 'audio')] header [50, 0, 16384, 67584, 1262]
+target errors 0 blocks 39 of 39 transitions [(0, 'silent'), (2, 'audio'), (3, 'silent'), (16, 'audio')] header [50, 0, 15360, 66560, 1503]

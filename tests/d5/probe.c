@@ -24,6 +24,12 @@ static bool source, identity;
 static void *ports[16];
 static float speech[480000];
 static unsigned length;
+#ifdef SHOAL_OWNER_SIGNAL
+#include <signal.h>
+static volatile sig_atomic_t start_signal;
+static unsigned begin;
+static void start_source(int sig) { (void)sig; start_signal=1; }
+#endif
 struct header {
   atomic_uint done;
   unsigned failed;
@@ -61,6 +67,12 @@ static void process(void *data, struct spa_io_position *p) {
     return;
   }
   head->next = at + n;
+#ifdef SHOAL_OWNER_SIGNAL
+  if(source && start_signal && !begin) {
+    begin=k+1;
+    atomic_store((atomic_uint*)(samples+channels*n*capacity),begin);
+  }
+#endif
   for (unsigned ch = 0; ch < channels; ch++) {
     struct pw_buffer *b = pw_filter_dequeue_buffer(ports[ch]);
     if (!b) {
@@ -82,11 +94,21 @@ static void process(void *data, struct spa_io_position *p) {
     if (source) {
       for (unsigned i = 0; i < n; i++) {
 #ifdef SHOAL_D5_TIMINGS
+#ifdef SHOAL_OWNER_SIGNAL
+        unsigned ordinal=k+1-begin;
+        unsigned frame=ordinal*n+i;
+        unsigned h=frame*2654435761u+ch*2246822519u;
+        // Silence up to explicit start, then one lane per block and all together.
+        plane[i]= !begin || (ordinal<15 && ordinal!=ch) ? 0 :
+          ch==0 ? speech[frame%length] :
+          ((int)((h^(h>>16))&65535)-32768)/1048576.f;
+#else
         unsigned frame = k*n + i;
         unsigned h = frame * 2654435761u + ch * 2246822519u;
         plane[i] = voice ? speech[frame % length] :
           frame % 4096 == 0 ? 0.625f + (float)(frame / 4096) / 32768.f :
           ((int)((h ^ (h >> 16)) & 65535) - 32768) / 262144.f;
+#endif
 #else
         unsigned h = (unsigned)(at + i) * 2654435761u + ch * 2246822519u;
         plane[i] = voice ? speech[(k * n + i) % length]
@@ -168,6 +190,10 @@ int main(int argc, char **argv) {
   int dir = open(root, O_DIRECTORY | O_RDONLY);
   int file = openat(dir, argv[7], O_CREAT | O_RDWR | O_EXCL, 0600);
   size_t bytes = sizeof *head + n * channels * capacity * 4;
+#ifdef SHOAL_OWNER_SIGNAL
+  bytes+=sizeof(atomic_uint);
+  if(source)signal(SIGUSR2,start_source);
+#endif
   assert(file >= 0 && !ftruncate(file, bytes));
   head = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
   assert(head != MAP_FAILED);

@@ -1,0 +1,35 @@
+loaded e0192ef956f660d3b0c93c8b19d0b09e34c0b8d929816f225f68dc96190e7f95 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+loaded fb28f180d7686656a665bdcdd11f0abf7040ee51331e1d301e1a7e5e6c20aefa 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+state {'armed': False, 'digest': 'fb28f180d7686656a665bdcdd11f0abf7040ee51331e1d301e1a7e5e6c20aefa'} {'Incomplete': 'unresolved references or state for global 17'} Owner binding lost · disarmed · review before restart [('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None)]
+capture identity loss, returned inhibited Owner binding lost · disarmed · review before restart
+Released managed links, baseline intact
+previous owner restored, defaults unchanged []
+loaded 3f0695f4c28f25e1ad717222093870b089a498801e8610c5fb1f5f0decc7d2db 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+loaded 560eb0a37c7f4dc1dff534fd1a88281cddabc0e41742408934bbaef210705670 39
+emergency clean, cold restart inactive
+Released managed links, baseline intact
+loaded a99bd5badafce1b9f0172f7c1c0ba3489c5b22527e4ba5b02fffff95fd1a992a 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+state {'armed': False, 'digest': 'a99bd5badafce1b9f0172f7c1c0ba3489c5b22527e4ba5b02fffff95fd1a992a'} Live Owner binding lost · disarmed · review before restart [('stopped', None), ('stopped', None), ('stopped', None), ('stopped', None), ('stopped', None)]
+external break persisted pause
+Traceback (most recent call last):
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 134, in <module>
+    globals()[key](Preview(stack))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 120, in divergence
+    f.shutdown()
+    ~~~~~~~~~~^^
+  File "~/dev/rust/shoal/tests/owner/check.py", line 92, in shutdown
+    self.edit("stop","--release",expect=self.call("rack-preview",allow=(0,1,4))["expect"])
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/m3/c4.py", line 74, in edit
+    return self.call(*args, "--edit", "--expect", expect, allow=allow)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m2/service.py", line 55, in call
+    assert r.returncode in allow, (args, r.returncode, r.stdout[:500], r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (('stop', '--release', '--edit', '--expect', 'bd37c7ba-fb49-4e52-98a8-51e7ebc5b688.1.62.79.68'), 3, '{"code":3,"message":"Stale, replayed or missing --expect · request fresh status","version":1}\n', '')

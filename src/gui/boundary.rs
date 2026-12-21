@@ -541,7 +541,7 @@ impl Patchbay {
             ui.colored_label(
                 Color32::from_rgb(255, 190, 108),
                 if s.diagnostic() {
-                    "Private diagnostic"
+                    s.native_label()
                 } else {
                     "Safety mute"
                 },

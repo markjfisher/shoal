@@ -1,0 +1,6 @@
+loaded 5d65cf58ee42c1bbcfae914380e1e90e198a4d99398f48a1a49f6a90c1b61c61 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+[]
+[('Voice', 66560, 17), ('Line', 60416, 17), ('Master', 49152, 17), ('Chat mic', 45056, 17), ('Recording', 41984, 17)]
+{'armed': True, 'digest': '5d65cf58ee42c1bbcfae914380e1e90e198a4d99398f48a1a49f6a90c1b61c61'} {'applied_at': 70656, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 1024, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 700902842139839, 'position': 73728, 'stream': 0}, 'mixer': 1, 'queued': 3, 'samples': 73728, 'schedule': 1, 'sequence': 5, 'wakes': 0, 'xruns': 0}
+Released managed links, baseline intact

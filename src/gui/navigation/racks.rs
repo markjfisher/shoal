@@ -42,7 +42,7 @@ impl Navigation {
             .selectable_label(
                 self.rack_list || self.rack_detail.is_some(),
                 RichText::new(if s.diagnostic() {
-                    format!("Private racks   {bound}/{}", workers.len())
+                    format!("Native racks   {bound}/{}", workers.len())
                 } else if s.doc.schema >= 3 {
                     format!("Racks   {}   ·   Offline", workers.len())
                 } else {
@@ -80,7 +80,7 @@ impl Navigation {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if state.diagnostic() {
-                        ui.colored_label(GOLD, "Private diagnostic · processing permitted");
+                        ui.colored_label(GOLD, state.native_label());
                         return;
                     }
                     ui.colored_label(GOLD, "Safety mute");

@@ -90,6 +90,13 @@ impl Studio {
         }
         v
     }
+    #[cfg(feature = "owner-preview")]
+    pub(super) fn owner_ready(&self, c: &Chain) -> Result<()> {
+        if self.faults.contains_key(&c.rack) {
+            return Err("Plugin unavailable".into());
+        }
+        self.paths(c).map(drop)
+    }
     fn paths(&self, c: &Chain) -> Result<Vec<PathBuf>> {
         c.processors
             .iter()

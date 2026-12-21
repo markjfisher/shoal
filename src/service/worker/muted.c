@@ -117,9 +117,17 @@ int main(int argc, char **argv) {
   struct sockaddr_un addr = {0};
   socklen_t length = sizeof addr;
   char path[sizeof addr.sun_path];
+#ifdef SHOAL_OWNER
+  owner = getenv("SHOAL_OWNER_WORKER") != NULL;
+  const char *owner_socket = getenv("SHOAL_OWNER_SOCKET");
+  if (owner_socket) {
+    if (!owner || snprintf(path,sizeof path,"/run/user/%u/pipewire-0",geteuid()) >= (int)sizeof path ||
+        strcmp(path,owner_socket)) return 2;
+  } else
+#endif
   if (!dir || strncmp(dir, "/tmp/shoal-", 11) ||
-      snprintf(path, sizeof path, "%s/shoal-m0", dir) >= (int)sizeof path ||
-      getpeername(1, (struct sockaddr *)&addr, &length) ||
+      snprintf(path, sizeof path, "%s/shoal-m0", dir) >= (int)sizeof path) return 2;
+  if (getpeername(1, (struct sockaddr *)&addr, &length) ||
       addr.sun_family != AF_UNIX || length > sizeof addr ||
       strncmp(addr.sun_path, path, sizeof path))
     return 2;
@@ -130,7 +138,10 @@ int main(int argc, char **argv) {
       recv(0, nonce, 36, MSG_WAITALL) != 36)
     return 2;
 #ifdef SHOAL_QA
-  signal(SIGUSR1, inject);
+#ifdef SHOAL_OWNER
+  if (!owner)
+#endif
+    signal(SIGUSR1, inject);
 
   if (getenv("SHOAL_PARTIAL"))
     argc -= 3;

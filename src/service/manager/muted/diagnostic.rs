@@ -195,6 +195,10 @@ impl Manager {
         Ok(())
     }
     pub(in crate::service::manager) fn dispatch_native(&mut self) {
+        #[cfg(feature = "owner-preview")]
+        if self.owner_mode() && !self.owner_dispatch() {
+            return;
+        }
         if !self
             .muted
             .as_ref()
@@ -218,7 +222,18 @@ impl Manager {
             let result = if !safe || risks.iter().any(|(rack, _)| rack == id) {
                 Err("Unsafe topology or lost authority".to_string())
             } else {
-                w.dispatch(*id, base, graph.unwrap(), st, self.sequence)
+                w.dispatch(*id, base, graph.unwrap(), st, self.sequence, {
+                    #[cfg(feature = "owner-preview")]
+                    {
+                        sup.owner
+                            .as_ref()
+                            .is_some_and(|g| g.generations.get(id) != Some(&w.generation))
+                    }
+                    #[cfg(not(feature = "owner-preview"))]
+                    {
+                        false
+                    }
+                })
             };
             if let Err(e) = result {
                 self.dirty = true;
@@ -237,6 +252,7 @@ impl Worker {
         g: &Graph,
         studio: &Studio,
         sequence: u64,
+        inhibit: bool,
     ) -> Result<()> {
         let Some(b) = self.binding.as_ref() else {
             return Ok(());
@@ -279,6 +295,11 @@ impl Worker {
         }
         if let Some(c) = s.chains.iter().flatten().find(|c| c.rack == id) {
             studio.prepare_native(c, &mut job)?;
+        }
+        if inhibit {
+            for o in &mut job.plan.outputs {
+                o.mute = true;
+            }
         }
         let previous = link.plan.as_ref();
         if let Some(old) = previous {

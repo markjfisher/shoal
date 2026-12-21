@@ -1,0 +1,30 @@
+loaded faec5dc155401d48a16250176ef8fa24246b59accfafb6de728d5238039e487d 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+loaded 2a5c158b944fcf40928a76294d22a4ec70dee827497465798b7a75db78c61195 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+state {'armed': False, 'digest': '2a5c158b944fcf40928a76294d22a4ec70dee827497465798b7a75db78c61195'} {'Incomplete': 'unresolved references or state for global 17'} Owner binding lost · disarmed · review before restart [('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None)]
+capture identity loss, returned inhibited Owner binding lost · disarmed · review before restart
+Traceback (most recent call last):
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 134, in <module>
+    globals()[key](Preview(stack))
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 33, in exercise
+    handover(f,base,prior)
+    ~~~~~~~~^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/operations.py", line 93, in handover
+    f.shutdown()
+    ~~~~~~~~~~^^
+  File "~/dev/rust/shoal/tests/owner/check.py", line 92, in shutdown
+    self.stop()
+    ~~~~~~~~~^^
+  File "~/dev/rust/shoal/tests/m3/c4.py", line 77, in stop
+    self.edit("stop", "--release")
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/m3/c4.py", line 73, in edit
+    expect = self.call("rack-preview")["expect"]
+             ~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "tests/m2/service.py", line 55, in call
+    assert r.returncode in allow, (args, r.returncode, r.stdout[:500], r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (('rack-preview',), 4, '{"code":4,"expect":"16140e8c-7d04-49b5-92ac-33cd7de4dd66.1.64.156.68","explain":false,"fault":"Owner binding lost · disarmed · review before restart","fixture_pid":2702597,"fixture_routing":true,"generation":1,"instance":"16140e8c-7d04-49b5-92ac-33cd7de4dd66","limits":{"adjustment_seconds":30,"adjustments":4,"clients":12,"disconnected_watchers":0,"frame":4194304,"history":128,"peak_clients":1,"queue":8,"queue_peak":1},"links":[{"facts":{"error":null,"input_node":89,"input_port":90,"output_node":', '')

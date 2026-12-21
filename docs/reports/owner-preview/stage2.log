@@ -1,0 +1,5 @@
+refused Private rehearsal requires verified fixture grant
+refused Review the current session digest
+loaded 8643eaa92922c38675e53bd08878fbe76d4641885c8f11184ae1855d5cd2d358 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact

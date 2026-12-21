@@ -17,11 +17,15 @@ use std::{
 
 #[cfg(feature = "private-d5")]
 mod diagnostic;
+#[cfg(feature = "owner-preview")]
+mod owner;
 const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);
 
 pub(super) struct Supervisor {
+    #[cfg(feature = "owner-preview")]
+    owner: Option<owner::Gate>,
     pub(super) routing: bool,
     pub(super) diagnostic: bool,
     pub(super) pid: i32,
@@ -33,13 +37,26 @@ pub(super) struct Supervisor {
     pub(super) map_review: Option<(String, session::racks::MapEdit)>,
 }
 
+fn desktop(remote: &Path) -> bool {
+    cfg!(feature = "owner-preview")
+        && remote
+            == Path::new(&format!(
+                "/run/user/{}/pipewire-0",
+                rustix::process::geteuid().as_raw()
+            ))
+}
+
 fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
     let stream = UnixStream::connect(remote).map_err(|e| e.to_string())?;
     let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
     if peer.pid.as_raw_pid() != pid
         || peer.uid != rustix::process::geteuid()
         || fs::read_link(format!("/proc/{pid}/exe")).ok().as_ref()
-            != Some(&remote.with_file_name("server"))
+            != Some(&if desktop(remote) {
+                PathBuf::from("/usr/bin/pipewire")
+            } else {
+                remote.with_file_name("server")
+            })
     {
         return Err("Private server PID or executable mismatch".into());
     }
@@ -77,7 +94,7 @@ impl Supervisor {
             return false;
         };
         let pid = peer.pid.as_raw_pid();
-        if Self::new(remote, pid, true).is_err() {
+        if Self::new(remote, pid, true, false).is_err() {
             return false;
         }
         self.pid = pid;
@@ -92,32 +109,46 @@ impl Supervisor {
     pub fn has_workers(&self) -> bool {
         !self.workers.is_empty()
     }
-    pub fn new(remote: &Path, pid: i32, routing: bool) -> Result<Self> {
+    pub fn new(remote: &Path, pid: i32, routing: bool, owner: bool) -> Result<Self> {
         let root = remote.parent().ok_or("Missing private root")?;
         let meta = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
-        if pid <= 1
-            || remote.file_name().is_none_or(|n| n != "shoal-m0")
-            || root.parent() != Some(Path::new("/tmp"))
-            || !root
-                .file_name()
-                .is_some_and(|n| n.as_encoded_bytes().starts_with(b"shoal-"))
-            || meta.uid() != rustix::process::geteuid().as_raw()
-            || meta.mode() & 0o077 != 0
-            || fs::canonicalize(root).ok().as_deref() != Some(root)
-        {
-            return Err("Require private M0 socket".into());
-        }
-        for (key, expected) in [
-            ("XDG_RUNTIME_DIR", root.into()),
-            ("XDG_DATA_HOME", root.join("data")),
-            ("XDG_STATE_HOME", root.into()),
-        ] {
-            if std::env::var_os(key).as_deref() != Some(expected.as_os_str()) {
-                return Err(format!("Expected {key}={}", expected.display()));
+        if owner && desktop(remote) {
+            if cfg!(feature = "service-qa")
+                || cfg!(feature = "gui-qa")
+                || pid <= 1
+                || std::env::var_os("XDG_RUNTIME_DIR").as_deref() != Some(root.as_os_str())
+                || meta.uid() != rustix::process::geteuid().as_raw()
+                || meta.mode() & 0o077 != 0
+            {
+                return Err("Invalid owner runtime".into());
+            }
+        } else {
+            if pid <= 1
+                || remote.file_name().is_none_or(|n| n != "shoal-m0")
+                || root.parent() != Some(Path::new("/tmp"))
+                || !root
+                    .file_name()
+                    .is_some_and(|n| n.as_encoded_bytes().starts_with(b"shoal-"))
+                || meta.uid() != rustix::process::geteuid().as_raw()
+                || meta.mode() & 0o077 != 0
+                || fs::canonicalize(root).ok().as_deref() != Some(root)
+            {
+                return Err("Require private M0 socket".into());
+            }
+            for (key, expected) in [
+                ("XDG_RUNTIME_DIR", root.into()),
+                ("XDG_DATA_HOME", root.join("data")),
+                ("XDG_STATE_HOME", root.into()),
+            ] {
+                if std::env::var_os(key).as_deref() != Some(expected.as_os_str()) {
+                    return Err(format!("Expected {key}={}", expected.display()));
+                }
             }
         }
         socket(remote, pid)?;
         Ok(Self {
+            #[cfg(feature = "owner-preview")]
+            owner: None,
             pid,
             routing,
             diagnostic: false,
@@ -165,12 +196,23 @@ impl Supervisor {
         #[cfg(feature = "private-d5")]
         if self.diagnostic {
             v["private_diagnostic"] = json!(true);
+            #[cfg(feature = "owner-preview")]
+            if let Some(gate) = &self.owner {
+                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"digest":gate.digest});
+                v["private_diagnostic"] = json!(false);
+            }
             for row in &mut rows {
                 let id = serde_json::from_value::<Id>(row["id"].clone()).unwrap();
                 if let Some(link) = self.workers.get(&id).and_then(|w| w.native.as_ref()) {
                     row["native"] = link.feedback.clone();
-                    row["safety_mute"] = json!(link.sent == 0);
-                    row["render_permitted"] = json!(link.sent != 0);
+                    let allowed = link.sent != 0;
+                    #[cfg(feature = "owner-preview")]
+                    let allowed = allowed
+                        && self.owner.as_ref().is_none_or(|g| {
+                            g.generations.get(&id) == Some(&self.workers[&id].generation)
+                        });
+                    row["safety_mute"] = json!(!allowed);
+                    row["render_permitted"] = json!(allowed);
                     row["applied_sequence"] = link.feedback["applied"].clone();
                     row["requested_sequence"] = json!(link.sent);
                     row["ramp"] = link.feedback["ramping"].clone();
@@ -301,9 +343,23 @@ impl Worker {
             .arg(format!(
                 "Shoal · {} · {}",
                 d.name,
-                if diag { "private diagnostic" } else { "muted" }
+                if desktop(&m.remote) {
+                    "owner preview"
+                } else if diag {
+                    "private diagnostic"
+                } else {
+                    "muted"
+                }
             ))
             .arg(&launch);
+        #[cfg(feature = "owner-preview")]
+        if m.owner_mode() {
+            cmd.env("SHOAL_OWNER_WORKER", "1");
+            if desktop(&m.remote) {
+                cmd.env_remove("PIPEWIRE_CONFIG_DIR")
+                    .env("SHOAL_OWNER_SOCKET", &m.remote);
+            }
+        }
         #[cfg(feature = "service-qa")]
         for var in [
             "SHOAL_EARLY_EXIT",

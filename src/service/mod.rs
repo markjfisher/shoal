@@ -178,6 +178,21 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
     let studio = cfg!(feature = "studio") && op == "serve-studio";
+    #[cfg(feature = "owner-preview")]
+    if op == "serve-owner" {
+        let [pid, digest] = rest else {
+            return bad("Expected server PID and reviewed session SHA256");
+        };
+        let Ok(pid) = pid.parse() else {
+            return bad("Invalid PID");
+        };
+        return Some(
+            match manager::run(remote, name, None, Some((pid, true)), true, Some(digest)) {
+                Ok(()) => 0,
+                Err(e) => print(&error(4, &e), machine),
+            },
+        );
+    }
     if op == "serve-muted" || studio {
         let [pid, options @ ..] = rest else {
             return bad("Expected private M0 server PID");
@@ -189,7 +204,14 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
             return bad("Invalid PID");
         };
         return Some(
-            match manager::run(remote, name, None, Some((pid, !options.is_empty())), studio) {
+            match manager::run(
+                remote,
+                name,
+                None,
+                Some((pid, !options.is_empty())),
+                studio,
+                None,
+            ) {
                 Ok(()) => 0,
                 Err(e) => print(&error(4, &e), machine),
             },
@@ -198,7 +220,14 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
     let model = op == "serve-model";
     if (op == "serve" || model) && (rest.is_empty() || (model && rest == ["--edit"])) {
         return Some(
-            match manager::run(remote, name, model.then_some(!rest.is_empty()), None, false) {
+            match manager::run(
+                remote,
+                name,
+                model.then_some(!rest.is_empty()),
+                None,
+                false,
+                None,
+            ) {
                 Ok(()) => 0,
                 Err(e) => print(&error(4, &e), machine),
             },
