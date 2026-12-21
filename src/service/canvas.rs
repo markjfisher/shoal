@@ -72,7 +72,10 @@ fn endpoint(
         Some((s, _)) => s.clone(),
         None => candidate(g, card)?,
     };
-    index.unique(&selector)?;
+    let stream = matches!(selector, session::Selector::Application { .. });
+    if !stream {
+        index.unique(&selector)?;
+    }
     let node = if let Some(n) = s.nodes.iter().find(|n| n.selector == selector) {
         n.key.clone()
     } else {
@@ -103,7 +106,12 @@ fn endpoint(
         .iter()
         .map(|n| (n.key.as_str(), &n.selector))
         .collect();
-    if index.endpoint(&nodes, &endpoint, out)? != e {
+    let resolved = if stream {
+        Index::port(card, &endpoint, out)?
+    } else {
+        index.endpoint(&nodes, &endpoint, out)?
+    };
+    if resolved != e {
         return Err("Endpoint changed".into());
     }
     Ok(endpoint)
@@ -178,6 +186,7 @@ fn prepare(
 
 // Owner edits are additive stream-to-bus routes. The pinned hardware paths,
 // processors and rack declarations cannot be rewritten through a patch.
+#[cfg(feature = "owner-preview")]
 pub fn application_route(s: &Session, r: &Route) -> bool {
     use session::Selector::*;
     let selector = |k: &str| s.nodes.iter().find(|n| n.key == k).map(|n| &n.selector);

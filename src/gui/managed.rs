@@ -709,7 +709,9 @@ impl Navigation {
                         let key = (r.key.clone(), v.revision);
                         let controls = |ui: &mut Ui| {
                             if confirm.as_ref() == Some(&key) {
-                                let label = if owned {
+                                let label = if owned && row["streams"].is_array() {
+                                    "Forget rule and disconnect all owned matches"
+                                } else if owned {
                                     "Forget and disconnect"
                                 } else {
                                     "Forget intent only"

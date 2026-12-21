@@ -58,7 +58,7 @@ struct Manager {
     reconnect: Instant,
     pending: Option<Job>,
     owned: HashSet<Token>,
-    bindings: HashMap<String, Bound>,
+    bindings: HashMap<String, Vec<Bound>>,
     last: HashMap<String, String>,
     results: VecDeque<(String, String, Outcome)>,
     rows: Vec<Row>,
@@ -360,28 +360,26 @@ impl Manager {
             let doc = &self.editor.base;
             let rows = self.planned(doc, g);
             doc.routes.iter().zip(rows).all(|(r, row)| {
-                let Some(old) = self.bindings.get(&r.key) else {
-                    return true;
-                };
-                let present = patch::endpoint(g, old.pair.0, true).is_ok()
-                    && patch::endpoint(g, old.pair.1, false).is_ok();
-                let safe = if present {
-                    row.state == "satisfied"
-                        && row.link == Some(old.link)
-                        && row.pair == Some(old.pair)
-                } else {
-                    matches!(row.state, "waiting" | "ready")
-                        && row.links.is_empty()
-                        && !g.wires.iter().any(|w| w.link.key == old.link)
-                };
-                #[cfg(feature = "service-qa")]
-                if std::env::var_os("SHOAL_TRACE_FEED").is_some() {
-                    eprintln!(
-                        "witness {}.{} {} old_endpoints={} state={} safe={}",
-                        v.generation, v.revision, r.key, present, row.state, safe
-                    );
-                }
-                safe
+                self.bindings.get(&r.key).into_iter().flatten().all(|old| {
+                    let present = patch::endpoint(g, old.pair.0, true).is_ok()
+                        && patch::endpoint(g, old.pair.1, false).is_ok();
+                    let safe = if present {
+                        row.attached()
+                            .any(|b| b.link == old.link && b.pair == old.pair)
+                    } else {
+                        (plan::application_selector(doc, r).is_some()
+                            || (matches!(row.state, "waiting" | "ready") && row.links.is_empty()))
+                            && !g.wires.iter().any(|w| w.link.key == old.link)
+                    };
+                    #[cfg(feature = "service-qa")]
+                    if std::env::var_os("SHOAL_TRACE_FEED").is_some() {
+                        eprintln!(
+                            "witness {}.{} {} old_endpoints={} state={} safe={}",
+                            v.generation, v.revision, r.key, present, row.state, safe
+                        );
+                    }
+                    safe
+                })
             })
         })
     }
@@ -529,7 +527,7 @@ impl Manager {
                 r.paused = Some(format!("Unsafe · {}", row.reason));
                 continue;
             }
-            if let Some(old) = self.bindings.get(&r.key).copied() {
+            for old in self.bindings.get(&r.key).into_iter().flatten() {
                 let endpoints = patch::endpoint(&g, old.pair.0, true).is_ok()
                     && patch::endpoint(&g, old.pair.1, false).is_ok();
                 // Retirement may lead the registry. An intact old wire on an
@@ -553,20 +551,11 @@ impl Manager {
                     r.paused = Some("Uncertain link loss across observation gap · review".into());
                     continue;
                 }
-                if !endpoints || retiring {
-                    self.bindings.remove(&r.key);
-                } else if row.pair.is_none()
-                    && canvas::application_route(&self.editor.base, r)
-                    && g.wires
-                        .iter()
-                        .any(|w| w.link.key == old.link && old.pair.matches(w))
-                {
-                    // Another indistinguishable stream appeared. Preserve the
-                    // intact binding, but never guess a new one.
-                    continue;
-                } else if row.pair != Some(old.pair)
-                    || row.link != Some(old.link)
-                    || row.state != "satisfied"
+                if endpoints
+                    && !retiring
+                    && !row
+                        .attached()
+                        .any(|b| b.pair == old.pair && b.link == old.link)
                 {
                     r.paused = Some(format!(
                         "Diverged · previous link #{} changed with endpoints present · {}",
@@ -577,18 +566,17 @@ impl Manager {
                             &row.reason
                         }
                     ));
-                    continue;
+                    break;
                 }
             }
-            if row.state == "satisfied" {
-                self.bindings.insert(
-                    r.key.clone(),
-                    Bound {
-                        pair: row.pair.unwrap(),
-                        link: row.link.unwrap(),
-                    },
-                );
-            } else if row.state == "ready" && eligible.is_none() {
+            if r.paused.is_some() {
+                continue;
+            }
+            self.bindings
+                .insert(r.key.clone(), row.attached().collect());
+            if eligible.is_none()
+                && let Some(member) = row.instances().iter().find(|m| m.state == "ready")
+            {
                 #[cfg(feature = "owner-preview")]
                 if self.owner_mode()
                     && r.input.node == "playback"
@@ -597,7 +585,7 @@ impl Manager {
                     // External hardware monitor must never be made by staging.
                     continue;
                 }
-                eligible = Some((r.key.clone(), row.pair.unwrap()));
+                eligible = Some((r.key.clone(), member.pair.unwrap()));
             }
         }
         if routes != self.editor.base.routes && self.save(routes).is_err() {
@@ -643,7 +631,7 @@ impl Manager {
             let graph = self.view.graph.as_deref().unwrap();
             let rows = self.planned(&preview, graph);
             for leg in plan.legs.iter().filter(|l| remove || l.existing.is_none()) {
-                if let Some(i) = rows.iter().position(|r| r.pair == Some(leg.pair)) {
+                if let Some(i) = rows.iter().position(|r| r.member(leg.pair).is_some()) {
                     targets.push((i, leg.pair));
                 }
             }
@@ -665,9 +653,9 @@ impl Manager {
             );
             if targets.len() != count
                 || targets.iter().any(|(i, p)| {
-                    rows[*i].pair != Some(*p)
-                        || (rows[*i].state == "blocked"
-                            && !(remove && fixture && rows[*i].feedback))
+                    rows[*i]
+                        .member(*p)
+                        .is_none_or(|m| m.state == "blocked" && !(remove && fixture && m.feedback))
                 })
             {
                 return Err("Selector membership or safety changed".into());
@@ -718,6 +706,31 @@ impl Manager {
             };
             self.remember(job.ticket, status.lines.join(" / "), kind);
             self.dirty = true;
+            return;
+        }
+        // An automatic application creation rejected at the worker's first
+        // snapshot fence has had no effect. Drop only our in-flight marker.
+        // Reconciliation resolves the entire current stream set afresh.
+        if self.active
+            && status.stale_before_dispatch
+            && job.ticket.starts_with("auto-")
+            && !job.remove
+            && job.keys.len() == 1
+            && job.plan.legs.len() == 1
+            && let Some(i) = self.editor.base.routes.iter().position(|r| {
+                r.key == job.keys[0]
+                    && r.paused.as_deref() == Some(REVIEW)
+                    && plan::application_selector(&self.editor.base, r).is_some()
+            })
+        {
+            let mut routes = self.editor.base.routes.clone();
+            routes[i].paused = None;
+            let reason = match self.save(routes) {
+                Ok(()) => "Not dispatched · re-evaluate current application streams".to_owned(),
+                Err(e) => e,
+            };
+            self.last.insert(job.keys[0].clone(), reason.clone());
+            self.remember(job.ticket, reason, Outcome::Failed);
             return;
         }
         // Policy can replace the source port while the first automatic
@@ -780,42 +793,40 @@ impl Manager {
         let mut failed = status.failed;
         if !job.remove {
             let mut routes = self.editor.base.routes.clone();
-            let external_won = status.stale_before_dispatch
-                && job.plan.legs.len() == 1
-                && routes.iter().zip(&self.rows).any(|(r, row)| {
-                    r.key == job.keys[0]
-                        && row.pair == Some(job.plan.legs[0].pair)
-                        && row.state == "satisfied"
-                        && row.link.is_some_and(|k| !self.owned.contains(&k))
-                });
-            if external_won {
-                result = "Satisfied by concurrent external link · no creation".into();
+            // Confirm exactly the requested members. Other streams for the
+            // same rule can still be waiting for their own dispatch.
+            let targets = job
+                .plan
+                .legs
+                .iter()
+                .filter(|leg| leg.existing.is_none())
+                .collect::<Vec<_>>();
+            let mut accepted = Vec::new();
+            for (key, leg) in job.keys.iter().zip(&targets) {
+                if let Some((_, row)) = routes.iter().zip(&self.rows).find(|(r, _)| &r.key == key)
+                    && let Some(bound) = row.attached().find(|b| b.pair == leg.pair)
+                    && ((!status.failed && self.owned.contains(&bound.link))
+                        || (status.stale_before_dispatch
+                            && job.plan.legs.len() == 1
+                            && !self.owned.contains(&bound.link)))
+                {
+                    accepted.push((key, bound));
+                }
             }
-            let confirmed = external_won
-                || !status.failed
-                    && job.keys.iter().all(|key| {
-                        routes.iter().zip(&self.rows).any(|(r, row)| {
-                            r.key == *key
-                                && row.state == "satisfied"
-                                && row.link.is_some_and(|k| self.owned.contains(&k))
-                        })
-                    });
-            for (r, row) in routes.iter_mut().zip(&self.rows) {
-                if !job.keys.contains(&r.key) {
-                    continue;
+            let confirmed = accepted.len() == job.keys.len() && targets.len() == job.keys.len();
+            if confirmed {
+                if status.failed {
+                    result = "Satisfied by concurrent external link · no creation".into();
                 }
-                if confirmed {
-                    r.paused = None;
-                    self.bindings.insert(
-                        r.key.clone(),
-                        Bound {
-                            pair: row.pair.unwrap(),
-                            link: row.link.unwrap(),
-                        },
-                    );
-                } else {
-                    r.paused = Some("Unconfirmed creation · inspect before resume".into());
+                for (key, bound) in accepted {
+                    let bindings = self.bindings.entry(key.clone()).or_default();
+                    bindings.retain(|b| b.pair != bound.pair);
+                    bindings.push(bound);
                 }
+            }
+            for r in routes.iter_mut().filter(|r| job.keys.contains(&r.key)) {
+                r.paused =
+                    (!confirmed).then(|| "Unconfirmed creation · inspect before resume".into());
             }
             failed = !confirmed;
             if !confirmed {
@@ -853,6 +864,15 @@ impl Manager {
     fn start_batch(&mut self, plan: Plan, ticket: &str) -> Result<String> {
         let mut remaining = VecDeque::new();
         for leg in plan.legs {
+            if self
+                .rows
+                .iter()
+                .any(|row| row.instances().len() > 1 && row.member(leg.pair).is_some())
+            {
+                return Err(
+                    "Shared application rule · use Routes to forget all matching streams".into(),
+                );
+            }
             let mut matches = self.rows.iter().enumerate().filter(|(_, row)| {
                 row.link == leg.existing && row.pair == Some(leg.pair) && row.links.len() == 1
             });
@@ -976,6 +996,12 @@ impl Manager {
             }
             let mut out = if let Some(row) = rows.get(i) {
                 if code == 0 && r.paused.is_none() && !matches!(row.state, "ready" | "satisfied") {
+                    code = 1;
+                }
+                if code == 0
+                    && plan::application_selector(s, r).is_some()
+                    && (r.paused.is_some() || row.state != "satisfied")
+                {
                     code = 1;
                 }
                 row.report(r, self.last.get(&r.key))
@@ -1387,11 +1413,13 @@ impl Manager {
         // before the next poll must not turn into a new creation request.
         if self.active && result.is_ok() {
             for (r, row) in self.editor.base.routes.iter().zip(&self.rows) {
-                if r.paused.is_none() && row.state == "satisfied" {
-                    self.bindings.entry(r.key.clone()).or_insert_with(|| Bound {
-                        pair: row.pair.unwrap(),
-                        link: row.link.unwrap(),
-                    });
+                if r.paused.is_none() {
+                    let pinned = self.bindings.entry(r.key.clone()).or_default();
+                    for b in row.attached() {
+                        if !pinned.iter().any(|old| old.pair == b.pair) {
+                            pinned.push(b)
+                        }
+                    }
                 }
             }
         }
@@ -1450,7 +1478,7 @@ impl Manager {
             if self
                 .rows
                 .iter()
-                .any(|row| row.pair == Some(review.leg.pair))
+                .any(|row| row.member(review.leg.pair).is_some())
             {
                 return Err(
                     "Saved route · forget its intent first. Required studio links stay pinned"
@@ -1510,15 +1538,15 @@ impl Manager {
                 .skip(s.routes.len())
                 .zip(plan.legs.iter().filter(|l| l.existing.is_some() == claim))
             {
-                if row.pair != Some(leg.pair)
-                    || if claim {
-                        row.state != "satisfied"
-                            || row.link != leg.existing
-                            || self.owned.contains(&row.link.unwrap())
-                    } else {
-                        row.state != "ready"
-                    }
-                {
+                let row = row.member(leg.pair).ok_or("Changed endpoint")?;
+                let invalid = if claim {
+                    row.state != "satisfied"
+                        || row.link != leg.existing
+                        || self.owned.contains(&row.link.unwrap())
+                } else {
+                    row.state != "ready"
+                };
+                if invalid {
                     return Err("Conflicting, unsafe or changed endpoint".into());
                 }
                 if !claim {
@@ -1556,7 +1584,15 @@ impl Manager {
             {
                 return Err("Missing, conflicting or unsafe route".into());
             }
-            let plan = patch::plan(g, new[0].pair.unwrap(), new.len() == 2, None, &self.owned)?;
+            let plan = patch::plan(
+                g,
+                new[0]
+                    .pair
+                    .ok_or("Select an explicit stream on the canvas")?,
+                new.len() == 2,
+                None,
+                &self.owned,
+            )?;
             if plan.legs.len() != new.len()
                 || !plan
                     .legs
@@ -1599,35 +1635,41 @@ impl Manager {
                 {
                     return Err("Activate and resolve conflicts first".into());
                 }
-                if self
-                    .bindings
-                    .get(arg)
-                    .is_some_and(|b| self.owned.contains(&b.link) && row.link != Some(b.link))
-                {
+                if self.bindings.get(arg).is_some_and(|bs| {
+                    bs.iter().any(|b| {
+                        self.owned.contains(&b.link) && !row.attached().any(|m| m.link == b.link)
+                    })
+                }) {
                     return Err("Previously owned binding still present".into());
                 }
                 routes[i].paused = None;
             }
             "forget" => {
-                let existing = self
-                    .bindings
-                    .get(arg)
-                    .map(|b| b.link)
-                    .filter(|k| self.owned.contains(k));
-                let key = row.link.filter(|k| self.owned.contains(k)).or(existing);
-                if row.links.len() > 1 {
+                if row.instances().iter().any(|m| m.links.len() > 1) {
                     return Err("Conflicting links · review first".into());
                 }
-                let removal = if let Some(link) = key {
+                let keys: Vec<_> = row
+                    .instances()
+                    .iter()
+                    .filter_map(|m| m.link)
+                    .filter(|k| self.owned.contains(k))
+                    .collect();
+                if self
+                    .bindings
+                    .get(arg)
+                    .into_iter()
+                    .flatten()
+                    .any(|b| self.owned.contains(&b.link) && !keys.contains(&b.link))
+                {
+                    return Err("Changed binding · review first".into());
+                }
+                let removal = if keys.is_empty() {
+                    None
+                } else {
                     if !msg.release {
                         return Err("Owned link · pass --release to forget and disconnect".into());
                     }
-                    if row.link != Some(link) {
-                        return Err("Changed binding · review first".into());
-                    }
-                    Some(patch::disconnect(g, &[link], &self.owned)?)
-                } else {
-                    None
+                    Some(patch::disconnect(g, &keys, &self.owned)?)
                 };
                 let forgotten = routes.remove(i);
                 self.save(routes)?;

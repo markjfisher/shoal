@@ -206,7 +206,7 @@ impl Patchbay {
         {
             let mut remember = !self.temporary;
             let button=ui.checkbox(&mut remember,"Remember").on_hover_text(
-                "Save new application routes and reconnect on return. Turn off for this connection only."
+                "Connect every matching application stream, including future streams. Turn off for this connection only."
             );
             self.clicked(button, "remember");
             self.temporary = !remember;

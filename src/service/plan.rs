@@ -6,6 +6,8 @@ pub struct Bound {
     pub link: Token,
 }
 pub struct Row {
+    // Only a multi-stream summary has children. Leaves retain exact live tokens.
+    members: Vec<Row>,
     pub pair: Option<Pair>,
     pub link: Option<Token>,
     pub state: &'static str,
@@ -14,6 +16,55 @@ pub struct Row {
     pub links: Vec<Value>,
 }
 impl Row {
+    pub fn instances(&self) -> &[Self] {
+        if self.members.is_empty() {
+            std::slice::from_ref(self)
+        } else {
+            &self.members
+        }
+    }
+    pub fn member(&self, p: Pair) -> Option<&Row> {
+        self.instances().iter().find(|m| m.pair == Some(p))
+    }
+    pub fn attached(&self) -> impl Iterator<Item = Bound> + '_ {
+        self.instances()
+            .iter()
+            .filter(|m| m.state == "satisfied")
+            .filter_map(|m| {
+                Some(Bound {
+                    pair: m.pair?,
+                    link: m.link?,
+                })
+            })
+    }
+    fn group(mut members: Vec<Row>) -> Row {
+        if members.len() == 1 {
+            return members.pop().unwrap();
+        }
+        let n = members.len();
+        let satisfied = members.iter().filter(|m| m.state == "satisfied").count();
+        let focus = members
+            .iter()
+            .min_by_key(|m| match m.state {
+                "conflict" | "blocked" => 0,
+                "waiting" => 1,
+                "ready" => 2,
+                _ => 3,
+            })
+            .unwrap();
+        Row {
+            pair: None,
+            link: None,
+            state: focus.state,
+            reason: format!("{satisfied}/{n} streams satisfied · {}", focus.reason),
+            feedback: members.iter().any(|m| m.feedback),
+            links: members
+                .iter()
+                .flat_map(|m| m.links.iter().cloned())
+                .collect(),
+            members,
+        }
+    }
     pub fn report(&self, r: &Route, last: Option<&String>) -> Value {
         let next = match self.state {
             "waiting" => "Wait for exact endpoint",
@@ -22,12 +73,31 @@ impl Row {
             "satisfied" => "No change",
             _ => "Review before editing",
         };
-        json!({"intent":r,"pair":self.pair.map(|p|[p.0,p.1]),"state":self.state,
-               "reason":self.reason,"links":self.links,"last":last,"next":next})
+        let mut report = json!({"intent":r,"pair":self.pair,"state":self.state,
+               "reason":self.reason,"links":self.links,"last":last,"next":next});
+        if !self.members.is_empty() {
+            report["streams"] = Value::Array(
+                self.members
+                    .iter()
+                    .map(|m| json!({"pair":m.pair,"state":m.state,"reason":m.reason,"link":m.link}))
+                    .collect(),
+            );
+        }
+        report
     }
 }
 pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
     indexed(s, g, owned, &Index::new(g), false)
+}
+pub fn application_selector<'a>(s: &'a Session, r: &Route) -> Option<&'a session::Selector> {
+    let selector = |key: &str| s.nodes.iter().find(|n| n.key == key).map(|n| &n.selector);
+    use session::Selector::Application;
+    match (selector(&r.output.node)?, selector(&r.input.node)?) {
+        (Application { .. }, Application { .. }) => None,
+        (app @ Application { class, .. }, _) if class == "Stream/Output/Audio" => Some(app),
+        (_, app @ Application { class, .. }) if class == "Stream/Input/Audio" => Some(app),
+        _ => None,
+    }
 }
 pub fn indexed(
     s: &Session,
@@ -43,84 +113,102 @@ pub fn indexed(
         .collect();
     let mut proposed = vec![];
     let mut rows = Vec::new();
+    let mut counts = Vec::new();
     for r in &s.routes {
-        let mut row = Row {
-            pair: None,
-            link: None,
-            state: "blocked",
-            reason: String::new(),
-            feedback: false,
-            links: vec![],
-        };
-        let resolve = |e: &session::Endpoint, out| {
-            if fixture
-                && matches!(table[e.node.as_str()], session::Selector::Rack { .. })
-                && index.unique(table[e.node.as_str()]).is_err()
-            {
-                return Err(format!(
-                    "{} · Waiting · verified rack binding required",
-                    e.node
-                ));
-            }
-            index.endpoint(&table, e, out)
-        };
-        let a = resolve(&r.output, true);
-        let b = resolve(&r.input, false);
-        if let (Ok(a), Ok(b)) = (&a, &b) {
-            let p = Pair(*a, *b);
-            row.pair = Some(p);
-            for w in g.wires.iter().filter(|w| p.matches(w)) {
-                let Facts::Link { state, .. } = &w.link.record.facts else {
-                    unreachable!()
-                };
-                let key = w.link.key;
-                let owner = if owned.contains(&key) {
-                    "service"
-                } else {
-                    "external"
-                };
-                row.links.push(
-                    json!({"token":key,"state":state,"owner":owner,"serial":w.link.record.serial}),
-                );
-                row.link = Some(key);
-                row.reason = format!(
-                    "{owner} #{} · {}",
-                    key.id,
-                    state.as_deref().unwrap_or("unknown")
-                );
-                row.state = if matches!(state.as_deref(), Some("paused" | "active")) {
-                    "satisfied"
-                } else {
-                    "conflict"
-                };
-            }
-            if row.links.len() > 1 {
-                row.link = None;
-                row.state = "conflict";
-                row.reason = "Multiple matching links".into();
-            } else if row.links.is_empty() {
-                match patch::plan(g, p, false, None, owned) {
-                    Err(e) => row.reason = e,
-                    Ok(_) => {
-                        row.state = "ready";
-                        row.reason = "Would create".into();
-                        if r.paused.is_none() {
-                            proposed.push(p);
+        // Expand only one application end. Never form a Cartesian product
+        // or relax uniqueness of the peer, a port, or a layout anchor.
+        let streams = application_selector(s, r).map_or(&[][..], |sel| index.streams(sel));
+        let count = streams.len().max(1);
+        counts.push(count);
+        for i in 0..count {
+            let stream = streams.get(i);
+            let mut row = Row {
+                members: vec![],
+                pair: None,
+                link: None,
+                state: "blocked",
+                reason: String::new(),
+                feedback: false,
+                links: vec![],
+            };
+            let resolve = |e: &session::Endpoint, out| {
+                if fixture
+                    && matches!(table[e.node.as_str()], session::Selector::Rack { .. })
+                    && index.unique(table[e.node.as_str()]).is_err()
+                {
+                    return Err(format!(
+                        "{} · Waiting · verified rack binding required",
+                        e.node
+                    ));
+                }
+                if let Some(c) = stream
+                    && matches!(
+                        table[e.node.as_str()],
+                        session::Selector::Application { .. }
+                    )
+                {
+                    return Index::port(c, e, out);
+                }
+                index.endpoint(&table, e, out)
+            };
+            let a = resolve(&r.output, true);
+            let b = resolve(&r.input, false);
+            if let (Ok(a), Ok(b)) = (&a, &b) {
+                let p = Pair(*a, *b);
+                row.pair = Some(p);
+                for w in g.wires.iter().filter(|w| p.matches(w)) {
+                    let Facts::Link { state, .. } = &w.link.record.facts else {
+                        unreachable!()
+                    };
+                    let key = w.link.key;
+                    let owner = if owned.contains(&key) {
+                        "service"
+                    } else {
+                        "external"
+                    };
+                    row.links.push(json!({
+                        "token":key,"state":state,"owner":owner,"serial":w.link.record.serial
+                    }));
+                    row.link = Some(key);
+                    row.reason = format!(
+                        "{owner} #{} · {}",
+                        key.id,
+                        state.as_deref().unwrap_or("unknown")
+                    );
+                    row.state = if matches!(state.as_deref(), Some("paused" | "active")) {
+                        "satisfied"
+                    } else {
+                        "conflict"
+                    };
+                }
+                if row.links.len() > 1 {
+                    row.link = None;
+                    row.state = "conflict";
+                    row.reason = "Multiple matching links".into();
+                } else if row.links.is_empty() {
+                    match patch::plan(g, p, false, None, owned) {
+                        Err(e) => row.reason = e,
+                        Ok(_) => {
+                            row.state = "ready";
+                            row.reason = "Would create".into();
+                            if r.paused.is_none() {
+                                proposed.push(p);
+                            }
                         }
                     }
                 }
+            } else {
+                let issues = [a.err(), b.err()].into_iter().flatten().collect::<Vec<_>>();
+                if issues
+                    .iter()
+                    .all(|e| e.contains(" · Waiting · ") || e.starts_with("Waiting · "))
+                {
+                    row.state = "waiting";
+                }
+                row.reason = issues.join(" / ");
             }
-        } else {
-            let issues = [a.err(), b.err()].into_iter().flatten().collect::<Vec<_>>();
-            if issues
-                .iter()
-                .all(|e| e.contains(" · Waiting · ") || e.starts_with("Waiting · "))
-            {
-                row.state = "waiting";
-            }
-            row.reason = issues.join(" / ");
+            rows.push(row);
         }
-        rows.push(row);
     }
     if fixture {
         // Re-evaluate observed paths too. A foreign return through a monitor
@@ -148,7 +236,14 @@ pub fn indexed(
             }
         }
     }
-    rows
+    if rows.len() == s.routes.len() {
+        return rows;
+    }
+    let mut rows = rows.into_iter();
+    counts
+        .into_iter()
+        .map(|n| Row::group(rows.by_ref().take(n).collect()))
+        .collect()
 }
 pub fn offline(path: &Path, s: Session) -> Value {
     struct Preview(Session, Option<Value>);

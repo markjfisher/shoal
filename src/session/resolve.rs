@@ -173,6 +173,18 @@ impl<'a> Index<'a> {
         let c = self
             .unique(nodes[e.node.as_str()])
             .map_err(|why| format!("{} · {why}", e.node))?;
+        Self::port(c, e, out)
+    }
+
+    #[cfg(feature = "service")]
+    pub(crate) fn streams(&self, selector: &Selector) -> &[&'a Card] {
+        match selector {
+            Selector::Application { .. } => self.map.get(selector).map_or(&[], Vec::as_slice),
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn port(c: &Card, e: &Endpoint, out: bool) -> Result<End> {
         let ports = if out { &c.outputs } else { &c.inputs };
         let mut matches = vec![];
         let mut reasons = vec![];

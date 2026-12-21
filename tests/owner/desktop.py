@@ -1,6 +1,6 @@
 """Owner routing rehearsal. All graph operations use the verified M0 replica."""
 
-from check import Preview, ExitStack, by
+from check import Preview, ExitStack, by, out
 from operations import ready
 import json, sys, time
 
@@ -77,7 +77,7 @@ def workflow(f, st, mode):
     import os
 
     it.CLI = Path(os.environ.get("SHOAL_GUI_CLI", "target/debug/shoal")).resolve()
-    it.OUT = Path("target/owner/routing")
+    it.OUT = out
     screen = wayland.display(st)
     f.launch()
     f.stage()
@@ -229,9 +229,12 @@ def workflow(f, st, mode):
     print("returned", [(r["state"], r["reason"]) for r in s["routes"][39:]])
     previous = f.links()
     f.cmd("j")
-    t = f.wait(lambda s: len(s["nodes"]) == len(base["nodes"]) + 2)
-    print("ambiguous", t["routes"][-1]["reason"])
-    assert previous == f.links() and not t["routes"][-1]["intent"]["paused"]
+    t = count(45)
+    assert previous.items() <= f.links().items()
+    assert all(
+        r["state"] == "satisfied" and len(r["links"]) == 2 for r in t["routes"][39:]
+    )
+    print("overlapping streams", t["routes"][-1]["reason"])
     f.cmd("C")
     s = f.wait(lambda s: len(s["nodes"]) == len(base["nodes"]) + 1)
     assert previous == f.links()

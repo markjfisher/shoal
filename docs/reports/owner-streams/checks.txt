@@ -1,0 +1,79 @@
+streams-qa
+two initial streams, preexisting audible and Null links retained through forget
+Released managed links, baseline intact
+stereo, Null retained, departure b j P C
+stereo, Null retained, departure j b P C
+stereo, Null retained, departure b j C P
+one removed FL reported partial, siblings untouched, explicit resume
+Released managed links, baseline intact
+stale FL before dispatch, submissions 5 confirmed links 4
+Released managed links, baseline intact
+
+final-workflow
+overlapping streams 2/2 streams satisfied · service #200 · active
+Released managed links, baseline intact
+service restart, deliberate pause, explicit resume and forget passed
+Released managed links, baseline intact
+
+final-incident
+('app4:monitor_FL', 'chrome_sink:playback_FL') True None 42
+('capture:capture_AUX0', 'null_sink:playback_FL') True None 42
+Released managed links, baseline intact
+
+final-scope
+external contributor permitted at arm, equivalent out-of-scope studio edits refused
+processed output tap preserved workers
+Released managed links, baseline intact
+
+final-ownership
+external match, permission, serial, saved rule, replacement and stale review passed
+Released managed links, baseline intact
+
+final-feedback
+feedback isolated route-3 · expected link #164 · Observed feedback risk · inspect Saved routing and restart rack, then arm
+Released managed links, baseline intact
+
+final-partial
+GUI stayed attached, Resume accepted, replacement inhibited until review, peers unchanged
+Released managed links, baseline intact
+
+final-fault
+Released managed links, baseline intact
+
+service
+PASS activation x10 and five cycles ms
+PASS source-first and destination-first ms [60.41, 59.47, 59.62, 58.81, 59.62, 61.31, 60.2, 60.69, 60.19, 60.11]
+PASS hardware, application, extra contributors, pause, owned/external/missing forget
+PASS collision quarantine after binding
+PASS combined cycle blocked and unrelated late arrival restored
+PASS concurrent external creation preserved Satisfied by concurrent external link · no creation
+PASS endpoint cycling cannot clear divergence
+PASS same-server connection loss requires review
+PASS failed durable removal retains live link and intent, freezes writes
+PASS IPC version, frame, replay, stale, convergence, eviction, ordered updates
+PASS forced gap and exact full resync ms 32.72
+PASS stereo
+PASS crash removal ms 17.82
+PASS interruption creation []
+PASS interruption confirmation [('+', 'Link'), ('-', 'Link')]
+PASS interruption deletion [('+', 'Link'), ('-', 'Link')]
+PASS interruption compensation [('+', 'Link'), ('-', 'Link')]
+PASS divergence False
+PASS divergence True
+
+pinned-unit
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.61s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 43 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+pinned-clippy
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.78s
+
+compat2
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.27s
