@@ -56,6 +56,8 @@ Run `python tests/d5/steady/target_history.py` and `python tests/d5/steady/expla
 
 ## Recommended order after review
 
+**Subsequent owner direction.** Preserve the full gates below for public acceptance. Prioritise the [bounded owner preview](../milestones/owner-preview.md). The [submission draft](../upstream/target-registration.md) and [attachment](../upstream/target-registration.tar.gz) are prepared, not submitted. Defer further scheduling investigations unless a concrete preview blocker requires one.
+
 1. **Native dependency ordering.** Offer the new pre-ACTIVE evidence and earlier worker-free trace for upstream review separately from #5667, #5672 and #5673. Ask how a synchronous dependency is guaranteed triggerable on its first counted cycle. Seek a supported guarantee or a specific correction before repeating the failed wide control. Keep supervised /256 blocked.
 2. **Unresolved starts and deadline.** On an authorized discriminating repeat capture driver eligibility immediately after reset, active driver and inactive skips, client return-to-driver installation and final pending owner alongside the existing traces. Require the original narrow activation window or a matching failure before attributing cause. No timing sweeps or grace cycles.
 3. **Shoal and containment.** No new Shoal defect established. Retain the [C4 fixture correction](D5-activation.md), stale refusal and ownership checks. After clean matched controls, complete the interrupted fault series under the approved four verdicts of process isolation, unrelated signal continuity, shared scheduling isolation and controlled recovery. The historical 34 missed completions remain failed.
