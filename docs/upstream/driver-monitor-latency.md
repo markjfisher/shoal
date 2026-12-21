@@ -1,5 +1,7 @@
 # Should a driving null sink report one quantum of monitor latency?
 
+Submitted as [PipeWire #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672).
+
 A synchronous virtual microphone monitor delivers the previous block while driving and the current block while following. **Is this expected, and how can clients discover the change?**
 
 ## Worker-free reproduction

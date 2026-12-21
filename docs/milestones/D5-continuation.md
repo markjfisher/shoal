@@ -1,12 +1,12 @@
 # D5 continuation after the virtual microphone investigation
 
-**Proposed for review. Final live acceptance remains failed.** The [accepted investigation](../reports/D5-sinks.md) separates monitor signal age from partial restart. Neither question prevents testing the supervised renderer and service on independent native paths. The [approved D5 scope](M3-D5.md), [original exit tests](M3-D.md#d5--held-live-integration-and-final-acceptance), [B–D criteria and stop rules](M3.md#delivery-and-acceptance) and [revised worker contract](D5-native-contract.md) remain in force.
+**Approved for independent private diagnostics. Final live acceptance remains failed.** The [accepted investigation](../reports/D5-sinks.md) separates monitor signal age from partial restart. Neither question prevents testing the supervised renderer and service on independent native paths. The [approved D5 scope](M3-D5.md), [original exit tests](M3-D.md#d5--held-live-integration-and-final-acceptance), [B–D criteria and stop rules](M3.md#delivery-and-acceptance) and [revised worker contract](D5-native-contract.md) remain in force.
 
-**Owner drafts** · [Monitor latency](../upstream/driver-monitor-latency.md) · [Partial restart](../upstream/quantum-partial-restart.md). Both cite worker-free cases at `072d5915`. Before sharing, check recipient access to the pinned repository or supply reviewed attachments. No submission or upstream response is a prerequisite for the work below.
+**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). Await owner-supplied feedback.
 
 ## Recommended next delivery
 
-Start with **15-channel direct native controls and supervised equivalents**, then exercise control, recovery and GUI lifetime on paths whose controls qualify. One integrated report, with separate verdicts per condition. No further non-silent run is authorised by this plan.
+Start with **15-channel direct native controls and supervised equivalents**, then exercise control, recovery and GUI lifetime on paths whose controls qualify. One integrated report, with separate verdicts per condition. Non-silent processing is restricted to explicitly verified isolated private diagnostic fixtures.
 
 Use fresh verified hardware-free servers, isolated roots and policy, explicit diagnostic grants and ordinary safety mute. At 48 kHz /1,024 and /256 start the additional steady-state fixtures at the requested quantum. Retain the runtime request and verify negotiation. Let PipeWire assign drivers. Use native filter receivers directly on rack outputs and a transparent source witness. Include a two-receiver fan-out with no virtual monitor. These tests establish direct delivery only.
 

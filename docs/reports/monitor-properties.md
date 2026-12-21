@@ -1,5 +1,7 @@
 # Virtual microphone configuration and latency declarations
 
+Accepted by owner · [PipeWire #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) submitted. Existing native worker and virtual device configuration retained.
+
 **The monitor options matter for propagation and gain. Neither accounted for the extra quantum.** With both options enabled, the receiver still obtained the previous block. PipeWire propagated a supplied upstream latency without adding the monitor's measured 1,024 frames. The [original investigation](D5-sinks.md) and its verdicts stand.
 
 ## Which defaults apply?

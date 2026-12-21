@@ -1,5 +1,7 @@
 # Can a new driver start before existing links resume after quantum reconfiguration?
 
+Submitted as [PipeWire #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673).
+
 Adding one link at 48 kHz / 256 caused two existing receivers to miss the same 256 frames. Both link serials survived. **Is partial restart permitted, and can clients reliably detect the loss?**
 
 ## Worker-free reproduction

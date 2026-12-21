@@ -1,5 +1,7 @@
 # D5 · Virtual microphone forwarding and surviving links
 
+**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). Await owner-supplied feedback.
+
 21 December 2026 · [Accepted worker behaviour](D5-native.md) · [Native contract](../milestones/D5-native-contract.md)
 
 **Final live acceptance remains failed.** Two distinct PipeWire 1.6.12 mechanisms reproduced with native C filters and no Shoal worker, service, plugin or GUI. Neither requires a change to rack processing.
