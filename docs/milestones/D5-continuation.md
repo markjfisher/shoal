@@ -2,7 +2,7 @@
 
 **Approved for independent private diagnostics. Final live acceptance remains failed.** The [accepted investigation](../reports/D5-sinks.md) separates monitor signal age from partial restart. Neither question prevents testing the supervised renderer and service on independent native paths. The [approved D5 scope](M3-D5.md), [original exit tests](M3-D.md#d5--held-live-integration-and-final-acceptance), [B–D criteria and stop rules](M3.md#delivery-and-acceptance) and [revised worker contract](D5-native-contract.md) remain in force.
 
-**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). Await owner-supplied feedback.
+**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). See [owner-relayed replies and prospective implications](../reports/D5-targets.md) and the [approved synchronous containment contract](D5-synchronous.md).
 
 ## Recommended next delivery
 
@@ -31,4 +31,4 @@ Record expected and received counts, callback p50/p95/p99/max and deadline headr
 
 [Independent delivery report](../reports/D5-steady.md) · Failed shared deadline gate. Campaign stopped for owner review.
 
-[First-cycle investigation and C4 correction](../reports/D5-activation.md) · [Prospective synchronous fault contract](D5-synchronous.md). Original gate remains failed.
+[First-cycle investigation and C4 correction](../reports/D5-activation.md) · [Approved prospective synchronous fault contract](D5-synchronous.md). Original gate remains failed.

@@ -1,6 +1,6 @@
 # D5 · Virtual microphone forwarding and surviving links
 
-**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). Await owner-supplied feedback.
+**Submitted by owner** · [Driver-dependent monitor latency #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672) · [Quantum partial restart #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673). [Owner-relayed replies and prospective implications](D5-targets.md). The questions below describe the original investigation.
 
 21 December 2026 · [Accepted worker behaviour](D5-native.md) · [Native contract](../milestones/D5-native-contract.md)
 

@@ -1,10 +1,10 @@
 # D5 · Prospective synchronous fault containment
 
-21 December 2026 · **For review before use.** [Approved execution direction](D5-execution-modes.md) · [Original failed gate](../reports/D5-steady.md) · [Continuation](D5-continuation.md)
+21 December 2026 · **Owner approved for prospective use only.** [Approved execution direction](D5-execution-modes.md) · [Original failed gate](../reports/D5-steady.md) · [Continuation](D5-continuation.md)
 
-Synchronous execution remains the initial default. Each native rack runs in a separate supervised process. An indefinitely stalled synchronous participant can prevent on-time graph completion until detached. PipeWire can start the next cycle while recovering the previous one. A recovered completion does not erase a missed deadline. The proposed contract asks whether the fault stayed contained, with a separate verdict for the scheduling guarantee that this mode cannot provide.
+Synchronous execution remains the initial default. Each native rack runs in a separate supervised process. An indefinitely stalled synchronous participant can prevent on-time graph completion until detached. PipeWire can start the next cycle while recovering the previous one. A recovered completion does not erase a missed deadline. The approved contract asks whether the fault stayed contained, with a separate verdict for the scheduling guarantee that this mode cannot provide.
 
-**No retrospective pass.** The original /1,024 stall produced 34 incomplete cycles, failed target coverage and stopped the campaign. Preserve that verdict and all raw counters. Under the proposal a future result could read “contained synchronous stall, shared scheduling disrupted”. It must never read “uninterrupted graph” in that case. No allowance for 34 cycles or any fixed number of misses.
+**No retrospective pass.** The original /1,024 stall produced 34 incomplete cycles, failed target coverage and stopped the campaign. Preserve that verdict and all raw counters. Under this contract a future result could read “contained synchronous stall, shared scheduling disrupted”. It must never read “uninterrupted graph” in that case. No allowance for 34 cycles or any fixed number of misses.
 
 ## Preconditions and measurements
 
@@ -16,7 +16,7 @@ Keep the [B–D requirements](M3.md), [worker contract](D5-native-contract.md) a
 
 ## Four separately reported verdicts
 
-| Dimension | Required evidence and proposed decision |
+| Dimension | Required evidence and decision |
 |---|---|
 | Process isolation | Only the injected worker may fail. Supervisor and unrelated workers remain available, with unchanged generations and PIDs. No stale authority, unsafe buffers, invalid output, dry leak or unintended routing. Failure of any invariant fails containment. |
 | Unrelated signal continuity | Every eligible sample and every required callback on independent branches remains correct, including during detection, removal and recovery. Require unchanged surviving links, clocks accounted for, zero unrelated overruns, extra xruns, gaps or late delivery. Count whole-driver events separately. Correct samples delivered late still fail. |
@@ -25,6 +25,6 @@ Keep the [B–D requirements](M3.md), [worker contract](D5-native-contract.md) a
 
 A future synchronous containment pass requires process, unrelated continuity and recovery passes **and** complete attribution of every missed graph completion. Count all original failures alongside it. Synchronous scheduling isolation remains separately failed whenever disturbed. The exception cannot authorize ordinary overload, an unbounded detection interval, compensation, queued catch-up or skipped samples on healthy paths.
 
-Retain five kill and five whole-worker stall trials per quantum including idle and busy cases, callback-only stalls with responsive control, plugin crashes, invalid output and stalls. Idle absence of callbacks alone is never a stall. Keep the existing stop rules pending review. For any future authorized use of this contract stop all trials on unrelated disruption, exposure, ownership breach, data loss or unaccounted shared deadline failure. Stop the affected exercise on a signal failure. Do not infer production readiness from a successful quarantine.
+Retain five kill and five whole-worker stall trials per quantum including idle and busy cases, callback-only stalls with responsive control, plugin crashes, invalid output and stalls. Idle absence of callbacks alone is never a stall. Keep the existing stop rules. For any future authorized use of this contract stop all trials on unrelated disruption, exposure, ownership breach, data loss or unaccounted shared deadline failure. Stop the affected exercise on a signal failure. Do not infer production readiness from a successful quarantine.
 
 Native PipeWire async and separately buffered boundaries remain future rack-level options. Neither is implemented or required to investigate the current activation problems.

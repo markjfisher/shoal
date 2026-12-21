@@ -1,5 +1,7 @@
 # D5 · First-cycle delivery and residual cleanup
 
+See the [follow-up on the original topologies](D5-targets.md) and [approved prospective contract](../milestones/D5-synchronous.md).
+
 21 December 2026 · [Proposed synchronous contract](../milestones/D5-synchronous.md) · [Original scores and failures](D5-steady.md)
 
 **D5 remains failed.** A private PipeWire 1.6.12 reproduction exposes a window in which a receiver already owes work but its producer cannot yet trigger it. The original low-fan-out cases lack the internal records needed to establish the same cause. C4's stale cleanup rejection was reproduced and corrected in the fixture. No product or service behavior changed.

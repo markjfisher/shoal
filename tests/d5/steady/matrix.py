@@ -52,7 +52,7 @@ def ticks(path):
         return struct.unpack("=IIQQQ", file.read(32))
 
 
-def acquire(stack, n, mode, seconds, m):
+def acquire(stack, n, mode, seconds, m, *, private_build=None):
     voice = m.get("voice")
     doc = (
         json.loads(Path("target/d5/voice.json").read_text())
@@ -69,6 +69,8 @@ def acquire(stack, n, mode, seconds, m):
         )
     service = mode == "service"
     options = dict(audit_cycles=True, initial_256=n == 256)
+    if private_build is not None:
+        options["private_build"] = private_build
     f = (
         live.Live(stack, n, False, document=doc, **options)
         if service
@@ -89,6 +91,8 @@ def acquire(stack, n, mode, seconds, m):
             assert w["render_permitted"] and not w["fault"]
             pids[f"r{i}"] = w["pid"]
             p["name"] = next(name for name in names if p["id"] in name)
+    if private_build is not None:
+        f.env["EDGE_LOG"] = "1"
     if mode == "child":
         if asym:
             lab.host = out / "sum"
@@ -129,6 +133,8 @@ def acquire(stack, n, mode, seconds, m):
             assert proc.poll() is None
         else:
             raise AssertionError(key)
+    if private_build is not None:
+        del f.env["EDGE_LOG"]
     assert not lab.links()
     before = lab.xruns()
     edges = m["edges"] = []

@@ -4,6 +4,12 @@ Submitted as [PipeWire #5673](https://gitlab.freedesktop.org/pipewire/pipewire/-
 
 Adding one link at 48 kHz / 256 caused two existing receivers to miss the same 256 frames. Both link serials survived. **Is partial restart permitted, and can clients reliably detect the loss?**
 
+## Owner-relayed [reply from Wim Taymans](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5673#note_3871134)
+
+> Probably yes and probably no.
+
+On permission for partial restart and reliable client detection respectively, both answers are tentative. Neither a guarantee of continuity nor a reliable loss notification is established. See [D5 implications](../reports/D5-targets.md).
+
 ## Worker-free reproduction
 
 Arch Linux, installed `pipewire` and `libpipewire` `1:1.6.12-1`. Native C `pw_filter` clients on a private server, no session manager, hardware, processing worker or plugin.

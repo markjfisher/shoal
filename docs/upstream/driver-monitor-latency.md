@@ -4,6 +4,12 @@ Submitted as [PipeWire #5672](https://gitlab.freedesktop.org/pipewire/pipewire/-
 
 A synchronous virtual microphone monitor delivers the previous block while driving and the current block while following. **Is this expected, and how can clients discover the change?**
 
+## Owner-relayed [reply from Wim Taymans](https://gitlab.freedesktop.org/pipewire/pipewire/-/work_items/5672#note_3871123)
+
+> I would say this is expected, yes. I guess the monitor ports need to add a cycle of latency when the node is driving.
+
+This supports expected driving-monitor delay. The proposed addition to reported latency is tentative. No discovery guarantee or fix is established. See [D5 implications](../reports/D5-targets.md).
+
 ## Worker-free reproduction
 
 Arch Linux, installed `pipewire` and `libpipewire` `1:1.6.12-1`. Reproduced with the installed library and a privately instrumented 1.6.12 build. No session manager, hardware, processing worker or plugin.
