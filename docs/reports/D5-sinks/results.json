@@ -1,0 +1,2026 @@
+{
+  "change": {
+    "verdict": "failed",
+    "failures": [
+      "direct block count",
+      "direct cycle disagreement",
+      "direct sample count",
+      "direct PCM",
+      "witness block count",
+      "witness cycle disagreement",
+      "witness sample count",
+      "witness PCM",
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "reactivation",
+      "ambiguous activation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144128,
+        "bad": 119296,
+        "first": [
+          24832,
+          0.636962890625,
+          0.6368408203125
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "witness": {
+        "samples": 143872,
+        "bad": 119296,
+        "first": [
+          24576,
+          0.636962890625,
+          0.6368408203125
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "m": {
+        "samples": 71936,
+        "bad": 71936,
+        "first": [
+          0,
+          0.0,
+          0.636962890625
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "d": {
+        "samples": 71680,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "m": [
+        98,
+        379
+      ],
+      "d": [
+        99,
+        379
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [
+          97
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            97
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            184
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [
+          97
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            96
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            184
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            280
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            280
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "transition": {
+      "block": 97,
+      "callbacks_us": {
+        "generator": 0.0,
+        "direct": 5343.5,
+        "witness": 5348.7
+      },
+      "events_us": [
+        [
+          "P",
+          143,
+          -561.8
+        ],
+        [
+          "P",
+          144,
+          -560.5
+        ],
+        [
+          "A",
+          145,
+          -253.9
+        ],
+        [
+          "S",
+          74,
+          -5.1
+        ],
+        [
+          "C",
+          74,
+          15.9
+        ],
+        [
+          "A",
+          143,
+          67.1
+        ],
+        [
+          "A",
+          144,
+          93.3
+        ]
+      ]
+    },
+    "policy": [
+      [
+        1,
+        14,
+        1024,
+        256,
+        1,
+        0,
+        1
+      ],
+      [
+        2,
+        14,
+        48000,
+        48000,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        14,
+        129,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        14,
+        132,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        74,
+        1024,
+        256,
+        1,
+        0,
+        1
+      ],
+      [
+        2,
+        74,
+        48000,
+        48000,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        74,
+        129,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        74,
+        132,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        74,
+        135,
+        3,
+        0,
+        0,
+        0
+      ]
+    ],
+    "first_sink_targets": [
+      129,
+      74
+    ],
+    "monitor": {
+      "m driver rx first": 281,
+      "d follower copy first": 280
+    }
+  },
+  "initial": {
+    "verdict": "failed",
+    "failures": [
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "ambiguous activation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 144128,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "m": {
+        "samples": 71936,
+        "bad": 71936,
+        "first": [
+          0,
+          0.0,
+          0.636962890625
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "d": {
+        "samples": 71424,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "m": [
+        98,
+        379
+      ],
+      "d": [
+        99,
+        378
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            97
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            185
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            96
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            185
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            280
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            279
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "transition": {
+      "block": 97,
+      "callbacks_us": {
+        "generator": 0.0,
+        "direct": 13.4,
+        "witness": 14.6
+      },
+      "events_us": [
+        [
+          "A",
+          145,
+          -271.7
+        ],
+        [
+          "S",
+          74,
+          -8.0
+        ],
+        [
+          "C",
+          74,
+          34.7
+        ]
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      135,
+      132,
+      129,
+      74
+    ],
+    "monitor": {
+      "m driver rx first": 281,
+      "d follower copy first": 279
+    }
+  },
+  "minimal": {
+    "verdict": "failed",
+    "failures": [
+      "m PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "m": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "obligations": {
+      "m": [
+        1,
+        141
+      ]
+    },
+    "receivers": {
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            139
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      129,
+      74
+    ],
+    "monitor": {
+      "m driver rx first": 141
+    }
+  },
+  "pair": {
+    "verdict": "failed",
+    "failures": [
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "ambiguous activation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "m": {
+        "samples": 71680,
+        "bad": 71680,
+        "first": [
+          0,
+          0.0,
+          0.63720703125
+        ],
+        "max_error": 0.9967310428619385
+      },
+      "d": {
+        "samples": 70656,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "m": [
+        25,
+        95
+      ],
+      "d": [
+        25,
+        94
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            24
+          ],
+          [
+            74,
+            "current",
+            71
+          ],
+          [
+            14,
+            "current",
+            46
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            23
+          ],
+          [
+            74,
+            "current",
+            71
+          ],
+          [
+            14,
+            "current",
+            46
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            69
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            69
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      135,
+      132,
+      129,
+      74
+    ],
+    "monitor": {
+      "d follower copy first": 69,
+      "m driver rx first": 70
+    }
+  },
+  "reverse": {
+    "verdict": "failed",
+    "failures": [
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "ambiguous activation",
+      "monitor cycle without source"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "d": {
+        "samples": 70656,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "m": {
+        "samples": 69632,
+        "bad": 69632,
+        "first": [
+          0,
+          0.0,
+          0.6376953125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "d": [
+        25,
+        94
+      ],
+      "m": [
+        26,
+        94
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            24
+          ],
+          [
+            79,
+            "current",
+            1
+          ],
+          [
+            74,
+            "current",
+            69
+          ],
+          [
+            14,
+            "current",
+            47
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            23
+          ],
+          [
+            79,
+            "current",
+            1
+          ],
+          [
+            74,
+            "current",
+            69
+          ],
+          [
+            14,
+            "current",
+            47
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            69
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            67
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      135,
+      132,
+      129,
+      79
+    ],
+    "unpaired": [
+      [
+        79,
+        2048,
+        8192,
+        0,
+        0,
+        1
+      ]
+    ],
+    "monitor": {
+      "d follower copy first": 69,
+      "m driver rx first": 68
+    }
+  },
+  "roles": {
+    "verdict": "failed",
+    "failures": [
+      "d PCM",
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "d unresolved cycle coverage",
+      "ambiguous activation",
+      "monitor cycle without source"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "d": {
+        "samples": 95232,
+        "bad": 46080,
+        "first": [
+          0,
+          0.0,
+          0.63720703125
+        ],
+        "max_error": 0.9952390193939209
+      },
+      "m": {
+        "samples": 47104,
+        "bad": 47104,
+        "first": [
+          0,
+          0.0,
+          0.6484375
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "d": [
+        25,
+        118
+      ],
+      "m": [
+        48,
+        94
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            24
+          ],
+          [
+            79,
+            "current",
+            23
+          ],
+          [
+            74,
+            "current",
+            48
+          ],
+          [
+            79,
+            "current",
+            24
+          ],
+          [
+            14,
+            "current",
+            22
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            23
+          ],
+          [
+            79,
+            "current",
+            23
+          ],
+          [
+            74,
+            "current",
+            48
+          ],
+          [
+            79,
+            "current",
+            24
+          ],
+          [
+            14,
+            "current",
+            22
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            79,
+            "zero",
+            1
+          ],
+          [
+            79,
+            "previous",
+            21
+          ],
+          [
+            74,
+            "current",
+            48
+          ],
+          [
+            79,
+            "zero",
+            1
+          ],
+          [
+            79,
+            "previous",
+            22
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            45
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      135,
+      132,
+      129,
+      79
+    ],
+    "unpaired": [
+      [
+        79,
+        24576,
+        8192,
+        0,
+        0,
+        1
+      ]
+    ],
+    "monitor": {
+      "d driver rx first": 45,
+      "d follower copy first": 48,
+      "m driver rx first": 46
+    }
+  },
+  "single": {
+    "verdict": "failed",
+    "failures": [
+      "d PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "ambiguous activation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "d": {
+        "samples": 70656,
+        "bad": 70656,
+        "first": [
+          0,
+          0.0,
+          0.63720703125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        141
+      ],
+      "d": [
+        25,
+        94
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            24
+          ],
+          [
+            79,
+            "current",
+            71
+          ],
+          [
+            14,
+            "current",
+            46
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            79,
+            "zero",
+            1
+          ],
+          [
+            79,
+            "previous",
+            68
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      132,
+      129,
+      79
+    ],
+    "monitor": {
+      "d driver rx first": 69
+    }
+  },
+  "stock": {
+    "verdict": "failed",
+    "failures": [
+      "direct block count",
+      "direct cycle disagreement",
+      "direct sample count",
+      "direct PCM",
+      "witness block count",
+      "witness cycle disagreement",
+      "witness sample count",
+      "witness PCM",
+      "m PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "reactivation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144128,
+        "bad": 119040,
+        "first": [
+          25088,
+          0.6370849609375,
+          0.636962890625
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "witness": {
+        "samples": 143872,
+        "bad": 119040,
+        "first": [
+          24832,
+          0.6370849609375,
+          0.636962890625
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "m": {
+        "samples": 72448,
+        "bad": 72448,
+        "first": [
+          0,
+          0.0,
+          0.6370849609375
+        ],
+        "max_error": 0.9978204369544983
+      },
+      "d": {
+        "samples": 71680,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "m": [
+        99,
+        382
+      ],
+      "d": [
+        101,
+        381
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [
+          98
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            98
+          ],
+          [
+            74,
+            "current",
+            284
+          ],
+          [
+            14,
+            "current",
+            181
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [
+          98
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            97
+          ],
+          [
+            74,
+            "current",
+            284
+          ],
+          [
+            14,
+            "current",
+            181
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            282
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            280
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "transition": {
+      "block": 98,
+      "callbacks_us": {
+        "generator": 0.0,
+        "direct": 5358.3,
+        "witness": 5379.6
+      },
+      "events_us": [
+        [
+          "P",
+          143,
+          -970.6
+        ],
+        [
+          "P",
+          144,
+          -969.2
+        ],
+        [
+          "A",
+          145,
+          -471.8
+        ],
+        [
+          "S",
+          74,
+          -14.6
+        ],
+        [
+          "C",
+          74,
+          17.6
+        ],
+        [
+          "A",
+          143,
+          78.9
+        ],
+        [
+          "A",
+          144,
+          98.6
+        ]
+      ]
+    }
+  },
+  "swap": {
+    "verdict": "failed",
+    "failures": [
+      "incomplete driver cycle",
+      "d PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "ambiguous activation",
+      "monitor cycle without source"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "m": {
+        "samples": 70656,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "d": {
+        "samples": 69632,
+        "bad": 69632,
+        "first": [
+          0,
+          0.0,
+          0.6376953125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "obligations": {
+      "direct": [
+        0,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "m": [
+        25,
+        94
+      ],
+      "d": [
+        26,
+        94
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            24
+          ],
+          [
+            79,
+            "current",
+            1
+          ],
+          [
+            74,
+            "current",
+            69
+          ],
+          [
+            14,
+            "current",
+            47
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [],
+        "segments": [
+          [
+            14,
+            "current",
+            23
+          ],
+          [
+            79,
+            "current",
+            1
+          ],
+          [
+            74,
+            "current",
+            69
+          ],
+          [
+            14,
+            "current",
+            47
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            69
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            67
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "policy": [],
+    "first_sink_targets": [
+      135,
+      132,
+      129,
+      79
+    ],
+    "unpaired": [
+      [
+        79,
+        2048,
+        8192,
+        0,
+        0,
+        1
+      ]
+    ],
+    "monitor": {
+      "m follower copy first": 69,
+      "d driver rx first": 68
+    }
+  },
+  "worker": {
+    "verdict": "failed",
+    "failures": [
+      "incomplete driver cycle",
+      "generator PCM",
+      "input PCM",
+      "output PCM",
+      "direct block count",
+      "direct cycle disagreement",
+      "direct sample count",
+      "direct PCM",
+      "witness block count",
+      "witness cycle disagreement",
+      "witness sample count",
+      "witness PCM",
+      "m PCM",
+      "d PCM"
+    ],
+    "blocked": [
+      "handover exceeds prior cycle",
+      "driver assignment ambiguous at transition",
+      "rack unresolved cycle coverage",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "legacy generator, scheduling evidence only",
+      "reactivation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 144384,
+        "first": [
+          0,
+          0.03369140625,
+          0.625
+        ],
+        "max_error": 1.4793231189250946
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 144384,
+        "first": [
+          0,
+          0.03369140625,
+          0.625
+        ],
+        "max_error": 1.4793231189250946
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 144376,
+        "first": [
+          0,
+          -7.019042823230848e-05,
+          -0.0013020833721384406
+        ],
+        "max_error": 0.7396615594625473
+      },
+      "direct": {
+        "samples": 143872,
+        "bad": 143867,
+        "first": [
+          0,
+          0.0609130859375,
+          -0.31256103515625
+        ],
+        "max_error": 0.7396615594625473
+      },
+      "witness": {
+        "samples": 143872,
+        "bad": 143872,
+        "first": [
+          0,
+          -0.121826171875,
+          0.6251220703125
+        ],
+        "max_error": 1.4793231189250946
+      },
+      "m": {
+        "samples": 71936,
+        "bad": 71932,
+        "first": [
+          0,
+          0.0,
+          -0.3184814453125
+        ],
+        "max_error": 0.3944091796875
+      },
+      "d": {
+        "samples": 71680,
+        "bad": 71675,
+        "first": [
+          0,
+          0.0179443359375,
+          -0.31854248046875
+        ],
+        "max_error": 0.39434814453125
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "m": [
+        98,
+        379
+      ],
+      "d": [
+        99,
+        379
+      ]
+    },
+    "receivers": {
+      "direct": {
+        "missing": [
+          97
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            96
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            184
+          ]
+        ]
+      },
+      "witness": {
+        "missing": [
+          97
+        ],
+        "segments": [
+          [
+            14,
+            "current",
+            96
+          ],
+          [
+            74,
+            "current",
+            282
+          ],
+          [
+            14,
+            "current",
+            184
+          ]
+        ]
+      },
+      "m": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "zero",
+            1
+          ],
+          [
+            74,
+            "previous",
+            280
+          ]
+        ]
+      },
+      "d": {
+        "missing": [],
+        "segments": [
+          [
+            74,
+            "current",
+            280
+          ]
+        ]
+      }
+    },
+    "latency_directions": {
+      "75": [
+        "Input",
+        "Output"
+      ],
+      "77": [
+        "Input",
+        "Output"
+      ],
+      "80": [
+        "Input",
+        "Output"
+      ],
+      "82": [
+        "Input",
+        "Output"
+      ]
+    },
+    "transition": {
+      "block": 97,
+      "callbacks_us": {
+        "rack": 21.4,
+        "generator": 0.0,
+        "direct": 5377.0,
+        "witness": 5352.2
+      },
+      "events_us": [
+        [
+          "P",
+          148,
+          -12587.1
+        ],
+        [
+          "P",
+          149,
+          -12585.3
+        ],
+        [
+          "P",
+          150,
+          -12568.1
+        ],
+        [
+          "A",
+          151,
+          -287.9
+        ],
+        [
+          "A",
+          148,
+          -272.5
+        ],
+        [
+          "S",
+          74,
+          -10.9
+        ],
+        [
+          "C",
+          74,
+          46.4
+        ],
+        [
+          "A",
+          150,
+          122.5
+        ],
+        [
+          "A",
+          149,
+          186.8
+        ]
+      ]
+    },
+    "policy": [
+      [
+        1,
+        14,
+        1024,
+        256,
+        1,
+        0,
+        1
+      ],
+      [
+        2,
+        14,
+        48000,
+        48000,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        14,
+        129,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        14,
+        134,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        74,
+        1024,
+        256,
+        1,
+        0,
+        1
+      ],
+      [
+        2,
+        74,
+        48000,
+        48000,
+        0,
+        1,
+        0
+      ],
+      [
+        3,
+        74,
+        129,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        74,
+        134,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        74,
+        137,
+        3,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        74,
+        140,
+        3,
+        0,
+        0,
+        0
+      ]
+    ],
+    "first_sink_targets": [
+      134,
+      129,
+      74
+    ],
+    "monitor": {
+      "m driver rx first": 281,
+      "d follower copy first": 280
+    }
+  }
+}

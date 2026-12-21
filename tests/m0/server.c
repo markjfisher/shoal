@@ -136,7 +136,11 @@ static void command(void *data, int fd, uint32_t mask)
         const char *sinks[] = {"null_sink",     "games_sink",       "music_sink", "desktop_sink",
                                "chrome_sink",   "discord_sink",     "slack_sink", "master_sink",
                                "recorder_sink", "master_gain_input"};
+#ifdef SHOAL_SWAP_SOURCES
+        const char *sources[] = {"discord_mic_sink", "mic_sink", "transcribe_sink"};
+#else
         const char *sources[] = {"mic_sink", "discord_mic_sink", "transcribe_sink"};
+#endif
         for (size_t i = 0; i < SPA_N_ELEMENTS(sinks); i++)
             adapter(sinks[getenv("SHOAL_REVERSE") ? SPA_N_ELEMENTS(sinks)-1-i : i], "Audio/Sink", false);
         for (size_t i = 0; i < SPA_N_ELEMENTS(sources); i++)

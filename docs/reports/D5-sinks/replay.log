@@ -1,0 +1,11 @@
+change failed ['direct block count', 'direct cycle disagreement', 'direct sample count', 'direct PCM', 'witness block count', 'witness cycle disagreement', 'witness sample count', 'witness PCM', 'm PCM'] {'m driver rx first': 281, 'd follower copy first': 280} [129, 74]
+initial failed ['m PCM'] {'m driver rx first': 281, 'd follower copy first': 279} [135, 132, 129, 74]
+minimal failed ['m PCM'] {'m driver rx first': 141} [129, 74]
+pair failed ['m PCM'] {'d follower copy first': 69, 'm driver rx first': 70} [135, 132, 129, 74]
+reverse failed ['m PCM'] {'d follower copy first': 69, 'm driver rx first': 68} [135, 132, 129, 79]
+roles failed ['d PCM', 'm PCM'] {'d driver rx first': 45, 'd follower copy first': 48, 'm driver rx first': 46} [135, 132, 129, 79]
+single failed ['d PCM'] {'d driver rx first': 69} [132, 129, 79]
+stock failed ['direct block count', 'direct cycle disagreement', 'direct sample count', 'direct PCM', 'witness block count', 'witness cycle disagreement', 'witness sample count', 'witness PCM', 'm PCM'] None None
+swap failed ['incomplete driver cycle', 'd PCM'] {'m follower copy first': 69, 'd driver rx first': 68} [135, 132, 129, 79]
+worker failed ['incomplete driver cycle', 'generator PCM', 'input PCM', 'output PCM', 'direct block count', 'direct cycle disagreement', 'direct sample count', 'direct PCM', 'witness block count', 'witness cycle disagreement', 'witness sample count', 'witness PCM', 'm PCM', 'd PCM'] {'m driver rx first': 281, 'd follower copy first': 280} [134, 129, 74]
+Checked diagnoses. Live acceptance failed.

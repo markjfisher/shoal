@@ -25,7 +25,8 @@ def by(rows, kind):
 
 
 class Lab:
-    def __init__(self, stack, n=1024, *, private_build=None, audit_cycles=False):
+    def __init__(self, stack, n=1024, *, private_build=None, audit_cycles=False,
+                 initial_256=False, swap_sources=False):
         (
             self.server,
             self.cmd,
@@ -35,7 +36,8 @@ class Lab:
             self.root,
             self.env,
             _,
-        ) = m0["fixture"](stack, audio=True, private_build=private_build, audit_cycles=audit_cycles)
+        ) = m0["fixture"](stack, audio=True, private_build=private_build, audit_cycles=audit_cycles,
+                         initial_256=initial_256, swap_sources=swap_sources)
         self.host = Path("target/m3b/host").resolve()
         self.nodes = {}
         self.groups = {}

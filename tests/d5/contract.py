@@ -18,7 +18,7 @@ def capture(f, folder, meta):
         audit=f.cmd("a"),
         load=os.getloadavg(),
     )
-    if f.p.poll() is None:
+    if f.p is not None and f.p.poll() is None:
         meta["final"] = worker(f.wait(), f.id)
     meta["traces"] = {key: read(f.root / f"clock-{pid}") for key, pid in labels.items()}
     for key, pid in labels.items():

@@ -19,7 +19,8 @@ REMOTE = "shoal-m0"
 CLI = (Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug" / "shoal").resolve()
 
 
-def fixture(stack, *, audio=False, private_build=None, audit_cycles=False):
+def fixture(stack, *, audio=False, private_build=None, audit_cycles=False,
+            initial_256=False, swap_sources=False):
     root = Path(
         stack.enter_context(tempfile.TemporaryDirectory(prefix="shoal-", dir="/tmp"))
     )
@@ -43,6 +44,12 @@ context.objects = [
     } }
 ]
 """)
+    if initial_256 or swap_sources:
+        assert audio and audit_cycles
+    if initial_256:
+        config.write_text(config.read_text().replace(
+            "context.properties = {", "context.properties = {\n    default.clock.quantum = 256"
+        ))
     flags = sp.check_output(
         ["pkg-config", "--cflags", "--libs", "libpipewire-0.3"], text=True
     )
@@ -52,6 +59,7 @@ context.objects = [
             "-Wall",
             "-Werror",
             *(["-DSHOAL_D5_AUDIT"] if audit_cycles else []),
+            *(["-DSHOAL_SWAP_SOURCES"] if swap_sources else []),
             HERE / "server.c",
             *flags.split(),
             "-o",
