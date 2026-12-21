@@ -1,6 +1,6 @@
 # Archy owner candidate · private handover sheet
 
-**[Application stream correction](reports/owner-streams.md) pending desktop review.** The [Voice build](reports/owner-voice.md) initially failed socket verification. After the [socket correction](reports/owner-socket.md), an independent topology change interrupted the desktop trial. The owner restored Carla and qpwgraph. See the [routing decision](milestones/routing-scope.md) and [private qualification](reports/owner-routing.md). No desktop activation or daily cutover is authorised by this document. Obtain separate owner confirmation for handover, staging and arming. Public D5 remains failed.
+**[Controlled desktop trial](reports/owner-desktop.md) complete. Rollback verified. Two-day evaluation on hold for review.** See the [application stream correction](reports/owner-streams.md) for the tested candidate. The [Voice build](reports/owner-voice.md) initially failed socket verification. After the [socket correction](reports/owner-socket.md), an independent topology change interrupted the desktop trial. The owner restored Carla and qpwgraph. See the [routing decision](milestones/routing-scope.md) and [private qualification](reports/owner-routing.md). No desktop activation or daily cutover is authorised by this document. Obtain separate owner confirmation for handover, staging and arming. Public D5 remains failed.
 
 ## Local kit and checks that need no audio server
 

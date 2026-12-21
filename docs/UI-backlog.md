@@ -32,3 +32,16 @@ Review routine rack creation, configuration and operation from the perspective o
 Repeat the [D4 pressure workload](reports/M3-D4.md#pressure-and-recovery) on the owner's Hyprland desktop using verified hardware acceleration and a release diagnostic build. The headless software-rendered debug GUI used 296.04% of one CPU core under automated edits and 95.47% with meters updating without gestures. The idle graph used 0% in a separate five-second sample. These are observations, not desktop budgets.
 
 Compare idle graph, visible and hidden meters, and 30 seconds of edits with a stalled viewer in the isolated offline studio. Record renderer, resolution, scale, repaint frequency, CPU/GPU usage, RSS, input latency and meter freshness. Verify no idle repaint loop after leaving the mixer. Retain the D4 recovery bounds and assess whether redraw costs warrant changes before tuning.
+
+## Controlled desktop trial · 21 December 2026
+
+[Trial findings and recovery evidence](reports/owner-desktop.md). These are review items. Changes to service authority or matching policy require a separate decision.
+
+| Item | Review and verification |
+| --- | --- |
+| Rack double-click (owner trial) | The first click opens the inspector and shifts the graph. The second click can land on the background and clear selection. Verify that a stationary double-click opens the intended rack with the inspector initially closed or open, across zoom levels and window sizes. |
+| Save and close (owner trial) | The dialog flashes and returns. The preview service rejects layout saves. Explain unavailable actions before submission and keep any save error visible in the dialog. Verify allowed saves persist positions and bookmarks across reopening, and that closing leaves managed audio and routing intact. |
+| Routes requiring attention | With 39 healthy studio routes and two paused browser channels, open directly on the exceptions. Collapse healthy rows, group stereo with per-channel details, use friendly names and show matched stream counts. Explain what happened and put Resume beside the affected routes. Verify a missing channel remains visible and distinguish Resume from Forget. |
+| Edit permissions | Distinguish window edit access from active preview restrictions. Explain unavailable controls before accepting a proposal. Test input gain, output trim, mute, layout saving and pinned routes in view and edit modes. Keep service enforcement authoritative. |
+| Application patching | Explain when a connection can be made temporarily but cannot be remembered. Offer a clear one-time action without silently changing persistence. Show which live streams a remembered route matches and any existing external destinations. Check a player missing application identity and simultaneous browser streams. |
+| Live status labels | The desktop rack displayed “Private PipeWire” and “Private processing permitted”. Distinguish live owner hardware from isolated diagnostics and offline signals. Show the effective processing and edit state consistently across rack views. |
