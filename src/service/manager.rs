@@ -708,25 +708,52 @@ impl Manager {
             self.dirty = true;
             return;
         }
-        // An automatic application creation rejected at the worker's first
-        // snapshot fence has had no effect. Drop only our in-flight marker.
-        // Reconciliation resolves the entire current stream set afresh.
+        // Clear only the automatic interruption marker. A dispatched job
+        // requires positive retirement evidence from the worker's live view
+        // and the same absent stream incarnation at the manager.
         if self.active
-            && status.stale_before_dispatch
+            && (status.stale_before_dispatch || status.retired_node.is_some())
             && job.ticket.starts_with("auto-")
             && !job.remove
             && job.keys.len() == 1
             && job.plan.legs.len() == 1
-            && let Some(i) = self.editor.base.routes.iter().position(|r| {
-                r.key == job.keys[0]
-                    && r.paused.as_deref() == Some(REVIEW)
-                    && plan::application_selector(&self.editor.base, r).is_some()
+            && let Some(i) = self
+                .editor
+                .base
+                .routes
+                .iter()
+                .position(|r| r.key == job.keys[0] && r.paused.as_deref() == Some(REVIEW))
+            && let Some(app) =
+                plan::application_selector(&self.editor.base, &self.editor.base.routes[i])
+            && (status.stale_before_dispatch || {
+                let Pair(output, input) = job.plan.legs[0].pair;
+                let stream = match app {
+                    session::Selector::Application { class, .. }
+                        if class == "Stream/Output/Audio" =>
+                    {
+                        output.0
+                    }
+                    _ => input.0,
+                };
+                status.failed
+                    && !status.unknown
+                    && status.retired_node == Some(stream)
+                    && self
+                        .view
+                        .graph
+                        .as_ref()
+                        .is_some_and(|g| !g.cards.iter().any(|c| c.node.key == stream))
             })
         {
             let mut routes = self.editor.base.routes.clone();
             routes[i].paused = None;
             let reason = match self.save(routes) {
-                Ok(()) => "Not dispatched · re-evaluate current application streams".to_owned(),
+                Ok(()) if status.stale_before_dispatch => {
+                    "Not dispatched · re-evaluate current application streams".to_owned()
+                }
+                Ok(()) => {
+                    "Stream retired during creation · re-evaluate remaining streams".to_owned()
+                }
                 Err(e) => e,
             };
             self.last.insert(job.keys[0].clone(), reason.clone());
@@ -1458,6 +1485,10 @@ impl Manager {
             let draft = Session::decode(arg.as_bytes())?;
             if !s.layout_only(&draft) || draft.revision != s.revision {
                 return Err("Stale layout · review changes".into());
+            }
+            #[cfg(feature = "owner-preview")]
+            if self.owner_mode() {
+                muted::owner::check_layout(&self.remote, &draft)?;
             }
             self.preflight(&draft)?;
             if let Err(e) = self.editor.save(&draft) {

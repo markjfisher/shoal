@@ -172,6 +172,7 @@ pub struct Attachment {
     slot: Slot,
     pub state: Option<Arc<State>>,
     pub open: bool,
+    show_healthy: bool,
     request: Option<mpsc::Receiver<Result<Completion>>>,
     op: u64,
     pub action: Option<(&'static str, String, bool)>,
@@ -211,6 +212,7 @@ impl Attachment {
             slot,
             state: None,
             open: false,
+            show_healthy: false,
             request: None,
             op: 0,
             action: None,
@@ -549,6 +551,7 @@ impl Navigation {
         if self.patch.clicked(r, "routes") && !self.patch.busy() {
             let a = self.patch.managed.as_mut().unwrap();
             a.open = !a.open;
+            a.show_healthy = false;
             a.confirm = None;
         }
     }
@@ -562,6 +565,7 @@ impl Navigation {
         };
         let name = a.authority.name.clone();
         let mut show = true;
+        let mut show_healthy = a.show_healthy;
         let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
         let mut jump = None;
         let ready = !self.patch.status.pending && self.idle();
@@ -575,6 +579,30 @@ impl Navigation {
             .map(|n| (n.key.as_str(), &n.selector))
             .collect();
         let mut action = None;
+        let owner = s.data["owner_preview"].is_object();
+        let groups = route_groups(&s);
+        let healthy = groups.iter().filter(|(rank, _)| *rank == 2).count();
+        let collapse = owner || s.doc.routes.len() > 6;
+        let display = |end: &crate::session::Endpoint| {
+            let selector = nodes[end.node.as_str()];
+            if let crate::session::Selector::Rack { id } = selector
+                && let Some(d) = s.doc.racks.iter().flatten().find(|d| d.plan.id == *id)
+            {
+                return d.name.clone();
+            }
+            if let Ok(c) = index.unique(selector) {
+                return crate::workspace::friendly(g, c);
+            }
+            if let crate::session::Selector::Application { id, stream, .. } = selector {
+                return id
+                    .strip_prefix("process:")
+                    .and_then(|tail| tail.split_once(':'))
+                    .and_then(|(n, rest)| rest.get(n.parse::<usize>().ok()?..)?.strip_prefix(':'))
+                    .unwrap_or(stream)
+                    .to_owned();
+            }
+            node_name(selector).to_owned()
+        };
         let window = Window::new("Saved routing")
             .default_height(810.)
             .open(&mut show)
@@ -598,7 +626,25 @@ impl Navigation {
                     },
                 );
             });
-            ui.colored_label(DIM, &patch.socket);
+            if owner {
+                ui.horizontal_wrapped(|ui| {
+                    if !patch.enabled
+                        && patch.clicked(
+                            ui.add_enabled(ready, Button::new("Enable editing")),
+                            "routes_enable",
+                        )
+                    {
+                        patch.enabled = true;
+                    }
+                    ui.label(if patch.enabled {
+                        "Editing application routes · studio links protected"
+                    } else {
+                        "View only · enable editing to resume"
+                    });
+                });
+            } else {
+                ui.colored_label(DIM, &patch.socket);
+            }
             if let Some(reason) = s.data["fault"].as_str() {
                 ui.colored_label(Color32::LIGHT_RED, reason);
                 ui.label("Service connected · edits frozen. Inspect the affected routes. Stop the service and review the session before explicit restart.");
@@ -624,8 +670,19 @@ impl Navigation {
                 ui.add(label).on_hover_text(last);
             }
             ui.separator();
+            if collapse && healthy > 0 {
+                ui.toggle_value(
+                    &mut show_healthy,
+                    format!("Show healthy connections ({healthy})"),
+                );
+            }
             let height = (ctx.content_rect().height() - 400.).max(120.);
             let scroll = ScrollArea::vertical()
+                .id_salt((
+                    "routes",
+                    show_healthy,
+                    groups.first().map(|(rank, ids)| (*rank, ids[0])),
+                ))
                 .min_scrolled_height(height.min(450.))
                 .max_height(height);
             let rows = |ui: &mut Ui| {
@@ -636,121 +693,195 @@ impl Navigation {
                         "No saved routes. Enable managed edits and drag between audio ports."
                     });
                 }
-                for (i, r) in s.doc.routes.iter().enumerate() {
-                    let row = &s.data["routes"][i];
-                    let pending = &s.data["pending"];
-                    if pending["keys"]
-                        .as_array()
-                        .is_some_and(|keys| keys.iter().any(|key| key == &r.key))
+                for (rank, ids) in &groups {
+                    if *rank == 2 && collapse && !show_healthy {
+                        continue;
+                    }
+                    let first = &s.doc.routes[ids[0]];
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  to  {}",
+                            display(&first.output),
+                            display(&first.input)
+                        ))
+                        .strong()
+                        .size(17.),
+                    );
+                    if let Some(selector) = [
+                        nodes[first.output.node.as_str()],
+                        nodes[first.input.node.as_str()],
+                    ]
+                    .into_iter()
+                    .find(|n| matches!(n, crate::session::Selector::Application { .. }))
                     {
-                        if pending["unknown"] == true {
-                            ui.colored_label(
-                                Color32::LIGHT_YELLOW,
-                                "Awaiting confirmation · outcome unknown",
-                            );
-                        } else {
-                            ui.colored_label(MINT, "Pending · awaiting confirmation");
-                        }
-                    } else {
-                        route_status(ui, row);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        for (out, end) in [(true, &r.output), (false, &r.input)] {
-                            if !out {
-                                ui.label("to");
-                            }
-                            let selector = nodes[end.node.as_str()];
-                            let (title, dest) = s.rack_endpoint(end).unwrap_or_else(|| {
-                                (
-                                    format!("{} / {}", node_name(selector), end.port),
-                                    index.endpoint(&nodes, end, out).ok().map(|(node, port)| {
-                                        Target {
-                                            node,
-                                            port: Some(port),
+                        let streams = index.streams(selector);
+                        let count = streams
+                            .iter()
+                            .filter(|c| crate::session::resolve::playback_target(c).is_none())
+                            .count();
+                        ui.push_id(&first.key, |ui| {
+                            ui.collapsing(
+                                format!(
+                                    "Matching streams ({count}) · explicit targets skipped ({})",
+                                    streams.len() - count
+                                ),
+                                |ui| {
+                                    for c in streams {
+                                        let id = c.node.key;
+                                        let mut peers = std::collections::BTreeSet::new();
+                                        for w in &g.wires {
+                                            let other = if w.from.0 == id {
+                                                w.to.0
+                                            } else if w.to.0 == id {
+                                                w.from.0
+                                            } else {
+                                                continue;
+                                            };
+                                            if let Some(peer) =
+                                                g.cards.iter().find(|v| v.node.key == other)
+                                            {
+                                                let kind =
+                                                    if patch.status.owned.contains(&w.link.key) {
+                                                        "managed"
+                                                    } else {
+                                                        "external"
+                                                    };
+                                                peers.insert(format!(
+                                                    "{} ({kind})",
+                                                    crate::workspace::friendly(g, peer)
+                                                ));
+                                            }
                                         }
-                                    }),
-                                )
-                            });
-                            let b = ui.add_enabled(dest.is_some(), Button::new(title));
-                            if b.on_hover_text(format!("{selector:?}")).clicked()
-                                && let Some(target) = dest
-                            {
-                                jump = Some(target);
-                                close = true;
-                            }
-                        }
-                    });
-                    if let Some(why) = row["observed_reason"].as_str() {
-                        ui.colored_label(
-                            DIM,
-                            if why == "Would create" {
-                                "Resume to restore the missing link"
-                            } else {
-                                why
-                            },
-                        );
-                    }
-                    if let Some(line) = row["last"].as_str() {
-                        ui.push_id(&r.key, |ui| {
-                            ui.collapsing("Last operation", |ui| {
-                                ui.label(line);
-                            });
+                                        let mode = crate::session::resolve::playback_target(c)
+                                            .map(|t| format!("skipped · targets {t}"))
+                                            .unwrap_or_else(|| "matched".into());
+                                        ui.label(format!(
+                                            "#{} · {mode} · {}",
+                                            id.id,
+                                            peers.into_iter().collect::<Vec<_>>().join(", ")
+                                        ));
+                                    }
+                                },
+                            )
                         });
                     }
-                    let pinned = i < s.data["owner_preview"]["required_routes"]
-                        .as_u64()
-                        .unwrap_or(0) as usize;
-                    if patch.enabled && (!pinned || r.paused.is_some()) {
-                        let owned = row["links"]
+                    for &i in ids {
+                        let r = &s.doc.routes[i];
+                        let row = &s.data["routes"][i];
+                        let pending = &s.data["pending"];
+                        if pending["keys"]
                             .as_array()
-                            .into_iter()
-                            .flatten()
-                            .any(|l| l["owner"] == "service");
-                        let key = (r.key.clone(), v.revision);
-                        let controls = |ui: &mut Ui| {
-                            if confirm.as_ref() == Some(&key) {
-                                let label = if owned && row["streams"].is_array() {
-                                    "Forget rule and disconnect all owned matches"
-                                } else if owned {
-                                    "Forget and disconnect"
-                                } else {
-                                    "Forget intent only"
-                                };
-                                let button = ui.add_enabled(ready, Button::new(label));
-                                if patch.clicked(button, &format!("forget{i}")) {
-                                    action = Some(("forget", r.key.clone(), owned));
-                                    confirm = None;
-                                }
-                                if ui.button("Cancel").clicked() {
-                                    confirm = None
-                                }
+                            .is_some_and(|keys| keys.iter().any(|key| key == &r.key))
+                        {
+                            if pending["unknown"] == true {
+                                ui.colored_label(
+                                    Color32::LIGHT_YELLOW,
+                                    "Awaiting confirmation · outcome unknown",
+                                );
                             } else {
-                                let paused = r.paused.is_some();
-                                let op = if paused { "resume" } else { "pause" };
-                                let ok = !paused
-                                    || matches!(
-                                        row["observed"].as_str(),
-                                        Some("ready" | "waiting" | "satisfied")
-                                    );
-                                let label = if paused { "Resume" } else { "Pause" };
-                                let button = ui
+                                ui.colored_label(MINT, "Pending · awaiting confirmation");
+                            }
+                        } else {
+                            route_status(ui, row);
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            for (out, end) in [(true, &r.output), (false, &r.input)] {
+                                if !out {
+                                    ui.label("to");
+                                }
+                                let selector = nodes[end.node.as_str()];
+                                let (title, dest) = s.rack_endpoint(end).unwrap_or_else(|| {
+                                    (
+                                        format!("{} / {}", display(end), end.port),
+                                        index.endpoint(&nodes, end, out).ok().map(
+                                            |(node, port)| Target {
+                                                node,
+                                                port: Some(port),
+                                            },
+                                        ),
+                                    )
+                                });
+                                let b = ui.add_enabled(dest.is_some(), Button::new(title));
+                                if b.on_hover_text(format!("{selector:?}")).clicked()
+                                    && let Some(target) = dest
+                                {
+                                    jump = Some(target);
+                                    close = true;
+                                }
+                            }
+                        });
+                        if let Some(why) = row["observed_reason"].as_str() {
+                            ui.colored_label(
+                                DIM,
+                                if why == "Would create" {
+                                    "Resume to restore the missing link"
+                                } else {
+                                    why
+                                },
+                            );
+                        }
+                        if let Some(line) = row["last"].as_str() {
+                            ui.push_id(&r.key, |ui| {
+                                ui.collapsing("Last operation", |ui| {
+                                    ui.label(line);
+                                });
+                            });
+                        }
+                        let pinned = i < s.data["owner_preview"]["required_routes"]
+                            .as_u64()
+                            .unwrap_or(0) as usize;
+                        if patch.enabled && (!pinned || r.paused.is_some()) {
+                            let owned = row["links"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .any(|l| l["owner"] == "service");
+                            let key = (r.key.clone(), v.revision);
+                            let controls = |ui: &mut Ui| {
+                                if confirm.as_ref() == Some(&key) {
+                                    let label = if owned && row["streams"].is_array() {
+                                        "Forget rule and disconnect all owned matches"
+                                    } else if owned {
+                                        "Forget and disconnect"
+                                    } else {
+                                        "Forget intent only"
+                                    };
+                                    let button = ui.add_enabled(ready, Button::new(label));
+                                    if patch.clicked(button, &format!("forget{i}")) {
+                                        action = Some(("forget", r.key.clone(), owned));
+                                        confirm = None;
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        confirm = None
+                                    }
+                                } else {
+                                    let paused = r.paused.is_some();
+                                    let op = if paused { "resume" } else { "pause" };
+                                    let ok = !paused
+                                        || matches!(
+                                            row["observed"].as_str(),
+                                            Some("ready" | "waiting" | "satisfied")
+                                        );
+                                    let label = if paused { "Resume" } else { "Pause" };
+                                    let button = ui
                                     .add_enabled(ready && ok, Button::new(label))
                                     .on_hover_text(
                                         "Pause keeps existing links. Resume enables restoration.",
                                     );
-                                if patch.clicked(button, &format!("{op}{i}")) {
-                                    action = Some((op, r.key.clone(), false))
+                                    if patch.clicked(button, &format!("{op}{i}")) {
+                                        action = Some((op, r.key.clone(), false))
+                                    }
+                                    if pinned {
+                                        return;
+                                    }
+                                    let forget = ui.add_enabled(ready, Button::new("Forget…"));
+                                    if patch.clicked(forget, &format!("review{i}")) {
+                                        confirm = Some(key.clone());
+                                    }
                                 }
-                                if pinned {
-                                    return;
-                                }
-                                let forget = ui.add_enabled(ready, Button::new("Forget…"));
-                                if patch.clicked(forget, &format!("review{i}")) {
-                                    confirm = Some(key.clone());
-                                }
-                            }
-                        };
-                        ui.push_id(&key, |ui| ui.horizontal_wrapped(controls));
+                            };
+                            ui.push_id(&key, |ui| ui.horizontal_wrapped(controls));
+                        }
                     }
                     ui.separator();
                 }
@@ -760,12 +891,33 @@ impl Navigation {
         window.show(ctx, body);
         let a = patch.managed.as_mut().unwrap();
         a.open = show && !close;
+        a.show_healthy = show_healthy;
         a.confirm = if a.open { confirm } else { None };
         a.action = action.or(a.action.take());
         if let Some(t) = jump {
             self.focus(g, t)
         }
     }
+}
+
+// Group by durable endpoints, preserving channel actions and document indices.
+fn route_groups(s: &State) -> Vec<(u8, Vec<usize>)> {
+    let mut groups = std::collections::BTreeMap::new();
+    for (i, r) in s.doc.routes.iter().enumerate() {
+        let rank = match s.data["routes"][i]["state"].as_str() {
+            Some("paused" | "blocked" | "conflict") => 0,
+            Some("satisfied") => 2,
+            _ => 1,
+        };
+        let (priority, rows) = groups
+            .entry((&r.output.node, &r.input.node))
+            .or_insert((rank, Vec::new()));
+        *priority = rank.min(*priority);
+        rows.push(i);
+    }
+    let mut groups: Vec<_> = groups.into_values().collect();
+    groups.sort_by_key(|(rank, ids)| (*rank, ids[0]));
+    groups
 }
 
 fn node_name(selector: &crate::session::Selector) -> &str {
@@ -795,7 +947,14 @@ fn route_status(ui: &mut Ui, row: &Value) {
             Color32::LIGHT_YELLOW
         };
         ui.colored_label(color, RichText::new(status).strong());
-        ui.label(reason.strip_prefix("Diverged · ").unwrap_or(reason));
+        let why = if reason.starts_with("Unconfirmed creation") {
+            "Could not confirm the link. Check the destinations, then resume to restore missing connections."
+        } else if reason.starts_with("Diverged") {
+            "A link changed outside Shoal. Resume only if you want it restored."
+        } else if status == "Missing" && reason.contains("Waiting ·") {
+            "Waiting for the saved endpoint to return"
+        } else { reason };
+        ui.label(why).on_hover_text(reason);
     });
 }
 

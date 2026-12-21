@@ -170,7 +170,9 @@ impl Patchbay {
                 rect,
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
-            .on_hover_text(if self.rack_state().is_some() {
+            .on_hover_text(if self.rack_state().is_some_and(|s|s.data["owner_preview"].is_object()){
+                "Owner preview · edit layout and application routes, attenuate or mute outputs. Studio paths and processors stay locked."
+            }else if self.rack_state().is_some() {
                 "Toggle editing in this window"
             } else if self.managed.is_some() {
                 "Managed routing · toggle saved edits"
@@ -206,7 +208,7 @@ impl Patchbay {
         {
             let mut remember = !self.temporary;
             let button=ui.checkbox(&mut remember,"Remember").on_hover_text(
-                "Connect every matching application stream, including future streams. Turn off for this connection only."
+                "Remember matching streams, including future default playback. Explicit playback targets are skipped. Turn off to connect once."
             );
             self.clicked(button, "remember");
             self.temporary = !remember;

@@ -108,6 +108,8 @@ fn node(name: &str) -> Facts {
         profile: None,
         stream: None,
         application: None,
+        client: None,
+        target: None,
     }
 }
 fn port(parent: u32, name: &str, direction: Direction) -> Facts {

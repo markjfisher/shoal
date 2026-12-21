@@ -81,6 +81,10 @@ impl Handle {
     }
 }
 impl super::worker::Creation for Handle {
+    fn removed_cleanly(&self) -> bool {
+        let e = self.events.borrow();
+        e.removed && e.error.is_none()
+    }
     fn global(&self) -> Result<Option<u32>, String> {
         let e = self.events.borrow();
         if let Some(msg) = &e.error {

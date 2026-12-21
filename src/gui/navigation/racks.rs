@@ -171,6 +171,8 @@ impl Navigation {
                 if self.patch.clicked(button, "rack_enable") {
                     self.patch.enabled = true;
                 }
+            } else if state.data["owner_preview"].is_object() {
+                ui.label("Owner edit · layout, application patching, output trim and mute. Rack definitions locked.");
             } else {
                 ui.horizontal_wrapped(|ui| {
                     if self
@@ -223,6 +225,7 @@ impl Navigation {
             }
             #[cfg(feature = "studio")]
             if self.patch.enabled
+                && !s.data["owner_preview"].is_object()
                 && s.doc
                     .chains
                     .iter()
@@ -257,10 +260,13 @@ impl Navigation {
                     [("rack-edit", "Configure ports"), ("rack-remove", "Remove…")]
                 };
                 for (op, title) in buttons {
-                    if self
-                        .patch
-                        .clicked(ui.add_enabled(ready, Button::new(title)), op)
-                    {
+                    if self.patch.clicked(
+                        ui.add_enabled(
+                            ready && !s.data["owner_preview"].is_object(),
+                            Button::new(title),
+                        ),
+                        op,
+                    ) {
                         self.patch.open_boundary(s, op, Some(d), ui.ctx());
                     }
                 }

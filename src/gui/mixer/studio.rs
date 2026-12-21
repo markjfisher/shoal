@@ -146,10 +146,10 @@ impl Panel {
             .unwrap_or_default();
         main.ctx().request_repaint_after(Duration::from_millis(250));
     }
-    pub(super) fn native_levels(&self, ui: &mut Ui, r: &Rack) {
+    pub(super) fn native_levels(&self, ui: &mut Ui, r: &Rack, label: &str) {
         let v = &self.shown;
         if v["source"] != "private-native" || !v["meters"].is_object() {
-            ui.colored_label(GOLD, "Private PipeWire   ·   No current levels");
+            ui.colored_label(GOLD, format!("{label}   ·   No current levels"));
             return;
         }
         let peak = |x: f64| {
@@ -168,7 +168,7 @@ impl Panel {
         ui.colored_label(
             MINT,
             format!(
-                "Private PipeWire   ·   Peak {}{}",
+                "{label}   ·   Peak {}{}",
                 peak(highest),
                 if v["ramping"] == true {
                     "   ·   Ramping"
@@ -216,7 +216,9 @@ impl Panel {
         let k = rack.to_string();
         let s = &state.data["studio"];
         let temp = &s["temporary"][&k];
-        let ready = current && p.enabled && !p.status.pending;
+        let output_edit = current && p.enabled && !p.status.pending;
+        let owner = state.data["owner_preview"].is_object();
+        let ready = output_edit && !owner;
         let list = state
             .doc
             .chains
@@ -326,7 +328,11 @@ impl Panel {
                 } else if !p.enabled {
                     "Read only"
                 } else {
-                    "Edits save independently of layout"
+                    if owner {
+                        "Processing chain locked"
+                    } else {
+                        "Edits save independently of layout"
+                    }
                 },
             );
         });
@@ -353,7 +359,7 @@ impl Panel {
                     ui.colored_label(channel_color(i.port.channel.as_deref()), &i.port.label);
                 }
             });
-            if list.is_empty() {
+            if list.is_empty() && !owner {
                 ui.label("Add a gain, suppressor or compressor to process the input before mixing.");
             }
             for (n,t) in list.iter().enumerate() {
@@ -434,7 +440,7 @@ impl Panel {
                             .desired_width(140.).fill(if peak>1.{GOLD}else{MINT}));
                         ui.label(if peak==0.{"Silence".into()}else{format!("{db:.1} dBFS peak")});
                     }
-                    let b=ui.add_enabled(ready,Button::new(if o.mute{"Unmute"}else{"Mute"}));
+                    let b=ui.add_enabled(output_edit,Button::new(if o.mute{"Unmute"}else{"Mute"}));
                     if p.clicked(b,&format!("offline_mute{n}")){
                         let arg=json!({"address":{"rack":rack,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
                         p.managed.as_mut().unwrap().action=Some(("rack-commit",arg.to_string(),false))

@@ -89,7 +89,7 @@ impl Document {
             )?;
             let rack = nav.patch.rack_state().is_some();
             if rack && !nav.patch.enabled {
-                return Err("Enable editing in Racks before saving".into());
+                return Err("Enable managed editing before saving".into());
             }
             let rev = authority.save(&self.layout.draft, token.clone(), rack)?;
             self.editor.base = self.layout.draft.clone();
@@ -278,12 +278,12 @@ impl Library {
         }
         if let Some(old) = self.old_size
             && nav.manual_camera
-            && old != size
+            && old != [nav.viewport.x, nav.viewport.y]
             && let Some(last) = doc.last
         {
             nav.ws.camera = last.restore(size);
         }
-        self.old_size = Some(size);
+        self.old_size = Some([nav.viewport.x, nav.viewport.y]);
     }
     pub fn track(&mut self, ctx: &Context, nav: &Navigation) {
         let Some(doc) = &mut self.active else { return };
@@ -667,7 +667,17 @@ impl Library {
                 );
             }
             ui.label(if self.attached{"Save layout before closing? Managed audio continues."}else{"Save node positions and bookmarks before closing? Temporary links are handled separately."});
-            if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
+            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
+            if !allowed {
+                ui.colored_label(
+                    Color32::LIGHT_YELLOW,
+                    "Cancel and enable managed editing to save this layout.",
+                );
+            }
+            if nav.patch.clicked(
+                ui.add_enabled(allowed, Button::new("Save and close")),
+                "save_exit",
+            ) {
                 doc.save(nav)?;
             } else if nav
                 .patch
@@ -712,8 +722,21 @@ impl Library {
                     if dirty { "Unsaved changes" } else { "Saved" }
                 ),
             );
+            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
+            if dirty && !allowed {
+                ui.colored_label(
+                    Color32::LIGHT_YELLOW,
+                    "Enable managed editing to save this layout.",
+                );
+            }
             ui.horizontal_wrapped(|ui| {
-                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
+                if action(
+                    ui,
+                    nav,
+                    "Save layout   Ctrl+S",
+                    "save_layout",
+                    dirty && allowed,
+                ) {
                     self.save(nav);
                 }
                 if action(ui, nav, "Discard layout changes", "discard", dirty) {
@@ -792,7 +815,17 @@ impl Library {
                 doc.layout.bookmark(&self.bookmark, current, false)?;
                 self.bookmark.clear();
             }
-            if action(ui, nav, "Save layout", "save_layout", doc.dirty()) {
+            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
+            if doc.dirty() && !allowed {
+                ui.label("Enable managed editing to save.");
+            }
+            if action(
+                ui,
+                nav,
+                "Save layout",
+                "save_layout",
+                doc.dirty() && allowed,
+            ) {
                 doc.save(nav)?;
             }
             Ok::<_, String>(())

@@ -159,6 +159,7 @@ impl Patchbay {
 
 impl State {
     pub fn native_label(&self) -> &'static str {
+        let desktop = self.data["owner_preview"]["server_pid"].is_number();
         match self.data["owner_preview"]["armed"].as_bool() {
             Some(true)
                 if self
@@ -166,9 +167,15 @@ impl State {
                     .as_ref()
                     .is_some_and(|r| r.workers.iter().any(|w| !w.render_permitted)) =>
             {
-                "Owner preview · partial · inspect racks"
+                if desktop {
+                    "Owner preview · partial · inspect racks"
+                } else {
+                    "Private fixture · partial · inspect racks"
+                }
             }
-            Some(true) => "Owner preview · live",
+            Some(true) if desktop => "Owner preview · live",
+            Some(true) => "Private fixture · live",
+            Some(false) if !desktop => "Private fixture · inhibited",
             Some(false) => "Owner preview · inhibited",
             None => "Private diagnostic",
         }

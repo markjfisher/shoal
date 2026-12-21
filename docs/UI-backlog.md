@@ -35,7 +35,7 @@ Compare idle graph, visible and hidden meters, and 30 seconds of edits with a st
 
 ## Controlled desktop trial · 21 December 2026
 
-[Trial findings and recovery evidence](reports/owner-desktop.md). These are review items. Changes to service authority or matching policy require a separate decision.
+[Trial findings and recovery evidence](reports/owner-desktop.md). All six items have [candidate changes and private checks](reports/owner-daily.md). Keep these verification steps open for the authorised desktop retrial. The service still limits processing edits to output attenuation and mute.
 
 | Item | Review and verification |
 | --- | --- |

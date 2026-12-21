@@ -53,6 +53,27 @@ fn parse<T: std::str::FromStr>(key: &str, value: &str) -> Option<T> {
         .ok()
 }
 
+// Preserve the existing application namespace across node and client evidence.
+fn identity(p: &Properties<'_>) -> Option<String> {
+    p.string("application.id")
+        .filter(|id| !id.trim().is_empty())
+        .map(|id| {
+            if id.starts_with("process:") || id.starts_with("id:") {
+                format!("id:{id}")
+            } else {
+                id
+            }
+        })
+        .or_else(|| {
+            let binary = p.string("application.process.binary")?;
+            let name = p.string("application.name")?;
+            if binary.trim().is_empty() || name.trim().is_empty() {
+                return None;
+            }
+            Some(format!("process:{}:{binary}:{name}", binary.len()))
+        })
+}
+
 fn node_update(
     old: Option<&Facts>,
     p: Properties<'_>,
@@ -66,6 +87,8 @@ fn node_update(
         device: None,
         profile: None,
         application: None,
+        client: None,
+        target: None,
         stream: None,
         state: None,
         error: None,
@@ -77,6 +100,8 @@ fn node_update(
         device,
         profile,
         application,
+        client,
+        target,
         stream,
         state,
         error,
@@ -88,26 +113,12 @@ fn node_update(
             *class = p.string("media.class");
             *device = p.number("device.id");
             *profile = p.string("device.profile.name");
-            // Pulse clients such as Chromium often omit application.id. Keep the
-            // binary and application name together, with a separate namespace.
-            // The resolver still requires an exact, unique stream and port.
-            *application = p
-                .string("application.id")
-                .map(|id| {
-                    if id.starts_with("process:") || id.starts_with("id:") {
-                        format!("id:{id}")
-                    } else {
-                        id
-                    }
-                })
-                .or_else(|| {
-                    let binary = p.string("application.process.binary")?;
-                    let name = p.string("application.name")?;
-                    if binary.trim().is_empty() || name.trim().is_empty() {
-                        return None;
-                    }
-                    Some(format!("process:{}:{binary}:{name}", binary.len()))
-                });
+            *application = identity(&p);
+            *client = p.number("client.id");
+            *target = ["target.object", "node.target"]
+                .into_iter()
+                .filter_map(|k| p.string(k))
+                .find(|t| !matches!(t.trim(), "" | "-1" | "4294967295"));
             *stream = p.string("media.name");
         }
         if let Some(new_state) = state_change {
@@ -416,6 +427,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         .register();
 
     let bindings = Rc::new(RefCell::new(HashMap::new()));
+    #[cfg(feature = "service")]
+    let clients = sink.patch().is_some();
+    #[cfg(not(feature = "service"))]
+    let clients = false;
     let _registry_listener = registry
         .add_listener_local()
         .global({
@@ -424,6 +439,38 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let health = health.clone();
             let bindings = bindings.clone();
             move |obj| {
+                if clients && obj.type_ == ObjectType::Client {
+                    // Missing metadata leaves the stream temporary-only.
+                    let Some(registry) = registry.upgrade() else {
+                        return;
+                    };
+                    let Ok(proxy) = registry.bind::<pw::client::Client, _>(obj) else {
+                        return;
+                    };
+                    let id = obj.id;
+                    let model = model.clone();
+                    let key = model.borrow_mut().announce_client(id);
+                    let listener = proxy
+                        .add_listener_local()
+                        .info(move |info| {
+                            if let Some(props) = info.props() {
+                                model.borrow_mut().client_info(
+                                    id,
+                                    key,
+                                    identity(&Properties(Some(props))),
+                                );
+                            }
+                        })
+                        .register();
+                    bindings.borrow_mut().insert(
+                        id,
+                        Binding {
+                            _listener: Box::new(listener),
+                            _proxy: Box::new(proxy),
+                        },
+                    );
+                    return;
+                }
                 if !matches!(
                     obj.type_,
                     ObjectType::Node | ObjectType::Port | ObjectType::Device | ObjectType::Link
@@ -568,6 +615,21 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
 mod tests {
     use super::*;
     use pw::properties::properties;
+
+    #[test]
+    fn playback_target_and_identity_require_evidence() {
+        let p = properties! {"application.name"=>"Viewer","client.id"=>"7","node.target"=>"32"};
+        let read = |p| node_update(None, Properties(Some(p)), NodeChangeMask::PROPS, None);
+        assert!(
+            matches!(read(p.dict()),Facts::Node {target:Some(t), client:Some(7), application:None,..} if t=="32")
+        );
+        let p = properties! {"target.object"=>"chat", "node.target"=>"32", "application.id"=>"id:player"};
+        assert!(
+            matches!(read(p.dict()),Facts::Node {target:Some(t),application:Some(id),..} if t=="chat" && id=="id:id:player")
+        );
+        let p = properties! {"node.target"=>"-1","target.object"=>"4294967295"};
+        assert!(matches!(read(p.dict()), Facts::Node { target: None, .. }));
+    }
 
     #[test]
     fn state_and_property_changes_are_independent() {

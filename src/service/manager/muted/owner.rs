@@ -101,6 +101,11 @@ fn approved_profile(template: &[u8], current: &Session) -> Result<usize> {
             old.paused.clone_from(&new.paused);
         }
     }
+    // Layout and bookmarks carry no rendering or routing authority.
+    expected.bookmarks.clone_from(&current.bookmarks);
+    for (old, new) in expected.nodes.iter_mut().zip(&current.nodes) {
+        old.position = new.position;
+    }
     // Only the additive application suffix may vary across desktop starts.
     // The entire reviewed prefix, including all hardware selectors, stays pinned.
     if current.nodes.len() < expected.nodes.len()
@@ -109,7 +114,11 @@ fn approved_profile(template: &[u8], current: &Session) -> Result<usize> {
             !matches!(
                 n.selector,
                 session::Selector::Virtual { .. } | session::Selector::Application { .. }
-            ) || n.position.is_some()
+            ) && (n.position.is_none()
+                || current
+                    .routes
+                    .iter()
+                    .any(|r| r.output.node == n.key || r.input.node == n.key))
         })
         || current.routes[expected.routes.len()..]
             .iter()
@@ -130,6 +139,12 @@ fn approved_profile(template: &[u8], current: &Session) -> Result<usize> {
     Ok(required)
 }
 
+pub(in crate::service::manager) fn check_layout(remote: &Path, s: &Session) -> Result<()> {
+    if desktop(remote) {
+        approved_profile(PROFILE, s)?;
+    }
+    Ok(())
+}
 impl Supervisor {
     pub(in crate::service::manager) fn owner_authorize(&mut self, remote: &Path) -> Result<()> {
         if desktop(remote) {
@@ -239,6 +254,7 @@ impl Manager {
                 }
                 Ok(())
             }
+            "layout" if msg.edit => Ok(()),
             "activate" if !self.active => self.owner_preflight(),
             "rack-commit" | "rack-adjust"
                 if self
@@ -468,6 +484,16 @@ mod tests {
         let data = include_bytes!("../../../../tests/m3/sessions/studio.json");
         let mut s = Session::decode(data).unwrap();
         s.revision += 1;
+        s.nodes[0].position = Some([12., 20.]);
+        s.bookmarks.push(session::Bookmark {
+            name: "Desk".into(),
+            view: session::CameraView {
+                center: [3., 7.],
+                zoom: 1.2,
+            },
+        });
+        s.validate().unwrap();
+        approved_profile(data, &s).unwrap();
         let out = &mut s.racks.as_mut().unwrap()[0].plan.outputs[0];
         out.trim_db = -12.;
         out.mute = true;

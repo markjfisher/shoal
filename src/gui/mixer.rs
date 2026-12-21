@@ -89,6 +89,7 @@ impl Navigation {
         };
         let worker = &state.racks.as_ref().unwrap().workers[i];
         let plan = &d.plan;
+        let owner = state.data["owner_preview"].is_object();
 
         let area = ui.max_rect();
         let p = ui.painter();
@@ -156,6 +157,9 @@ impl Navigation {
                 "Stale snapshot · return to System graph for connection status",
             );
         }
+        if owner {
+            main.colored_label(GOLD,if patch.enabled{"Owner edit · output trim up to 0 dB and mute only · routing and layout on System graph"}else{"Owner view · enable editing on System graph for output trim and mute"});
+        }
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             st.refresh_levels(&mut main, state, plan, current);
@@ -218,12 +222,9 @@ impl Navigation {
                     st.modular.matrix = true
                 }
                 if state.diagnostic() && worker.fault.is_some() {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        "Private worker failed · restart required",
-                    );
+                    ui.colored_label(Color32::LIGHT_RED, "Worker failed · restart required");
                 } else if state.diagnostic() && worker.binding.is_some() {
-                    st.native_levels(ui, plan);
+                    st.native_levels(ui, plan, state.native_label());
                 } else {
                     ui.colored_label(MINT, "Test signal   ·   48 kHz   ·   No playback");
                 }
@@ -250,6 +251,7 @@ impl Navigation {
                 ),
             );
             if current
+                && !owner
                 && patch.enabled
                 && patch.clicked(
                     ui.add_enabled(
@@ -264,8 +266,10 @@ impl Navigation {
         });
         main.colored_label(
             MINT,
-            if current && patch.enabled {
+            if current && patch.enabled && !owner {
                 "Saved processing targets   /   Select a parameter to propose a change"
+            } else if owner && patch.enabled {
+                "Select an output column to adjust trim or mute"
             } else {
                 "Saved processing targets   /   Read only"
             },
@@ -303,7 +307,7 @@ impl Navigation {
                 ui.colored_label(
                     GOLD,
                     if state.diagnostic() {
-                        "Private processing permitted"
+                        state.native_label()
                     } else {
                         "Safety mute enforced"
                     },

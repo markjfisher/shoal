@@ -325,7 +325,15 @@ impl Navigation {
                 let opening = !self.inspector && !self.search;
                 self.inspector = true;
                 self.search = false;
-                if (opening && pos.x > self.area(p.clip).right())
+                // At the right edge the inspector itself would cover the
+                // second click. Use egui's click interval only in that case.
+                if opening && pos.x > self.area(p.clip).right() && self.last_click == Some(t.node) {
+                    let delay = ui.ctx().options(|o| o.input_options.max_double_click_delay);
+                    self.inspector = false;
+                    self.deferred_inspector = Some((t, ui.input(|i| i.time) + delay));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs_f64(delay));
+                } else if (opening && pos.x > self.area(p.clip).right())
                     || ui.input(|i| i.pointer.button_double_clicked(p.button))
                 {
                     self.pending_center = Some(t);

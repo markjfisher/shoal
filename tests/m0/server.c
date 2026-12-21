@@ -15,6 +15,7 @@ static int mark_physical(void *data, struct pw_impl_port *port)
                : 0;
 }
 static uint32_t device_id;
+static const char *playback_target;
 
 static struct pw_impl_node *adapter(const char *name, const char *class, bool capture)
 {
@@ -32,6 +33,8 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
         pw_properties_set(props, "media.name", name);
     }
     if (strcmp(name, "browser") == 0) {
+        if (playback_target)
+            pw_properties_set(props, "target.object", playback_target);
         pw_properties_set(props, "application.id", NULL);
         pw_properties_set(props, "application.name", "Browser");
         pw_properties_set(props, "application.process.binary", "browser");
@@ -191,6 +194,11 @@ static void command(void *data, int fd, uint32_t mask)
     }
     case 'b':
         partner = adapter("browser", "Stream/Output/Audio", false);
+        break;
+    case 'J':
+        playback_target = "discord_sink";
+        collision = adapter("browser", "Stream/Output/Audio", false);
+        playback_target = NULL;
         break;
     case 'j':
         collision = adapter("browser", "Stream/Output/Audio", false);

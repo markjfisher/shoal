@@ -6,6 +6,17 @@ use crate::{
     patch::{self, End, Pair},
 };
 
+pub fn playback_target(c: &Card) -> Option<&str> {
+    match &c.node.record.facts {
+        Facts::Node {
+            class: Some(class),
+            target,
+            ..
+        } if class == "Stream/Output/Audio" => target.as_deref(),
+        _ => None,
+    }
+}
+
 pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
     let Facts::Node {
         name,
@@ -37,7 +48,9 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
         }
     } else if class.starts_with("Stream/") {
         Selector::Application {
-            id: application.clone().ok_or("Missing application.id")?,
+            id: application
+                .clone()
+                .ok_or("No stable application identity · turn Remember off to patch once")?,
             stream: stream.clone().ok_or("Missing media.name")?,
             class,
         }
@@ -173,6 +186,9 @@ impl<'a> Index<'a> {
         let c = self
             .unique(nodes[e.node.as_str()])
             .map_err(|why| format!("{} · {why}", e.node))?;
+        if out && playback_target(c).is_some() {
+            return Err("Waiting · playback has an explicit destination".into());
+        }
         Self::port(c, e, out)
     }
 

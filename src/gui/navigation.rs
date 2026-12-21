@@ -34,7 +34,8 @@ pub struct Navigation {
     pub(super) inspector: bool,
     pub rack_list: bool,
     pub rack_detail: Option<shoal::dsp::Id>,
-    viewport: Vec2,
+    pub(super) viewport: Vec2,
+    deferred_inspector: Option<(Target, f64)>,
     pub(super) manual_camera: bool,
     revision: Option<u64>,
     focus_search: bool,
@@ -210,6 +211,19 @@ impl Navigation {
     }
 
     pub fn panel(&mut self, ui: &mut Ui, body: Rect, graph: &Graph) {
+        if let Some((t, deadline)) = self.deferred_inspector {
+            if self.ws.focus() != Some(t)
+                || self.search
+                || self.rack_list
+                || self.last_click != Some(t.node)
+            {
+                self.deferred_inspector = None;
+            } else if self.idle() && ui.input(|i| i.time >= deadline) {
+                self.deferred_inspector = None;
+                self.inspector = true;
+                self.pending_center = Some(t);
+            }
+        }
         if self.inspector
             && let Some(state) = self.patch.rack_state()
         {

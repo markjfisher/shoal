@@ -45,6 +45,8 @@ fn fixture() -> Inventory {
                 device: None,
                 profile: None,
                 application: None,
+                client: None,
+                target: None,
                 stream: None,
             },
         );

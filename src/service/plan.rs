@@ -117,7 +117,12 @@ pub fn indexed(
     for r in &s.routes {
         // Expand only one application end. Never form a Cartesian product
         // or relax uniqueness of the peer, a port, or a layout anchor.
-        let streams = application_selector(s, r).map_or(&[][..], |sel| index.streams(sel));
+        let all = application_selector(s, r).map_or(&[][..], |sel| index.streams(sel));
+        let streams: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|c| session::resolve::playback_target(c).is_none())
+            .collect();
         let count = streams.len().max(1);
         counts.push(count);
         for i in 0..count {
@@ -131,6 +136,14 @@ pub fn indexed(
                 feedback: false,
                 links: vec![],
             };
+            if stream.is_none() && !all.is_empty() {
+                row.state = "waiting";
+                row.reason =
+                    "Waiting for default playback · streams with explicit destinations excluded"
+                        .into();
+                rows.push(row);
+                continue;
+            }
             let resolve = |e: &session::Endpoint, out| {
                 if fixture
                     && matches!(table[e.node.as_str()], session::Selector::Rack { .. })

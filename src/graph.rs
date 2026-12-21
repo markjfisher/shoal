@@ -43,6 +43,12 @@ impl Graph {
             match r.facts {
                 Facts::Device { .. } => graph.devices.push(item),
                 Facts::Node { .. } => {
+                    #[cfg(feature = "service")]
+                    let item = {
+                        let mut item = item;
+                        inventory.enrich(item.key, &mut item.record.facts);
+                        item
+                    };
                     nodes.insert(
                         r.id,
                         Card {

@@ -20,7 +20,7 @@ mod desktop;
 #[cfg(feature = "private-d5")]
 mod diagnostic;
 #[cfg(feature = "owner-preview")]
-mod owner;
+pub(super) mod owner;
 const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);

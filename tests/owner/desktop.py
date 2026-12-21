@@ -99,6 +99,86 @@ def workflow(f, st, mode):
             ],
         )
 
+    if mode == "daily":
+        old_live = f.links()
+        import subprocess as sp
+
+        d = panel(base)
+        assert not d.view["patching"]
+        d.button("mode")
+        if "rack0" in d.view["buttons"]:
+            d.button("racks")
+        master = next(w for w in base["muted_workers"] if w["name"] == "Master")
+        node = master["binding"]["node"]["id"]
+        d.send("frame")
+        initial = d.point(node)
+        print("master", node, initial)
+        d.pointer("move", initial)
+        d.send("wheel 1")
+        d.send("frame")
+        for i in range(2):
+            if i:
+                # Keep the inspector open across the resize.
+                sp.run(
+                    ["swaymsg", "output HEADLESS-1 mode 1600x960"],
+                    env=screen,
+                    check=True,
+                )
+                end = time.monotonic() + 3
+                while d.view["size"][1] != 736:
+                    d.send("frame")
+                    assert time.monotonic() < end
+                d.pointer("move", d.point(node))
+                d.send("wheel 1")
+                d.send("frame")
+            pt = d.point(node)
+            for _ in range(2):
+                d.pointer("down", pt)
+                d.pointer("up", pt)
+            d.send("frame")
+            assert d.view["workspace"] == master["id"], d.view["buttons"]
+            d.button("tab_mixer")
+            d.button("source0")
+            d.send("frame")
+            assert "value" not in d.view["buttons"]
+            d.button("output0")
+            d.send("frame")
+            assert "value" in d.view["buttons"]
+            if not i:
+                d.capture("owner-mixer")
+            d.button("back_graph")
+            d.send("frame")
+        # Save through the native close request, then verify on a new attachment.
+        pt = d.point(node)
+        d.pointer("down", pt)
+        moved = (pt[0] - 36, pt[1] + 21)
+        d.pointer("move", moved)
+        d.pointer("up", moved)
+        d.send("frame")
+        expected = d.view["positions"][str(node)]
+        assert d.view["session"]["dirty"]
+        d.button("views")
+        d.button("bookmark_name")
+        d.send("text Mixing")
+        d.button("bookmark")
+        d.button("session_close")
+        sp.run(["swaymsg", "kill"], env=screen, check=True)
+        d.button("save_exit")
+        assert d.proc.wait(5) == 0
+        saved = json.loads(f.session.read_text())
+        assert saved["bookmarks"][-1]["name"] == "Mixing"
+        assert saved["routes"] == f.doc["routes"]
+        assert saved["racks"] == f.doc["racks"]
+        assert saved["revision"] == base["revision"] + 1
+        d = panel(f.wait())
+        assert d.view["positions"][str(node)] == expected
+        d.close()
+        print(
+            "double-click, locked gain, editable trim, Save and close, layout restored"
+        )
+        assert old_live == f.links()
+        f.shutdown()
+        return
     if mode == "partial":
         d = panel(base)
         d.button("mode")
@@ -192,6 +272,30 @@ def workflow(f, st, mode):
         and doc["nodes"][-1]["selector"]["application"]["id"]
         == "process:7:browser:Browser"
     )
+    if mode == "review":
+        for i in (39, 40):
+            f.link("-d", s["routes"][i]["links"][0]["token"]["id"])
+            s = f.wait(lambda t: t["routes"][i]["state"] == "paused")
+        d.button("routes")
+        end = time.monotonic() + 4
+        while not {"resume39", "resume40"} <= set(d.view["buttons"]):
+            d.send("frame")
+            assert time.monotonic() < end, d.view["buttons"]
+        d.capture("review")
+        for i in (39, 40):
+            d.button("resume" + str(i))
+            f.wait(lambda t: t["routes"][i]["state"] == "satisfied")
+            d.send("frame")
+        assert old.items() <= f.links().items()
+        d.send("frame")
+        d.button("routes")
+        d.send("frame")
+        d.close()
+        f.cmd("P")
+        f.wait(lambda s: len(s["links"]) == 41)
+        f.shutdown()
+        print("both paused channels immediately accessible and resumed")
+        return
     d.button("remember")
     d.pairing(False)
     print("temporary", d.finish(d.drag(*coords("music_sink"))), d.view["result"])
@@ -392,7 +496,7 @@ if __name__ == "__main__":
         "case",
         nargs="?",
         default="incident",
-        choices=["incident", "workflow", "fault", "partial", *cases],
+        choices=["review", "daily", "incident", "workflow", "fault", "partial", *cases],
     )
     parser.add_argument(
         "--legacy",

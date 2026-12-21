@@ -38,6 +38,10 @@ pub enum Facts {
         #[serde(skip)]
         application: Option<String>,
         #[serde(skip)]
+        client: Option<u32>,
+        #[serde(skip)]
+        target: Option<String>,
+        #[serde(skip)]
         stream: Option<String>,
         state: Option<String>,
         error: Option<String>,
@@ -101,6 +105,8 @@ pub struct Inventory {
     pub generation: u64,
     next: u64,
     entries: BTreeMap<u32, Entry>,
+    // Optional identity evidence only. Clients never become inventory objects.
+    clients: BTreeMap<u32, (u64, Option<String>)>,
     pub dirty: bool,
 }
 
@@ -110,6 +116,7 @@ impl Inventory {
             generation,
             next: 0,
             entries: BTreeMap::new(),
+            clients: BTreeMap::new(),
             dirty: true,
         }
     }
@@ -144,7 +151,48 @@ impl Inventory {
         }
     }
 
+    pub fn announce_client(&mut self, id: u32) -> u64 {
+        self.next += 1;
+        self.clients.insert(id, (self.next, None));
+        self.next
+    }
+    fn uses_client(&self, id: u32) -> bool {
+        self.entries.values().any(|e| {
+            matches!(e.record.as_ref().map(|r| &r.facts),
+                Some(Facts::Node { client: Some(c), application: None, .. }) if *c == id)
+        })
+    }
+    pub fn client_info(&mut self, id: u32, binding: u64, identity: Option<String>) {
+        if let Some((key, old)) = self.clients.get_mut(&id)
+            && *key == binding
+            && *old != identity
+        {
+            *old = identity;
+            self.dirty |= self.uses_client(id);
+        }
+    }
+    #[cfg(feature = "service")]
+    pub fn enrich(&self, node: Token, facts: &mut Facts) {
+        // A recycled client ID cannot identify a node that predates it.
+        if let Facts::Node {
+            application,
+            client: Some(id),
+            class: Some(class),
+            ..
+        } = facts
+            && application.is_none()
+            && class.starts_with("Stream/")
+            && let Some((binding, identity)) = self.clients.get(id)
+            && *binding < node.binding
+        {
+            application.clone_from(identity);
+        }
+    }
     pub fn remove(&mut self, id: u32) {
+        if self.clients.remove(&id).is_some() {
+            self.dirty |= self.uses_client(id);
+        }
+
         self.dirty |= self.entries.remove(&id).is_some();
     }
 
@@ -237,10 +285,39 @@ mod tests {
             device: None,
             profile: None,
             application: None,
+            client: None,
+            target: None,
             stream: None,
             state: Some("idle".into()),
             error: None,
         }
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn recycled_client_cannot_identify_a_surviving_stream() {
+        let mut inventory = Inventory::new(1);
+        let first = inventory.announce_client(7);
+        let token = inventory.announce(9);
+        let identity = |inventory: &Inventory| {
+            let mut facts = node();
+            if let Facts::Node { class, client, .. } = &mut facts {
+                *class = Some("Stream/Output/Audio".into());
+                *client = Some(7);
+            }
+            inventory.enrich(token, &mut facts);
+            let Facts::Node { application, .. } = facts else {
+                unreachable!()
+            };
+            application
+        };
+        inventory.client_info(7, first, Some("player".into()));
+        assert_eq!(identity(&inventory).as_deref(), Some("player"));
+        inventory.remove(7);
+        let second = inventory.announce_client(7);
+        inventory.client_info(7, second, Some("other".into()));
+        inventory.client_info(7, first, Some("late".into()));
+        assert_eq!(identity(&inventory), None);
     }
 
     fn port(direction: Direction) -> Facts {

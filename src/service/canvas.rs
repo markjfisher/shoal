@@ -14,9 +14,10 @@ pub fn projection(g: &Graph) -> Value {
             Facts::Node {
                 profile,
                 application,
+                target,
                 stream,
                 ..
-            } => evidence.push(json!([profile, application, stream])),
+            } => evidence.push(json!([profile, application, stream, target])),
             _ => unreachable!(),
         }
     }
@@ -41,14 +42,16 @@ pub fn decode(value: Value) -> Result<Graph> {
                 Facts::Node {
                     profile,
                     application,
+                    target,
                     stream,
                     ..
                 },
-                [p, a, s],
+                [p, a, s, t],
             ) => {
                 *profile = p.clone();
                 *application = a.clone();
                 *stream = s.clone();
+                *target = t.clone();
             }
             _ => return Err("Invalid identity snapshot".into()),
         }
@@ -65,6 +68,11 @@ fn endpoint(
     key: &mut impl FnMut() -> Result<String>,
 ) -> Result<Endpoint> {
     let (card, p) = patch::endpoint(g, e, out)?;
+    if let Some(destination) = session::resolve::playback_target(card) {
+        return Err(format!(
+            "Stream targets {destination} · turn Remember off to patch once"
+        ));
+    }
     let selector = match index
         .eligible()
         .find(|(s, t)| matches!(s, session::Selector::Rack { .. }) && *t == card.node.key)

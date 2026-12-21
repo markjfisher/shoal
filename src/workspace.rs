@@ -438,6 +438,8 @@ mod tests {
                 device: None,
                 profile: None,
                 application: None,
+                client: None,
+                target: None,
                 stream: None,
                 state: Some("running".into()),
                 error: None,

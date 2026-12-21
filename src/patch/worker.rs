@@ -15,6 +15,8 @@ pub struct Status {
     pub unknown: bool,
     pub failed: bool,
     pub stale_before_dispatch: bool,
+    // Observed at the failed proxy, never inferred from a later snapshot.
+    pub retired_node: Option<Token>,
     pub lines: Vec<String>,
 }
 type Check = Box<dyn Fn(&Graph) -> Result<(), String> + Send>;
@@ -93,6 +95,7 @@ impl Client {
             .map_err(|_| "Patch worker unavailable")?;
         s.failed = false;
         s.stale_before_dispatch = false;
+        s.retired_node = None;
         s.pending = true;
         s.id = id;
         s.lines = lines;
@@ -113,6 +116,9 @@ impl Client {
 }
 
 pub trait Creation {
+    fn removed_cleanly(&self) -> bool {
+        false
+    }
     fn global(&self) -> Result<Option<u32>, String>;
 }
 enum Step<H> {
@@ -256,7 +262,31 @@ impl<H: Creation> Worker<H> {
                 && !(matches!(job.step, Step::Creating(_))
                     && job.started.elapsed() < Duration::from_secs(6)
                     && std::env::var_os("SHOAL_TEST_LATE_CONFIRM").is_some());
+            // Private fixture barrier after a real factory dispatch.
+            #[cfg(feature = "service-qa")]
+            let live = live
+                && !(matches!(job.step, Step::Creating(_))
+                    && std::env::var_os("SHOAL_CONFIRM_BARRIER")
+                        .is_some_and(|p| std::path::Path::new(&p).exists()));
             if live && job.index < job.lines.len() {
+                if let Step::Creating(h) = &job.step
+                    && h.removed_cleanly()
+                    && !job.late
+                    && !job.invalidated
+                    && job.request.generation == view.generation
+                    && let [leg] = job.request.plan.legs.as_slice()
+                    && leg.existing.is_none()
+                    && !job.request.plan.remove
+                    && !g.wires.iter().any(|w| leg.pair.matches(w))
+                {
+                    let Pair(a, b) = leg.pair;
+                    let absent = |id| !g.cards.iter().any(|c| c.node.key == id);
+                    server.status.lock().unwrap().retired_node = match (absent(a.0), absent(b.0)) {
+                        (true, false) if super::endpoint(g, b, false).is_ok() => Some(a.0),
+                        (false, true) if super::endpoint(g, a, true).is_ok() => Some(b.0),
+                        _ => None,
+                    };
+                }
                 job.advance(g, &mut self.owned, &mut create);
             }
             done = job.index == job.lines.len();
