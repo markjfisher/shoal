@@ -227,17 +227,18 @@ impl Drop for Listener {
     }
 }
 
-// A provisional registry during muted worker registration is a stale
-// view, not the end of the read-only canvas subscription. Other errors,
-// including an ordering gap or a manager fault, remain terminal.
+// An incomplete or unavailable registry freezes the canvas. Keep the
+// supervisor subscription alive through faults. Ordering errors remain fatal.
 pub fn incomplete_rack_view(v: &Value) -> Option<&str> {
     if v["code"] == 4
-        && v["fault"].is_null()
         && v["muted_workers"].is_array()
         && v["expect"].is_string()
         && v["sequence"].is_u64()
     {
-        v["phase"]["Incomplete"].as_str()
+        let reason = v["phase"]["Incomplete"]
+            .as_str()
+            .or(v["phase"]["Disconnected"].as_str());
+        reason.map(|r| v["fault"].as_str().unwrap_or(r))
     } else {
         None
     }

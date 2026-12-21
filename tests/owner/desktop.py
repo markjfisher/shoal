@@ -1,0 +1,409 @@
+"""Owner routing rehearsal. All graph operations use the verified M0 replica."""
+
+from check import Preview, ExitStack, by
+from operations import ready
+import json, sys, time
+
+
+def moves(f, mode):
+    base = f.wait()
+    links = f.links()
+    applied = [(w["pid"], w["applied_sequence"]) for w in base["muted_workers"]]
+
+    def check(n):
+        s = f.wait(lambda s: len(s["links"]) == len(links) + n)
+        assert s["owner_preview"]["armed"] and not s["fault"]
+        assert all(r["state"] == "satisfied" for r in s["routes"])
+        assert all(w["render_permitted"] for w in s["muted_workers"])
+        assert applied == [
+            (w["pid"], w["applied_sequence"]) for w in s["muted_workers"]
+        ]
+        assert links.items() <= f.links().items()
+
+    taps = [
+        ("capture:capture_AUX0", "null_sink:playback_FL"),
+        ("mic_sink:capture_FL", "null_sink:playback_FR"),
+        ("app4:monitor_FL", "mic_sink:input_FL"),
+    ]
+    if mode == "move":
+        taps = []
+    for i, edge in enumerate(taps):
+        f.link(*edge)
+        check(i + 1)
+    for bus in ([] if mode == "taps" else ["null", "chrome"]):
+        for ch in ["FL", "FR"]:
+            f.link("app5:monitor_" + ch, bus + "_sink:playback_" + ch)
+        check(len(taps) + 2)
+        for ch in ["FL", "FR"]:
+            f.link("-d", "app5:monitor_" + ch, bus + "_sink:playback_" + ch)
+        check(len(taps))
+    for i, edge in enumerate(reversed(taps)):
+        f.link("-d", *edge)
+        check(2 - i)
+    print(mode, "· original links, workers and applied controls unchanged")
+
+
+def incident(f, legacy):
+    f.launch()
+    f.stage()
+    base = ready(f)
+    print("armed", len(base["links"]))
+    old = f.links()
+    for edge in [
+        ("app4:monitor_FL", "chrome_sink:playback_FL"),
+        ("capture:capture_AUX0", "null_sink:playback_FL"),
+    ]:
+        f.link(*edge)
+        time.sleep(0.3)
+        s = f.call("status", allow=(0, 1, 4))
+        print(edge, s["owner_preview"]["armed"], s["fault"], len(s["links"]))
+        if legacy and edge[0].startswith("capture"):
+            assert s["fault"] and not s["owner_preview"]["armed"]
+        else:
+            assert s["owner_preview"]["armed"] and not s["fault"]
+            assert all(r["state"] == "satisfied" for r in s["routes"])
+            assert all(w["render_permitted"] for w in s["muted_workers"])
+            assert old.items() <= f.links().items()
+        f.link("-d", *edge)
+    f.shutdown()
+
+
+def workflow(f, st, mode):
+    from pathlib import Path
+
+    sys.modules.pop("check", None)
+    sys.path.insert(0, "tests/m1")
+    from patch import Panel, f as wayland, it
+    import os
+
+    it.CLI = Path(os.environ.get("SHOAL_GUI_CLI", "target/debug/shoal")).resolve()
+    it.OUT = Path("target/owner/routing")
+    screen = wayland.display(st)
+    f.launch()
+    f.stage()
+    base = ready(f)
+
+    def attach(*args):
+        return f.start(*args, "--session", "studio", "--attach")
+
+    def panel(s):
+        return Panel(
+            attach,
+            screen,
+            f.env,
+            f.socket,
+            expected=[
+                len(s["nodes"]),
+                sum(len(n["inputs"]) + len(n["outputs"]) for n in s["nodes"]),
+                len(s["links"]),
+            ],
+        )
+
+    if mode == "partial":
+        d = panel(base)
+        d.button("mode")
+        f.link("-d", base["routes"][1]["links"][0]["token"]["id"])
+        s = f.wait(
+            lambda t: t["muted_workers"][0]["restart_required"]
+            and len(t["links"]) == 36
+        )
+        assert s["routes"][1]["state"] == "paused"
+        end = time.monotonic() + 3
+        while d.view["links"] != 36:
+            d.send("frame")
+            assert time.monotonic() < end
+        d.button("rack0")
+        d.button("routes")
+        d.send("frame")
+        d.capture("partial")
+        d.button("resume1")
+        f.wait(lambda t: t["routes"][1]["state"] == "waiting")
+        f.edit("rack-restart", base["muted_workers"][0]["id"])
+        resumed = f.wait(
+            lambda t: all(
+                r["state"] == "satisfied" and r["links"][0]["state"] == "active"
+                for r in t["routes"]
+            ),
+            timeout=5,
+        )
+        assert resumed["muted_workers"][0]["safety_mute"]
+        after = ready(f)
+        assert d.proc.poll() is None
+        assert all(
+            a["pid"] == b["pid"]
+            for a, b in zip(base["muted_workers"][1:], after["muted_workers"][1:])
+        )
+        print(
+            "GUI stayed attached, Resume accepted, replacement inhibited until review, peers unchanged"
+        )
+        d.close()
+        f.shutdown()
+        return
+    if mode == "fault":
+        from operations import inhibited
+
+        d = panel(base)
+        d.button("mode")
+        f.cmd("?")
+        assert inhibited(f)["fault"]
+        f.cmd("!")
+        f.wait(lambda t: len(t["nodes"]) == len(base["nodes"]) - 5)
+        end = time.monotonic() + 5
+        while True:
+            d.send("frame")
+            if (
+                d.view["phase"] == "Live"
+                and len(d.view["positions"]) == len(base["nodes"]) - 5
+            ):
+                break
+            assert time.monotonic() < end, d.view["phase"]
+        assert not d.view["patching"]
+        d.capture("fault")
+        d.close()
+        f.shutdown()
+        return
+    f.cmd("b")
+    default = ("browser:monitor_FL", "null_sink:playback_FL")
+    f.link(*default)
+    s = f.wait(lambda s: len(s["links"]) == 42)
+    old = f.links()
+    nodes = {p["props"]["node.name"]: k for k, p in by(f.dump(), "Node").items()}
+    d = panel(s)
+    d.button("mode")
+    d.send("frame")
+    assert d.view["patching"], d.view["buttons"]
+    d.pairing(True)
+    d.pointer("move", (35, 600))
+    for _ in range(7):
+        d.send("wheel 1")
+
+    def coords(name):
+        return d.point(nodes["browser"], 362, 62), d.point(nodes[name], 0, 62)
+
+    start = d.drag(*coords("chrome_sink"), "drag")
+    print("saved", d.finish(start), d.view["result"])
+    s = f.wait(lambda s: len(s["links"]) == 44)
+    assert old.items() <= f.links().items()
+    print(json.loads(f.session.read_text())["nodes"][-1])
+    d.capture("remember")
+    doc = json.loads(f.session.read_text())
+    assert (
+        len(doc["routes"]) == 41
+        and doc["nodes"][-1]["selector"]["application"]["id"]
+        == "process:7:browser:Browser"
+    )
+    d.button("remember")
+    d.pairing(False)
+    print("temporary", d.finish(d.drag(*coords("music_sink"))), d.view["result"])
+    s = f.wait(lambda s: len(s["links"]) == 45)
+    assert json.loads(f.session.read_text()) == doc
+    d.click(tuple((a + b) / 2 for a, b in zip(*coords("null_sink"))))
+    d.button("external_remove")
+    d.button("cancel")
+    assert len(f.links()) == 45
+    d.button("external_remove")
+    f.cmd("t")
+    end = time.monotonic() + 3
+    while d.view["modal"]:
+        d.send("frame")
+        assert time.monotonic() < end
+    assert len(f.links()) == 45
+    print("stale external consent cancelled")
+    d.button("external_remove")
+    d.send("frame")
+    d.capture("external")
+    d.button("external_confirm")
+    print("external", d.finish(time.monotonic()), d.view["result"])
+    f.wait(lambda s: len(s["links"]) == 44)
+    assert json.loads(f.session.read_text()) == doc
+    d.close()
+    f.cmd("P")
+
+    def count(n):
+        return f.wait(lambda s: len(s["links"]) == n)
+
+    count(41)
+    f.cmd("b")
+    s = count(43)
+    assert all(r["links"][0]["owner"] == "service" for r in s["routes"][39:])
+    print("returned", [(r["state"], r["reason"]) for r in s["routes"][39:]])
+    previous = f.links()
+    f.cmd("j")
+    t = f.wait(lambda s: len(s["nodes"]) == len(base["nodes"]) + 2)
+    print("ambiguous", t["routes"][-1]["reason"])
+    assert previous == f.links() and not t["routes"][-1]["intent"]["paused"]
+    f.cmd("C")
+    s = f.wait(lambda s: len(s["nodes"]) == len(base["nodes"]) + 1)
+    assert previous == f.links()
+    route = s["routes"][-1]
+    f.link("-d", route["links"][0]["token"]["id"])
+    assert count(42)["routes"][-1]["intent"]["paused"]
+    f.cmd("P")
+    count(41)
+    f.shutdown()
+    f.launch()
+    f.edit("activate")
+    count(41)
+    assert f.edit("owner-arm", allow=(1,))["owner_preview"]["armed"]
+    f.cmd("b")
+    s = count(42)
+    assert s["routes"][-1]["intent"]["paused"]
+    f.edit("resume", route["intent"]["key"])
+    s = count(43)
+    assert all(w["render_permitted"] for w in s["muted_workers"])
+    for r in s["routes"][39:]:
+        f.edit("forget", r["intent"]["key"], "--release")
+        f.wait()
+    count(41)
+    print("service restart, deliberate pause, explicit resume and forget passed")
+    f.shutdown()
+
+
+def ownership(f):
+    """No blanket adoption. Delete needs reviewed identity, consent and an unsaved wire."""
+    edge = ("app4:monitor_FL", "chrome_sink:playback_FL")
+    f.launch()
+    f.stage()
+    s = ready(f)
+    original = f.links()
+    f.link(*edge)
+    s = f.wait(lambda s: len(s["links"]) == 42)
+    new = set(f.links()) - set(original)
+    assert len(new) == 1
+    w = next(l for l in s["links"] if l["token"]["id"] in new)
+    assert not w["owned"]
+    a, b = w["from"], w["to"]
+    label = f'App4 #{a[0]["id"]} / monitor_FL [FL] #{a[1]["id"]} to Chrome sink #{b[0]["id"]} / playback_FL [FL] #{b[1]["id"]}'
+    leg = dict(pair=[a, b], existing=w["token"], contributors=[], label=label)
+    review = dict(token=w["token"], serial=w["serial"], leg=leg)
+    arg = json.dumps(review)
+    expect = s["expect"]
+    f.call("unlink-external", arg, "--release", "--expect", expect, allow=(2,))
+    f.edit("unlink-external", arg, allow=(2,))
+    f.edit(
+        "unlink-external",
+        json.dumps(dict(review, serial=review["serial"] + 1)),
+        "--release",
+        allow=(2,),
+    )
+    plan = json.dumps(dict(legs=[leg], stereo=False, remove=False))
+    f.edit("manage", plan)
+    t = f.wait(lambda s: len(s["routes"]) == 40)
+    assert t["routes"][-1]["links"][0]["owner"] == "external"
+    live = f.links()
+    f.edit("unlink-external", arg, "--release", allow=(2,))
+    f.edit("forget", t["routes"][-1]["intent"]["key"])
+    assert f.links() == live
+    f.link("-d", *edge)
+    f.wait(lambda s: len(s["links"]) == 41)
+    f.link(*edge)
+    f.wait(lambda s: len(s["links"]) == 42)
+    f.edit("unlink-external", arg, "--release", expect=expect, allow=(3,))
+    f.edit("unlink-external", arg, "--release", allow=(2,))
+    assert len(f.links()) == 42 and original.items() <= f.links().items()
+    f.link("-d", *edge)
+    f.wait(lambda s: len(s["links"]) == 41)
+    print(
+        "external match, permission, serial, saved rule, replacement and stale review passed"
+    )
+    f.shutdown()
+
+
+def scope(f):
+    """An independently made wire can be valid without being a permitted studio edit."""
+    edge = ("app4:monitor_FL", "mic_sink:input_FL")
+    f.launch()
+    f.stage()
+    f.link(*edge)
+    f.wait(lambda s: len(s["links"]) == 42)
+    s = ready(f)
+    assert all(w["render_permitted"] for w in s["muted_workers"])
+    f.link("-d", *edge)
+    f.wait(lambda s: len(s["links"]) == 41)
+    nodes = {p["props"]["node.name"]: k for k, p in by(f.dump(), "Node").items()}
+    app = next(n for n in s["nodes"] if n["node"]["id"] == nodes["app4"])
+    a = [app["node"], app["outputs"][0]]
+    route = s["routes"][1]
+    b = route["pair"][1]
+    label = (
+        f'App4 #{a[0]["id"]} / monitor_FL [FL] #{a[1]["id"]} to '
+        + route["last"].split(" to ")[-1]
+    )
+    leg = dict(
+        pair=[a, b],
+        existing=None,
+        contributors=[route["links"][0]["token"]],
+        label=label,
+    )
+    plan = json.dumps(dict(legs=[leg], stereo=False, remove=False))
+    for op in ["patch", "patch-once"]:
+        refusal = f.edit(op, plan, allow=(2,))
+        assert "application streams" in refusal["message"], refusal
+    assert f.wait()["submissions"] == s["submissions"]
+    print(
+        "external contributor permitted at arm, equivalent out-of-scope studio edits refused"
+    )
+    # Use real rack output rather than the forwarded virtual source.
+    tap = (route["pair"][0][1]["id"], "null_sink:playback_FL")
+    f.link(*tap)
+    t = f.wait(lambda t: len(t["links"]) == 42)
+    assert all(
+        w["pid"] == a["pid"] and w["render_permitted"]
+        for w, a in zip(t["muted_workers"], s["muted_workers"])
+    )
+    f.link("-d", *tap)
+    f.wait(lambda t: len(t["links"]) == 41)
+    print("processed output tap preserved workers")
+    f.shutdown()
+
+
+def feedback(f):
+    f.launch()
+    f.stage()
+    s = ready(f)
+    # A real return through the virtual source closes Voice's wet loop.
+    dest = s["routes"][0]["pair"][1][1]["id"]
+    source = s["routes"][14]["pair"][0][1]["id"]
+    old = f.links()
+    f.link(source, dest)
+    t = f.wait(
+        lambda t: t["muted_workers"][0]["restart_required"] and len(t["links"]) == 36
+    )
+    assert all(
+        w["pid"] == a["pid"] and w["render_permitted"]
+        for w, a in zip(t["muted_workers"][1:], s["muted_workers"][1:])
+    )
+    assert f.links().items() <= old.items()
+    assert any("feedback" in r["reason"].lower() for r in t["routes"])
+    print("feedback isolated", t["muted_workers"][0]["fault"])
+    f.shutdown()
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    cases = {"ownership": ownership, "feedback": feedback, "scope": scope}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "case",
+        nargs="?",
+        default="incident",
+        choices=["incident", "workflow", "fault", "partial", *cases],
+    )
+    parser.add_argument(
+        "--legacy",
+        action="store_true",
+        help="Reproduce the old trip with the archived socket pin on the same private server",
+    )
+    args = parser.parse_args()
+    with ExitStack() as st:
+        f = Preview(st)
+        if args.case == "incident":
+            if args.legacy:
+                f.base[0] = Path("target/owner/voice/release-socket/shoal").resolve()
+            incident(f, args.legacy)
+        elif args.case in cases:
+            cases[args.case](f)
+        else:
+            workflow(f, st, args.case)

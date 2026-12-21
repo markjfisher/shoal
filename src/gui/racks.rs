@@ -160,6 +160,14 @@ impl Patchbay {
 impl State {
     pub fn native_label(&self) -> &'static str {
         match self.data["owner_preview"]["armed"].as_bool() {
+            Some(true)
+                if self
+                    .racks
+                    .as_ref()
+                    .is_some_and(|r| r.workers.iter().any(|w| !w.render_permitted)) =>
+            {
+                "Owner preview · partial · inspect racks"
+            }
             Some(true) => "Owner preview · live",
             Some(false) => "Owner preview · inhibited",
             None => "Private diagnostic",

@@ -64,6 +64,17 @@ def score(folder, control):
             "wet peak",
             max(abs(ref[k * 14 * n + j]) for k in range(128) for j in range(n)),
         )
+    # An explicit second feed from the Music source to Games also
+    # contributes once more to Master. No reference offsets change.
+    if folder.name == "sum":
+        master = 10 ** (float(trims[1]) / 20)
+        for c in (5, 6):
+            active = sum(
+                any(s[((b + k) * 15 + c) * n : ((b + k) * 15 + c + 1) * n])
+                for k in range(128)
+            )
+            print("extra lane", c, "nonzero blocks", active)
+            assert active > 0
     bad = [0] * 14
     peak = [0] * 14
     first = [None] * 14
@@ -83,6 +94,8 @@ def score(folder, control):
                     ch = a * 2 + side
                     if not control:
                         v = ref[(k * 14 + ch) * n + j]
+                    if folder.name == "sum" and a in (4, 6):
+                        v += lane(5 + side) * (master if a == 4 else 1)
                     actual = r[((offset + k) * 14 + ch) * n + j]
                     d = abs(v - actual)
                     peak[ch] = max(peak[ch], d)

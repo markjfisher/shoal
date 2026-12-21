@@ -88,7 +88,26 @@ fn node_update(
             *class = p.string("media.class");
             *device = p.number("device.id");
             *profile = p.string("device.profile.name");
-            *application = p.string("application.id");
+            // Pulse clients such as Chromium often omit application.id. Keep the
+            // binary and application name together, with a separate namespace.
+            // The resolver still requires an exact, unique stream and port.
+            *application = p
+                .string("application.id")
+                .map(|id| {
+                    if id.starts_with("process:") || id.starts_with("id:") {
+                        format!("id:{id}")
+                    } else {
+                        id
+                    }
+                })
+                .or_else(|| {
+                    let binary = p.string("application.process.binary")?;
+                    let name = p.string("application.name")?;
+                    if binary.trim().is_empty() || name.trim().is_empty() {
+                        return None;
+                    }
+                    Some(format!("process:{}:{binary}:{name}", binary.len()))
+                });
             *stream = p.string("media.name");
         }
         if let Some(new_state) = state_change {
@@ -357,6 +376,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let errors: crate::patch::native::Errors = Default::default();
     #[cfg(any(feature = "gui", feature = "service"))]
     let mut worker = crate::patch::Worker::default();
+    #[cfg(feature = "service")]
+    let removal = Rc::new(Cell::new(None));
+    #[cfg(feature = "service")]
+    let rejection = Rc::new(RefCell::new(None));
     let _core_listener = core
         .add_listener_local()
         .done({
@@ -371,7 +394,18 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let health = health.clone();
             #[cfg(any(feature = "gui", feature = "service"))]
             let errors = errors.clone();
-            move |id, _, code, msg| {
+            #[cfg(feature = "service")]
+            let (removal, rejection) = (removal.clone(), rejection.clone());
+            move |id, _seq, code, msg| {
+                // A request-local registry refusal is an edit failure. Other
+                // errors still invalidate the observation connection.
+                #[cfg(feature = "service")]
+                if removal.get() == Some(_seq) && code != -32 {
+                    *rejection.borrow_mut() =
+                        Some(format!("External disconnect rejected ({code}) · {msg}"));
+                    removal.set(None);
+                    return;
+                }
                 #[cfg(any(feature = "gui", feature = "service"))]
                 if crate::patch::native::error(&errors, id, msg) {
                     return;
@@ -494,16 +528,36 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             return Ok(());
         }
         #[cfg(any(feature = "gui", feature = "service"))]
+        if let Some(reason) = rejection.borrow_mut().take() {
+            worker.reject_removal(reason);
+        }
+        #[cfg(any(feature = "gui", feature = "service"))]
         if (!inventory.dirty || pending.is_some())
             && let Some((view, server)) = sink.patch()
-            && worker.tick(view, server, |pair, i| {
-                crate::patch::native::Handle::create(&core, &errors, pair, i)
-            })
+            && worker.tick_registry(
+                view,
+                server,
+                |pair, i| crate::patch::native::Handle::create(&core, &errors, pair, i),
+                |id| {
+                    if let pw::spa::utils::result::SpaSuccess::Async(seq) = registry
+                        .destroy_global(id)
+                        .into_result()
+                        .map_err(|e| e.to_string())?
+                    {
+                        removal.set(Some(seq.raw()));
+                    }
+                    Ok(())
+                },
+            )
         {
             // Refresh from the reducer after a server round trip. No command replay.
             last_probe = Instant::now();
             probe = Some(core.sync(0)?);
             inventory.dirty = true;
+        }
+        #[cfg(feature = "service")]
+        if !worker.removing() {
+            removal.set(None);
         }
         drop(inventory);
         dispatch();

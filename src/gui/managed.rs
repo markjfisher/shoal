@@ -108,6 +108,14 @@ pub struct State {
     pub racks: Option<super::racks::Racks>,
 }
 impl State {
+    pub fn saved_index(&self, key: crate::model::Token) -> Option<usize> {
+        let k = serde_json::json!(key);
+        self.data["routes"].as_array()?.iter().position(|row| {
+            row["links"]
+                .as_array()
+                .is_some_and(|ls| ls.iter().any(|l| l["token"] == k))
+        })
+    }
     pub fn token(&self) -> String {
         self.data["expect"].as_str().unwrap().into()
     }
@@ -225,7 +233,7 @@ impl Attachment {
         let mut msg = self
             .authority
             .message(op, arg, Some(token.clone()), release);
-        msg.edit = state.racks.is_some();
+        msg.edit = state.racks.is_some() || matches!(op, "unlink-external" | "patch-once");
         let review = (msg.edit && (op.starts_with("rack-") || op == "activate")).then(|| {
             if op == "rack-map" {
                 self.authority
@@ -354,6 +362,7 @@ impl Attachment {
         plan: Option<&Plan>,
         id: u64,
         enabled: bool,
+        temporary: bool,
     ) -> Result<()> {
         if self
             .state
@@ -364,9 +373,23 @@ impl Attachment {
             return Err("Require explicit rack editing".into());
         }
         if let Some(plan) = plan {
+            let state = self.state.as_ref().ok_or("Disconnected")?;
+            let once = if plan.remove {
+                let saved = plan
+                    .legs
+                    .iter()
+                    .filter(|l| l.existing.is_some_and(|k| state.saved_index(k).is_some()))
+                    .count();
+                if saved != 0 && saved != plan.legs.len() {
+                    return Err("Select saved or temporary links separately".into());
+                }
+                saved == 0
+            } else {
+                temporary
+            };
             self.submit(
                 ctx,
-                "patch",
+                if once { "patch-once" } else { "patch" },
                 Some(serde_json::to_string(plan).map_err(|e| e.to_string())?),
                 plan.remove,
                 id,
@@ -436,6 +459,7 @@ impl App {
         match update {
             Some(Ok(FrameUpdate::Incomplete(reason))) => {
                 self.view.phase = Phase::Incomplete(reason);
+                self.nav.patch.enabled = false;
                 a.open = false;
                 a.confirm = None;
             }
@@ -464,6 +488,15 @@ impl App {
                         .is_some_and(|w| w.id == id)
                 {
                     self.nav.inspector = false;
+                }
+                if u.state.data["fault"].is_string() {
+                    self.nav.patch.enabled = false;
+                    if a.state
+                        .as_ref()
+                        .is_none_or(|old| old.data["fault"] != u.state.data["fault"])
+                    {
+                        a.open = true;
+                    }
                 }
                 self.view = u.view;
                 a.state = Some(u.state);
@@ -496,7 +529,9 @@ impl Navigation {
             .flatten()
             .filter(|r| r["state"] != "satisfied")
             .count();
-        let title = if !s.active() {
+        let title = if s.data["fault"].is_string() {
+            "Routes · fault".to_string()
+        } else if !s.active() {
             "Routes · preview".to_string()
         } else if count > 0 {
             format!("Routes · {count} to review")
@@ -564,6 +599,10 @@ impl Navigation {
                 );
             });
             ui.colored_label(DIM, &patch.socket);
+            if let Some(reason) = s.data["fault"].as_str() {
+                ui.colored_label(Color32::LIGHT_RED, reason);
+                ui.label("Service connected · edits frozen. Inspect the affected routes. Stop the service and review the session before explicit restart.");
+            }
             ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
             ui.push_id(v.revision,|ui|{
                 if s.racks.is_some(){
@@ -658,7 +697,10 @@ impl Navigation {
                             });
                         });
                     }
-                    if patch.enabled {
+                    let pinned = i < s.data["owner_preview"]["required_routes"]
+                        .as_u64()
+                        .unwrap_or(0) as usize;
+                    if patch.enabled && (!pinned || r.paused.is_some()) {
                         let owned = row["links"]
                             .as_array()
                             .into_iter()
@@ -696,6 +738,9 @@ impl Navigation {
                                     );
                                 if patch.clicked(button, &format!("{op}{i}")) {
                                     action = Some((op, r.key.clone(), false))
+                                }
+                                if pinned {
+                                    return;
                                 }
                                 let forget = ui.add_enabled(ready, Button::new("Forget…"));
                                 if patch.clicked(forget, &format!("review{i}")) {

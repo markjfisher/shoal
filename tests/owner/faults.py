@@ -67,6 +67,8 @@ def setup(f, kind):
                 dict(key=f'leg-{len(d["routes"])}', output=x, input=y, paused=None)
             )
     d["chains"] = d["chains"][:1]
+    # Both Voice profiles reduce to one synthetic test processor here.
+    d["chains"][0]["processors"] = d["chains"][0]["processors"][:1]
     d["chains"][0]["processors"][0].update(plugin=plugin, controls={})
     f.session.write_text(json.dumps(d))
 

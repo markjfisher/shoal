@@ -1,0 +1,134 @@
+=== before ===
+supervisor 3041431 ./target/owner/voice/release/shoal
+loaded 45173186e5223c7bc0d04b73a608d3b2c9348b00282487111b0fa427fd70dec6 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+armed 41
+('app4:monitor_FL', 'chrome_sink:playback_FL') True None 42
+('capture:capture_AUX0', 'null_sink:playback_FL') False Owner binding lost · disarmed · review before restart 19
+Released managed links, baseline intact
+=== after ===
+supervisor 3059875 ./target/owner/routing/release/shoal
+loaded a26a88051bb1618dfb8e39e6646bc064c8fc099f11be73be3b33c9e5f1d7cf09 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+armed 41
+('app4:monitor_FL', 'chrome_sink:playback_FL') True None 42
+('capture:capture_AUX0', 'null_sink:playback_FL') True None 42
+Released managed links, baseline intact
+=== scope ===
+supervisor 3072693 ./target/owner/routing/release/shoal
+loaded 21333eea423e3bdd0a63a6dae8b4f85eee7e6b8be57acdab4717f259da7b0bf9 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+external contributor permitted at arm, equivalent out-of-scope studio edits refused
+processed output tap preserved workers
+Released managed links, baseline intact
+=== ownership ===
+supervisor 3065854 ./target/owner/routing/release/shoal
+loaded a0ff4d27ab75318837e74e0239d730e8d89cd1de15e0e26897e96aaf62457f16 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+external match, permission, serial, saved rule, replacement and stale review passed
+Released managed links, baseline intact
+=== workflow ===
+supervisor 3060592 ./target/owner/routing/release/shoal
+loaded 07171597cecfa677b6714da7d7f8df4e602aa80bf631cc617f526e54809ad38e 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+scene 29 110 42 [0.3189995586872101, 34.0, 404.2781982421875] [1454.0, 856.0]
+drag 1.641 67 [198] 201 45 [0.9115894436836243, 32.14234924316406, 40.69537353515625]
+saved 68.71 ['Service · #203 · active · Browser #198 / monitor_FL [FL] #201 to Chrome sink #44 / playback_FL [FL] #45 / Service · #205 · active · Browser #198 / monitor_FR [FR] #202 to Chrome sink #44 / playback_FR [FR] #46']
+{'key': 'b864e201-d6d0-40f9-9e78-30145ece6c86', 'selector': {'application': {'id': 'process:7:browser:Browser', 'stream': 'Playback', 'class': 'Stream/Output/Audio'}}, 'position': None}
+remember 1.997 69 [198] 201 45 [0.9115894436836243, 32.14234924316406, 40.69537353515625]
+temporary 95.87 ['Temporary · #206 · active · Browser #198 / monitor_FL [FL] #201 to Music sink #34 / playback_FL [FL] #35']
+stale external consent cancelled
+external 3.276 74 [] None None [0.9115894436836243, 32.14234924316406, 40.69537353515625]
+external 22.67 ['Removed #204 · absent · Browser #198 / monitor_FL [FL] #201 to Null sink #24 / playback_FL [FL] #25']
+returned [('satisfied', 'service #203 · active'), ('satisfied', 'service #200 · active')]
+ambiguous b864e201-d6d0-40f9-9e78-30145ece6c86 · Ambiguous · nodes [198, 199]
+Released managed links, baseline intact
+supervisor 3061028 ./target/owner/routing/release/shoal
+loaded aa4f4fb714e3ded379a7450e8750164cbaf024a6a8152b307fe00f08b3da51e7 41
+service restart, deliberate pause, explicit resume and forget passed
+Released managed links, baseline intact
+=== feedback ===
+supervisor 3066220 ./target/owner/routing/release/shoal
+loaded 561932d1201de9908c96998e40b4f35797985b66826e5f46bda94ac22fd5d131 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+feedback isolated route-3 · expected link #165 · Observed feedback risk · inspect Saved routing and restart rack, then arm
+Released managed links, baseline intact
+=== partial ===
+supervisor 3081768 ./target/owner/routing/release/shoal
+loaded ce9f0fcf473695b73093ab2cc7fea6000d34b2a79d9d2a31efa86f4f9a321bbf 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+scene 28 106 41 [0.3189995586872101, 34.0, 419.5901794433594] [1454.0, 856.0]
+partial 1.288 71 [] None None [0.3189995586872101, 34.0, 419.5901794433594]
+GUI stayed attached, Resume accepted, replacement inhibited until review, peers unchanged
+Released managed links, baseline intact
+=== fault ===
+supervisor 3060215 ./target/owner/routing/release/shoal
+loaded 3d537d1afacc99ecd87a92daacb9e0aed77094bac17c23fbc4718d42c23fd12a 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+scene 28 106 41 [0.3189995586872101, 34.0, 419.5901794433594] [1454.0, 856.0]
+state {'armed': False, 'digest': '3d537d1afacc99ecd87a92daacb9e0aed77094bac17c23fbc4718d42c23fd12a', 'handover': {'block_nodes': [], 'block_processes': []}, 'required_routes': 39} {'Incomplete': 'unresolved references or state for global 17'} Disarmed · lost studio observation · stop and review before restarting [('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None)]
+fault 0.982 70 [] None None [0.3189995586872101, 34.0, 419.5901794433594]
+Released managed links, baseline intact
+=== ops ===
+missing, incomplete and misspelled policies refused
+supervisor 3058114 ./target/owner/routing/release/shoal
+loaded 7a6af79377ba126c203d214748cc211069fd8c90c90da8d712fd44d765d4e4cb 39
+Released managed links, baseline intact
+supervisor 3058258 ./target/owner/routing/release/shoal
+loaded 7a6af79377ba126c203d214748cc211069fd8c90c90da8d712fd44d765d4e4cb 39
+Released managed links, baseline intact
+supervisor 3058283 ./target/owner/routing/release/shoal
+loaded 7a6af79377ba126c203d214748cc211069fd8c90c90da8d712fd44d765d4e4cb 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+custom process and node guards, startup snapshot and empty policy passed
+supervisor 3058468 ./target/owner/routing/release/shoal
+loaded 7961014a95e7a01e9edb417e330dab9d3eda10146fedeeec3e972c337297c29b 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+supervisor 3058778 ./target/owner/routing/release/shoal
+loaded 75e10e0e3f3e73a4bb713c397bdfd73d00a77faca83e8c84c0dfaea949aac209 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+state {'armed': False, 'digest': '75e10e0e3f3e73a4bb713c397bdfd73d00a77faca83e8c84c0dfaea949aac209', 'handover': {'block_nodes': [], 'block_processes': []}, 'required_routes': 39} {'Incomplete': 'unresolved references or state for global 17'} Disarmed · lost studio observation · stop and review before restarting [('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None), ('quarantined', None)]
+capture identity loss, returned inhibited Disarmed · lost studio observation · stop and review before restarting
+Released managed links, baseline intact
+previous owner restored, defaults unchanged []
+supervisor 3058986 ./target/owner/routing/release/shoal
+loaded b28cbf2874f44c096cfab5309b12f1e3d793ccef2b911fc8d9ba0a16a72cfaa8 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+route-2 · expected link #163 · Would create · inspect Saved routing and restart rack, then arm
+external break persisted pause
+explicit restart and arm succeeded
+Released managed links, baseline intact
+refused Private rehearsal requires verified fixture grant
+refused Review the current session digest
+supervisor 3059388 ./target/owner/routing/release/shoal
+loaded 8b3393312adc80652ef65a1dca0e3690bc7004d0ca156121ab0a375482d1d7ad 39
+peer or duplicate refused PipeWire socket peer PID or UID mismatch
+
+peer or duplicate refused Remote already managed
+
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+unsafe cycle paused even after removal
+Released managed links, baseline intact
+supervisor 3059721 ./target/owner/routing/release/shoal
+loaded 0596d86534a206a6f54d8393a15477dbf020e5ed8721fcd2d19f98e1ba3640c2 39
+missing plugins refused
+Released managed links, baseline intact
+=== emergency ===
+supervisor 3073662 ./target/owner/routing/release/shoal
+loaded 0bfe2b6c0e9f0b5d7d8447718f89d8c783ef4a93a94a7517ceaab7b837963779 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+supervisor 3074084 ./target/owner/routing/release/shoal
+loaded 331d1a6dc32ba41d435eb00a6fc829aa11d350411b45be5f6aae6e043e338e3f 39
+emergency clean, cold restart inactive
+Released managed links, baseline intact
+=== held ===
+supervisor 3082413 ./target/owner/routing/release/shoal
+loaded 89769daaced2c5f92977ec6c6d36454d5275274c8e5ba9abd14da1f08f1176dd 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+supervisor 3082724 ./target/owner/routing/release/shoal
+loaded 2fb72ff3114a880ec9c80b9e2a77622e12d83e75627b309af7a627b0d1f54143 39
+reopened pause blocked stage, offline resume made no links, explicit restart and arm required
+Released managed links, baseline intact

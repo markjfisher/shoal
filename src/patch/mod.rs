@@ -293,3 +293,56 @@ pub fn gesture(g: &Graph, p: Pair, auto: bool) -> Result<Option<Plan>, String> {
     }
     Ok(Some(single))
 }
+
+/// One-shot consent names a concrete wire, never a pair to resolve later.
+/// The service and the registry thread independently rebuild this evidence.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct External {
+    pub token: Token,
+    pub serial: u64,
+    pub leg: Leg,
+}
+impl External {
+    pub fn review(g: &Graph, key: Token, owned: &HashSet<Token>) -> Result<Self, String> {
+        let w = g
+            .wires
+            .iter()
+            .find(|w| w.link.key == key)
+            .ok_or("External link disappeared")?;
+        if owned.contains(&key) || w.link.record.permissions & 0o100 == 0 {
+            return Err("Expected an external link with execute permission".into());
+        }
+        let pair = Pair(w.from, w.to);
+        let leg = Leg {
+            pair,
+            existing: Some(key),
+            contributors: g
+                .wires
+                .iter()
+                .filter(|o| o.to == w.to && o.link.key != key)
+                .map(|o| o.link.key)
+                .collect(),
+            label: format!(
+                "{} to {}",
+                describe(g, w.from, true),
+                describe(g, w.to, false)
+            ),
+        };
+        Ok(Self {
+            token: key,
+            serial: w
+                .link
+                .record
+                .serial
+                .ok_or("External link lacks object.serial")?,
+            leg,
+        })
+    }
+    pub fn plan(&self) -> Plan {
+        Plan {
+            legs: vec![self.leg.clone()],
+            remove: true,
+            stereo: false,
+        }
+    }
+}

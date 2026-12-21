@@ -219,7 +219,7 @@ impl Supervisor {
             v["private_diagnostic"] = json!(true);
             #[cfg(feature = "owner-preview")]
             if let Some(gate) = &self.owner {
-                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"digest":gate.digest,"handover":gate.handover});
+                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"required_routes":gate.required,"digest":gate.digest,"handover":gate.handover});
                 if let Some(server) = &self.server {
                     v["owner_preview"]["server_pid"] = json!(server.pid);
                     v["owner_preview"]["socket_peer_pid"] = json!(self.pid);

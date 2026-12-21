@@ -143,6 +143,8 @@ impl Navigation {
                             "View only. Enable editing in this window to manage racks and routes."
                         } else if defs.is_empty() {
                             "Create a rack to declare its inputs and outputs."
+                        } else if state.data["owner_preview"].is_object() {
+                            state.native_label()
                         } else if state.diagnostic() {
                             "Private server only · active racks process their connected inputs."
                         } else if state.doc.schema >= 3 {

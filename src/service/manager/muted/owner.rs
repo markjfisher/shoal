@@ -59,11 +59,17 @@ impl Handover {
     }
 }
 
+pub(super) struct RequiredEdge {
+    pair: Pair,
+    token: Token,
+    workers: [Option<Id>; 2],
+}
+
 pub(super) struct Gate {
     pub(super) handover: Handover,
+    pub(in crate::service::manager) required: usize,
     pub(super) digest: String,
-    pub(super) approved: Option<Vec<(Pair, Token)>>,
-    pub(super) awaiting: Option<Token>,
+    pub(super) approved: Option<Vec<RequiredEdge>>,
     pub(super) generations: HashMap<Id, u64>,
 }
 
@@ -71,7 +77,7 @@ pub(super) struct Gate {
 // hardware serials and plugin fingerprints in the private release directory.
 const PROFILE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/studio.json"));
 
-fn approved_profile(template: &[u8], current: &Session) -> Result<()> {
+fn approved_profile(template: &[u8], current: &Session) -> Result<usize> {
     let mut expected =
         Session::decode(template).map_err(|_| "Missing or invalid built-in owner profile")?;
     expected.revision = current.revision;
@@ -88,10 +94,40 @@ fn approved_profile(template: &[u8], current: &Session) -> Result<()> {
             }
         }
     }
+    // A divergence pause can only narrow authority. It survives a restart
+    // and still prevents staging until explicitly reviewed.
+    for (old, new) in expected.routes.iter_mut().zip(&current.routes) {
+        if new.paused.is_some() {
+            old.paused.clone_from(&new.paused);
+        }
+    }
+    // Only the additive application suffix may vary across desktop starts.
+    // The entire reviewed prefix, including all hardware selectors, stays pinned.
+    if current.nodes.len() < expected.nodes.len()
+        || current.routes.len() < expected.routes.len()
+        || current.nodes[expected.nodes.len()..].iter().any(|n| {
+            !matches!(
+                n.selector,
+                session::Selector::Virtual { .. } | session::Selector::Application { .. }
+            ) || n.position.is_some()
+        })
+        || current.routes[expected.routes.len()..]
+            .iter()
+            .any(|r| !canvas::application_route(current, r))
+    {
+        return Err("Invalid application routing extension".into());
+    }
+    let required = expected.routes.len();
+    expected
+        .nodes
+        .extend_from_slice(&current.nodes[expected.nodes.len()..]);
+    expected
+        .routes
+        .extend_from_slice(&current.routes[expected.routes.len()..]);
     if expected != *current {
         return Err("Studio differs from the reviewed owner build".into());
     }
-    Ok(())
+    Ok(required)
 }
 
 impl Supervisor {
@@ -120,9 +156,14 @@ impl Supervisor {
         if format!("{:x}", Sha256::digest(&data)) != digest || Session::decode(&data)? != *s {
             return Err("Review the current session digest".into());
         }
-        if desktop(remote) {
-            approved_profile(PROFILE, s)?;
-        }
+        let required = if desktop(remote) {
+            approved_profile(PROFILE, s)?
+        } else {
+            s.routes
+                .iter()
+                .position(|r| canvas::application_route(s, r))
+                .unwrap_or(s.routes.len())
+        };
         let racks = s.racks.as_ref().ok_or("Missing owner racks")?;
         if racks.is_empty()
             || s.routes.is_empty()
@@ -138,9 +179,9 @@ impl Supervisor {
         }
         self.owner = Some(Gate {
             handover: Handover::load()?,
+            required,
             digest: digest.into(),
             approved: None,
-            awaiting: None,
             generations: HashMap::new(),
         });
         Ok(())
@@ -153,10 +194,51 @@ impl Manager {
     }
 
     pub(in crate::service::manager) fn owner_command(&self, msg: &Message) -> Result<()> {
+        if msg.edit
+            && msg.op != "stop"
+            && let Some(server) = &self.muted.as_ref().unwrap().server
+        {
+            server.verify(&self.remote)?;
+        }
         match msg.op.as_str() {
             "status" | "watch" | "canvas" | "result" | "explain" | "stop" | "studio-document"
             | "rack-preview" | "owner-arm" | "rack-cancel" => Ok(()),
+            "resume"
+                if msg.edit
+                    && self
+                        .editor
+                        .base
+                        .routes
+                        .iter()
+                        .take(self.owner_required())
+                        .any(|r| r.paused.is_some() && Some(&r.key) == msg.argument.as_ref()) =>
+            {
+                Ok(())
+            }
             "rack-restart" if self.active && msg.argument.is_some() => Ok(()),
+            "patch" | "manage" | "patch-once" | "unlink-external" | "resume" | "pause"
+            | "forget"
+                if self.active && msg.edit =>
+            {
+                let sup = self.muted.as_ref().unwrap();
+                let gate = sup.owner.as_ref().unwrap();
+
+                if matches!(msg.op.as_str(), "resume" | "pause" | "forget")
+                    && !self
+                        .editor
+                        .base
+                        .routes
+                        .iter()
+                        .skip(gate.required)
+                        .any(|r| Some(&r.key) == msg.argument.as_ref())
+                {
+                    return Err("Pinned studio route · review the studio before changing it".into());
+                }
+                if gate.approved.is_none() && !matches!(msg.op.as_str(), "forget" | "pause") {
+                    return Err("Arm the reviewed studio before patching applications".into());
+                }
+                Ok(())
+            }
             "activate" if !self.active => self.owner_preflight(),
             "rack-commit" | "rack-adjust"
                 if self
@@ -203,7 +285,7 @@ impl Manager {
             .iter()
             .map(|n| (n.key.as_str(), &n.selector))
             .collect::<HashMap<_, _>>();
-        for r in &s.routes {
+        for r in s.routes.iter().take(self.owner_required()) {
             if r.paused.is_some() {
                 return Err(format!("Paused route {}", r.key));
             }
@@ -231,17 +313,15 @@ impl Manager {
         Ok(())
     }
 
-    fn allowed_application(&self, g: &Graph, src: Token) -> bool {
-        g.cards.iter().any(|c|c.node.key==src && matches!(&c.node.record.facts,Facts::Node{class:Some(k),..} if k=="Stream/Output/Audio"))
+    pub(in crate::service::manager) fn owner_required(&self) -> usize {
+        self.muted
+            .as_ref()
+            .and_then(|s| s.owner.as_ref())
+            .map_or(0, |g| g.required)
     }
 
-    fn owner_edges(&self) -> Result<Vec<(Pair, Token)>> {
-        if !self.live()
-            || !self.active
-            || self.fault.is_some()
-            || self.pending.is_some()
-            || self.history_gap
-        {
+    fn owner_edges(&self) -> Result<Vec<RequiredEdge>> {
+        if !self.live() || !self.active || self.fault.is_some() {
             return Err("Need complete stable routing".into());
         }
         let sup = self.muted.as_ref().unwrap();
@@ -253,51 +333,54 @@ impl Manager {
         {
             return Err("Incomplete worker generation".into());
         }
-        let g = self.view.graph.as_deref().ok_or("Missing graph")?;
         let mut edges = vec![];
-        for row in &self.rows {
+        for (r, row) in self
+            .editor
+            .base
+            .routes
+            .iter()
+            .zip(&self.rows)
+            .take(self.owner_required())
+        {
             if row.state != "satisfied"
                 || row.feedback
                 || row.links.len() != 1
                 || row.links[0]["state"] != "active"
             {
-                return Err(format!("Unconfirmed route · {}", row.reason));
+                return Err(format!(
+                    "{} · {} → {} · {}",
+                    r.key, r.output.port, r.input.port, row.reason
+                ));
             }
-            edges.push((row.pair.ok_or("No pair")?, row.link.ok_or("No link")?));
-        }
-        if edges.len() != self.editor.base.routes.len() {
-            return Err("Route count changed".into());
-        }
-        let bound = |node| {
-            sup.workers
-                .values()
-                .any(|w| w.binding.as_ref().unwrap().node == node)
-        };
-        for wire in &g.wires {
-            let bus_stream = self.allowed_application(g, wire.from.0);
-
-            if edges.iter().any(|(_, t)| *t == wire.link.key) {
-                if (bound(wire.from.0) || bound(wire.to.0)) && !self.owned.contains(&wire.link.key)
-                {
-                    return Err("External rack connection".into());
-                }
-            } else if bound(wire.from.0)
-                || bound(wire.to.0)
-                || edges
+            let pair = row.pair.ok_or("No pair")?;
+            let token = row.link.ok_or("No link")?;
+            let workers = [pair.0.0, pair.1.0].map(|node| {
+                sup.workers
                     .iter()
-                    .zip(&self.editor.base.routes)
-                    .any(|((p, _), r)| {
-                        (p.0 == wire.from && r.output.node == "capture")
-                            || (p.1 == wire.to && !(r.input.node == "games_sink" && bus_stream))
-                    })
-            {
-                return Err("Unexpected contributor or rack connection".into());
+                    .find_map(|(&id, w)| (w.binding.as_ref()?.node == node).then_some(id))
+            });
+            if workers.iter().any(Option::is_some) && !self.owned.contains(&token) {
+                return Err(format!(
+                    "Required rack link #{} replaced by an external link",
+                    token.id
+                ));
             }
+            edges.push(RequiredEdge {
+                pair,
+                token,
+                workers,
+            });
+        }
+        if edges.len() != self.owner_required() {
+            return Err("Required route count changed".into());
         }
         Ok(edges)
     }
 
     pub(in crate::service::manager) fn owner_arm(&mut self) -> Result<()> {
+        if self.pending.is_some() || self.history_gap {
+            return Err("Wait for stable routing before arming".into());
+        }
         self.owner_preflight()?;
         let edges = self.owner_edges()?;
 
@@ -315,151 +398,65 @@ impl Manager {
         gate.generations = workers;
         Ok(())
     }
-    // A registry observation can precede completion of the checked creation.
-    // This exception protects only surviving generations. It never supplies
-    // ownership, a binding, or permission to render on the replacement.
-    fn pending_replacement(
-        &self,
-        changed: &HashSet<String>,
-        approved: &[(Pair, Token)],
-        token: Token,
-    ) -> bool {
-        let Some(job) = &self.pending else {
-            return false;
-        };
-        let ([key], [leg]) = (job.keys.as_slice(), job.plan.legs.as_slice()) else {
-            return false;
-        };
-        if job.remove || leg.existing.is_some() {
-            return false;
-        }
-        let Some(i) = self.editor.base.routes.iter().position(|r| r.key == *key) else {
-            return false;
-        };
-        let route = &self.editor.base.routes[i];
-        let row = &self.rows[i];
-        let old = approved[i].0;
-        let new = leg.pair;
-        let sup = self.muted.as_ref().unwrap();
-        let replacement = |name: &str, node| {
-            changed.contains(name)
-                && sup.workers.iter().any(|(id, w)| {
-                    id.to_string() == name
-                        && w.server == self.view.generation
-                        && w.binding.as_ref().is_some_and(|b| b.node == node)
-                })
-        };
-        let source = replacement(&route.output.node, new.0.0);
-        let sink = replacement(&route.input.node, new.1.0);
-        route.paused.as_deref() == Some(REVIEW)
-            && (source || sink)
-            && (source || old.0 == new.0)
-            && (sink || old.1 == new.1)
-            && row.pair == Some(new)
-            && row.link == Some(token)
-            && row.links.len() == 1
-            && !row.feedback
-            && sup
-                .owner
-                .as_ref()
-                .unwrap()
-                .awaiting
-                .is_none_or(|t| t == token)
-    }
-
-    // A failed worker cannot pass its authority to a replacement. Unrelated
-    // generations retain authority only for the original physical link set.
+    // Authority belongs to a reviewed worker generation. Never grant it by
+    // seeing a wire, including a replacement visible before its create ack.
+    // owner_arm checks every required wire and its ownership again.
     pub(super) fn owner_dispatch(&mut self) -> bool {
-        let sup = self.muted.as_ref().unwrap();
-        let gate = sup.owner.as_ref().unwrap();
+        let live = self.live() && self.active && self.fault.is_none();
+        let sup = self.muted.as_mut().unwrap();
+        let gate = sup.owner.as_mut().unwrap();
         let Some(approved) = &gate.approved else {
             return true;
         };
-        if self.owner_edges().as_ref().ok() == Some(approved) {
-            return true;
+        if !live || self.rows.len() < approved.len() {
+            sup.workers.clear();
+            gate.approved = None;
+            gate.generations.clear();
+            self.active = false;
+            self.fault.get_or_insert_with(|| {
+                "Disarmed · lost studio observation · stop and review before restarting".into()
+            });
+            self.dirty = true;
+            return false;
         }
-        let mut awaiting = None;
-        if self.live()
-            && self.active
-            && self.fault.is_none()
-            && !self.history_gap
-            && let Some(g) = self.view.graph.as_deref()
-        {
-            let changed = gate
-                .generations
-                .iter()
-                .filter(|(id, n)| sup.workers.get(id).is_none_or(|w| w.generation != **n))
-                .map(|(id, _)| id.to_string())
-                .collect::<HashSet<_>>();
-            if !changed.is_empty()
-                && self.rows.len() == approved.len()
-                && self
-                    .rows
-                    .iter()
-                    .zip(approved)
-                    .zip(&self.editor.base.routes)
-                    .all(|((row, (pair, t)), r)| {
-                        if changed.contains(&r.output.node) || changed.contains(&r.input.node) {
-                            return true;
-                        }
-                        row.pair == Some(*pair)
-                            && row.link == Some(*t)
-                            && row.state == "satisfied"
-                            && !row.feedback
-                            && row.links.len() == 1
-                            && row.links[0]["state"] == "active"
-                    })
-                && g.wires.iter().all(|w| {
-                    approved.iter().any(|(_, t)| *t == w.link.key)
-                        || self.owned.contains(&w.link.key)
-                        || (!approved
-                            .iter()
-                            .zip(&self.editor.base.routes)
-                            .any(|((p, _), r)| {
-                                (p.0 == w.from && r.output.node == "capture")
-                                    || p.1 == w.to
-                                        && !(r.input.node == "games_sink"
-                                            && self.allowed_application(g, w.from.0))
-                            })
-                            && !sup.workers.values().any(|r| {
-                                r.binding
-                                    .as_ref()
-                                    .is_some_and(|b| b.node == w.to.0 || b.node == w.from.0)
-                            }))
-                        || (awaiting.is_none()
-                            && self.pending_replacement(&changed, approved, w.link.key)
-                            && {
-                                awaiting = Some(w.link.key);
-                                true
-                            })
-                })
+        for ((r, row), edge) in self.editor.base.routes.iter().zip(&self.rows).zip(approved) {
+            let RequiredEdge {
+                pair,
+                token,
+                workers,
+            } = *edge;
+            // Losing a peer retires its ports. A surviving peer may continue
+            // processing its remaining inputs. Native feedback checks still
+            // cover all observed links, including unsaved paths.
+            if workers.iter().flatten().any(|id| {
+                sup.workers
+                    .get(id)
+                    .is_none_or(|w| gate.generations.get(id) != Some(&w.generation))
+            }) {
+                continue;
+            }
+            if row.pair == Some(pair)
+                && row.link == Some(token)
+                && row.state == "satisfied"
+                && !row.feedback
+                && self.owned.contains(&token)
             {
-                if gate.awaiting != awaiting {
-                    if let Some(t) = awaiting {
-                        eprintln!(
-                            "Recovery · protected wire #{} visible before service ownership · pending {} · replacement inhibited",
-                            t.id,
-                            self.pending.as_ref().unwrap().keys[0]
-                        );
-                    }
-                    self.muted
-                        .as_mut()
-                        .unwrap()
-                        .owner
-                        .as_mut()
-                        .unwrap()
-                        .awaiting = awaiting;
+                continue;
+            }
+            // Routes entirely outside the workers reconcile independently.
+            for id in workers.into_iter().flatten() {
+                if sup.workers.remove(&id).is_some() {
+                    let detail =
+                        format!("{} · expected link #{} · {}", r.key, token.id, row.reason);
+                    sup.failures.insert(
+                        id,
+                        format!("{detail} · inspect Saved routing and restart rack, then arm"),
+                    );
+                    self.dirty = true;
                 }
-                return true;
             }
         }
-        let s = self.muted.as_mut().unwrap();
-        s.workers.clear();
-        s.owner.as_mut().unwrap().approved = None;
-        self.active = false;
-        self.fault = Some("Owner binding lost · disarmed · review before restart".into());
-        self.dirty = true;
-        false
+        true
     }
 }
 
@@ -476,6 +473,21 @@ mod tests {
         out.mute = true;
         approved_profile(data, &s).unwrap();
         assert!(approved_profile(b"", &s).is_err());
+        s.routes[0].paused = Some("Diverged".into());
+        assert_eq!(approved_profile(data, &s).unwrap(), s.routes.len());
+        let mut extra = s.routes[0].clone();
+        extra.key = "extra".into();
+        extra.input.node = "record".into();
+        let required = s.routes.len();
+        s.routes.push(extra);
+        s.validate().unwrap();
+        assert_eq!(approved_profile(data, &s).unwrap(), required);
+        s.routes.last_mut().unwrap().input.node = "interface".into();
+        assert!(approved_profile(data, &s).is_err());
+        s.routes.pop();
+        s.routes[0].input.port.push('X');
+        assert!(approved_profile(data, &s).is_err());
+        s.routes[0].input.port.pop();
         s.routes.remove(0);
         assert!(approved_profile(data, &s).is_err());
     }

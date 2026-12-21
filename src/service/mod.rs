@@ -53,10 +53,22 @@ fn print(value: &Value, machine: bool) -> u8 {
             }
         }
         if let Some(rows) = value["muted_workers"].as_array() {
-            println!(
-                "Private fixture · safety mute forced · managed routing enabled {}",
-                value["fixture_routing"]
-            );
+            if let Some(armed) = value["owner_preview"]["armed"].as_bool() {
+                println!(
+                    "Owner preview · armed {armed} · render permitted on {} of {} racks",
+                    rows.iter()
+                        .filter(|w| w["render_permitted"] == true)
+                        .count(),
+                    rows.len()
+                );
+            } else if value["private_diagnostic"] == true {
+                println!("Private diagnostic · inspect per-rack render permissions");
+            } else {
+                println!(
+                    "Private fixture · safety mute forced · managed routing enabled {}",
+                    value["fixture_routing"]
+                );
+            }
             for r in rows {
                 println!(
                     "{} {} · {} · PID {} · callbacks {} · links {} · fault {} · next {}",
@@ -248,7 +260,12 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
         match word.as_str() {
             "--edit" if !msg.edit => msg.edit = true,
             "--expect" if msg.expect.is_none() => msg.expect = iter.next().cloned(),
-            "--release" if matches!(op.as_str(), "forget" | "rack-stop" | "stop") => {
+            "--release"
+                if matches!(
+                    op.as_str(),
+                    "forget" | "rack-stop" | "stop" | "unlink-external" | "patch" | "patch-once"
+                ) =>
+            {
                 msg.release = true
             }
             _ if msg.argument.is_none() && !word.starts_with("--") => {

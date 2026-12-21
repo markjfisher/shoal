@@ -13,6 +13,7 @@ pub(super) struct Menu {
 impl Navigation {
     fn removable(&self, g: &Graph, k: Token) -> bool {
         self.patch.available()
+            && !self.patch.pinned(k)
             && self.patch.status.owned.contains(&k)
             && patch::disconnect(g, &[k], &self.patch.status.owned).is_ok()
     }
@@ -39,6 +40,9 @@ impl Navigation {
             return Err("Select connections only · nodes cannot be removed".into());
         }
         let keys = self.ws.selected.links().collect::<Vec<_>>();
+        if keys.iter().any(|k| self.patch.pinned(*k)) {
+            return Err("Selection contains pinned studio connections".into());
+        }
         patch::disconnect(g, &keys, &self.patch.status.owned)
     }
     pub(super) fn remove_selected(&mut self, ctx: &Context, g: &Graph) {

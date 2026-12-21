@@ -1,8 +1,6 @@
 # Archy owner candidate · private handover sheet
 
-**First trial rolled back.** The previous [Voice build](reports/owner-voice.md) rejected the systemd socket before staging. See the [socket correction](reports/owner-socket.md). Keep the existing studio running for any separately confirmed disarmed check. Obtain confirmation separately before handover, staging and arming. No daily cutover. Public D5 remains failed.
-
-**Scope update.** The [routing decision](milestones/routing-scope.md) describes the intended replacement for the current guard. This binary can still disarm on independent meter connections. The previous desktop trial ended with verified rollback. No new activation is authorised by this document.
+**Routing candidate ready for review.** The [Voice build](reports/owner-voice.md) initially failed socket verification. After the [socket correction](reports/owner-socket.md), an independent topology change interrupted the desktop trial. The owner restored Carla and qpwgraph. See the [routing decision](milestones/routing-scope.md) and [private qualification](reports/owner-routing.md). No desktop activation or daily cutover is authorised by this document. Obtain separate owner confirmation for handover, staging and arming. Public D5 remains failed.
 
 ## Local kit and checks that need no audio server
 
@@ -14,7 +12,7 @@ From the checkout root, keep `target/owner` private and backed up before cleanin
 target/owner/voice/release/shoal --validate target/owner/voice/release/studio.json
 ```
 
-The corrected supervisor SHA-256 is `7a42500cbee09fafc1b22e29c5bc3644933e9cced09cb1314df47175992ce1d1`. Compare with the [review manifest](reports/owner-socket/release.txt). Use `--voice` throughout. Omitting it selects the earlier unity profile. Never run both. The first command checks both executables, the approved template and the four installed plugin libraries. Any change requires review. Local working data live in `target/owner/voice/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. The preview allows output attenuation up to unity and mute only. No live map, plugin, input gain, bypass, connection or session edits. Keep the physical safety controls accessible throughout.
+The corrected supervisor SHA-256 is `130184c1b74cc73939148bfa5cf74eba437e0697fa0dfe47aa2fd91b619acd22`. Compare with the [review manifest](reports/owner-routing/release.txt). Use `--voice` throughout. Omitting it selects the earlier unity profile. Never run both. The first command checks both executables, the approved template and the four installed plugin libraries. Any change requires review. Local working data live in `target/owner/voice/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. Processing edits remain limited to output attenuation up to unity and mute. The 39 studio routes remain pinned. Additional saved application routes, pauses and the working revision can change. Check the actual session as well as the release hashes. Keep the physical safety controls accessible throughout.
 
 ## Local handover preferences
 
@@ -26,7 +24,7 @@ Leave the current studio running. In terminal one run `scripts/owner-preview --v
 
 ## Before a separately authorised trial
 
-1. Reserve at most 30 minutes including checks and rollback. Agree how much time to reserve for restoring Carla. Recheck the Stage 2 baseline immediately before handover. Preserve it and capture a fresh dated snapshot including xrun counters. Resolve any drift before continuing. Compare current `pw-dump`, `wpctl status -n`, Carla project including unsaved controls, qpwgraph profile/activation, app device choices, autorun and volume settings against the captured originals. Check external master filter is unity and no other policy will reconnect replaced edges.
+1. The owner determines the trial duration. Reserve time for rollback. There is no timed shutdown. Recheck the Stage 2 baseline immediately before handover. Preserve it and capture a fresh dated snapshot including xrun counters. Resolve any drift before continuing. Compare current `pw-dump`, `wpctl status -n`, Carla project including unsaved controls, qpwgraph profile/activation, app device choices, autorun and volume settings against the captured originals. Check external master filter is unity and no other policy will reconnect replaced edges.
 2. **Fill this sheet before starting Shoal.** Use the same quiet speech, playback and call workload for Carla and Shoal. Record Clarett Pro Audio AUX map, actual 48 kHz / 1,024 clock, levels at input and each destination including the two different virtual mic volumes, makeup, peak headroom, total delay to local recording, call delay, CPU, RSS and incremental xruns. Record the accepted ranges with the owner. No agreement or missing baseline means no handover.
 
 | Measurement | Carla baseline | Agreed limits | Shoal trial | Carla restored |
@@ -62,7 +60,7 @@ scripts/owner-preview --voice stage
 scripts/owner-preview --voice status
 ```
 
-Type `stage` only to authorise the reviewed muted bring-up. Verify five bound workers with safety mute, 39 satisfied single active routes, no pauses, no unintended dry substitution, no feedback and correct signal sums. External buses and the direct Discord monitor remain outside Shoal's mute. If policy suspends a required path, abort rather than forcing a driver or changing the graph to pass. Recheck stable bindings, zero render authority, Voice plugin order and settings, and obtain separate owner confirmation before typing `arm`.
+Type `stage` only to authorise the reviewed muted bring-up. Verify five bound workers with safety mute, all 39 required routes satisfied by single active links, no required pauses, no unintended dry substitution, no feedback and correct signal sums. External buses and the direct Discord monitor remain outside Shoal's mute. If policy suspends a required path, abort rather than forcing a driver or changing the graph to pass. Recheck stable bindings, zero render authority, Voice plugin order and settings, and obtain separate owner confirmation before typing `arm`.
 
 ```sh
 scripts/owner-preview --voice arm
@@ -70,7 +68,17 @@ scripts/owner-preview --voice status
 scripts/owner-preview --voice gui
 ```
 
-Require the same peer, all five permitted with applied controls and advancing meters. In `status`, verify each entry of `muted_workers` has a current binding, `render_permitted=true`, `safety_mute=false`, equal requested and applied sequences, no fault and advancing native sample counts. The global `owner_preview.armed` flag alone is insufficient. Healthy workers can retain their authority when another is quarantined. A replacement has no render authority until its own links are confirmed and explicitly reviewed. The first hardware trial ends on any such fault. Do not test crash recovery on the desktop. A stale decision needs fresh inspection. Closing the GUI leaves workers running. Reattach with the same GUI command. Check quiet playback at low level first, then Line, wet local Voice on both mics, chat/recording, the full mix, deliberate mute, a private call and GUI reconnect. Calibrate speech only with the owner present. Never substitute raw capture. Stop immediately on a changed profile, unexpected audio, missing control, dropout, clipping, feedback, wrong route, unexplained xrun, fault or exceeded budget. Do not re-arm through a fault during the trial.
+Require the same peer, all five permitted with applied controls and advancing meters. In `status`, verify each entry of `muted_workers` has a current binding, `render_permitted=true`, `safety_mute=false`, equal requested and applied sequences, no fault and advancing native sample counts. The global `owner_preview.armed` flag alone is insufficient. Healthy workers can retain their authority when another is quarantined. A replacement has no render authority until its own links are confirmed and explicitly reviewed. End this trial on any such fault. Do not test crash recovery on the desktop. A stale decision needs fresh inspection. Closing the GUI leaves workers running. Reattach with the same GUI command. Check quiet playback at low level first, then Line, wet local Voice on both mics, chat/recording, the full mix, deliberate mute, a private call and GUI reconnect. Calibrate speech only with the owner present. Never substitute raw capture. Stop immediately on a changed profile, unexpected audio, missing control, dropout, clipping, feedback, wrong route, unexplained xrun, fault or exceeded budget. Do not re-arm through a fault during the trial.
+
+## Browser check during authorised playback
+
+1. Leave Null Audio as the default. Start Chromium with a low-level passage. Leave its existing Null Audio links alone. In Shoal click **Managed · view** once to enter **Managed · edit** for this window. Enable **Stereo** and keep **Remember** checked.
+2. Drag Chromium’s left output to Chrome Audio’s left playback input. Check both proposed channels before releasing. If channel metadata only supports a single wire, patch the right channel separately. Verify solid wires, the original Null Audio connection, a single Chrome feed per channel and normal playback. No pavucontrol move is necessary.
+3. Close the browser fully. The saved rules should wait when the stream disappears. Reopen it and play the passage. Verify one pair to Chrome Audio and unchanged defaults. Matching requires unique stream and port metadata. Another identical stream can block restoration. Inspect **Routes** before changing a rule. An absent application can produce a partial status (exit 1) even when arming succeeded. Always inspect the five actual worker permissions and required links.
+4. For an unsaved connection turn **Remember** off before dragging. It ends on disconnect, endpoint removal or service exit. Closing the GUI leaves the service running. Removing a Shoal-managed wire also forgets its rule. An independent disconnection while endpoints remain pauses its rule. Use **Routes → Resume** only after checking the reason.
+5. External removal is optional. Do **not** use it to add an audible feed. Select a single expendable external wire in edit mode, choose **Disconnect external…** in the inspector and review the endpoints, link and serial. Cancel unless removal is intentional. Forget a saved external match first. Pinned studio connections stay protected. Another manager can recreate its connection, and stopping Shoal cannot reconstruct an external link you deliberately removed.
+
+Leave the system default and application choices untouched. Check the real routes in the graph. A separate external consumer can read any input available to it. Shoal only guarantees its own wet path. Do not continue the trial on a fault, including a **partial** rack status. Keep the GUI available for diagnosis, mute the hardware and roll back.
 
 ## Mandatory rollback even on success
 
@@ -83,7 +91,7 @@ Require the same peer, all five permitted with applied controls and advancing me
    scripts/owner-preview --voice emergency SUPERVISOR_PID
    ```
 2. Keep muted until `ps -C shoal -C shoal-ladspa -o pid,ppid,args`, `pw-link -l` and `pw-dump` confirm no preview workers, ports or owned links. Close the GUI separately. If uncertain, stay muted and investigate ownership. Never restart PipeWire or WirePlumber for cleanup.
-3. Check the saved hashes and original paths. Restore the single previous owner in order, in separate terminals, only if its normal launcher has not already done so.
+3. Check the saved hashes and original paths. The owner restores Carla and qpwgraph with the existing scripts. Only if those launchers are unavailable and neither application has restarted, the equivalent manual order in separate terminals is
    ```sh
    carla "$HOME/.config/audio/main-archy.carxp"
    qpwgraph -a -m "$HOME/.config/audio/pb-archy.qpwgraph"

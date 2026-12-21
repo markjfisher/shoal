@@ -1,6 +1,6 @@
 # Routing responsibility after the first desktop trial
 
-**Owner decision · 21 December 2026 · Target behaviour.** The current preview still has the broad disarm guard. No implementation or new desktop trial is included in this decision.
+**Owner decision · 21 December 2026 · Target behaviour.** This decision predates the [integrated correction](../reports/owner-routing.md). The owner subsequently approved explicit single-wire external removal for this delivery.
 
 Shoal processes audio, edits the PipeWire graph and maintains the user's saved routing intent. PipeWire remains authoritative for observed topology. Shoal has no system-wide privacy or access-control role. It neither infers which inputs are microphones or sensitive nor judges who may listen. No trust lists, monitoring exemptions or application-specific permissions are needed.
 
@@ -18,7 +18,7 @@ Ask two questions independently. Did Shoal perform the requested edit correctly?
 | An endpoint temporarily disappears | Retain intent. Resolve stable identity before eligible restoration. Preserve deliberate pauses and explicit worker recovery. |
 | A verified feedback cycle, invalid output, lost required binding or processing fault compromises a path | Prevent the edit or inhibit the affected processing. Preserve independent paths. Stop all processing only if the fault actually compromises a shared requirement for safe operation. |
 
-An unrelated graph revision can invalidate a pending edit without invalidating running audio. Revalidate stale edits. Preserve explicit editing permission, typed endpoint checks, generation checks, durable commits, stereo rollback and whole-selection deletion guards. Editing never transfers ownership. Keep explicit external disconnection deferred under R02.
+An unrelated graph revision can invalidate a pending edit without invalidating running audio. Revalidate stale edits. Preserve explicit editing permission, typed endpoint checks, generation checks, durable commits, stereo rollback and whole-selection deletion guards. Editing never transfers ownership. The approved R02 exception requires separate consent for a specific external wire. Automatic cleanup and batch deletion still require ownership.
 
 The owner's Voice chain must supply the configured wet signal. On failure Shoal must never substitute a dry path. A separate application may intentionally read the very same unprocessed input. Both requirements can hold simultaneously.
 

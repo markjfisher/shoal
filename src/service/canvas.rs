@@ -175,3 +175,36 @@ fn prepare(
     next.validate()?;
     Ok(next)
 }
+
+// Owner edits are additive stream-to-bus routes. The pinned hardware paths,
+// processors and rack declarations cannot be rewritten through a patch.
+pub fn application_route(s: &Session, r: &Route) -> bool {
+    use session::Selector::*;
+    let selector = |k: &str| s.nodes.iter().find(|n| n.key == k).map(|n| &n.selector);
+    match (selector(&r.output.node), selector(&r.input.node)) {
+        (Some(Application { class: a, .. }), Some(Virtual { class: b, .. })) => {
+            a == "Stream/Output/Audio" && matches!(b.as_str(), "Audio/Sink" | "Audio/Sink/Virtual")
+        }
+        (Some(Virtual { class: b, .. }), Some(Application { class: a, .. })) => {
+            a == "Stream/Input/Audio"
+                && matches!(b.as_str(), "Audio/Source" | "Audio/Source/Virtual")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(feature = "gui")]
+pub fn application_pair(g: &Graph, pair: Pair) -> Result<()> {
+    let (a, _) = patch::endpoint(g, pair.0, true)?;
+    let (b, _) = patch::endpoint(g, pair.1, false)?;
+    let stream = |card: &crate::graph::Card, expected: &str| matches!(&card.node.record.facts, Facts::Node { class: Some(class), device: None, .. } if class==expected);
+    if (stream(a, "Stream/Output/Audio")
+        && matches!(candidate(g,b),Ok(session::Selector::Virtual{class,..}) if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual")))
+        || (stream(b, "Stream/Input/Audio")
+            && matches!(candidate(g,a),Ok(session::Selector::Virtual{class,..}) if matches!(class.as_str(),"Audio/Source"|"Audio/Source/Virtual")))
+    {
+        Ok(())
+    } else {
+        Err("Live preview edits connect application streams and virtual buses only".into())
+    }
+}

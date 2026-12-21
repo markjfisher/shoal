@@ -247,7 +247,8 @@ pub fn run(
             if response.is_null() {
                 continue;
             }
-            let valid = response["code"].as_u64().is_some_and(|c| c <= 1);
+            let valid = response["code"].as_u64().is_some_and(|c| c <= 1)
+                || (reply.canvas && ipc::incomplete_rack_view(&response).is_some());
             m.watchers.retain(|w| w.client.strong_count() != 0);
             if watch && valid && m.watchers.len() >= ipc::CLIENTS / 2 {
                 let _ = reply.queue.try_send(ipc::frame(&error(4, "Watch limit")));
@@ -554,6 +555,15 @@ impl Manager {
                 }
                 if !endpoints || retiring {
                     self.bindings.remove(&r.key);
+                } else if row.pair.is_none()
+                    && canvas::application_route(&self.editor.base, r)
+                    && g.wires
+                        .iter()
+                        .any(|w| w.link.key == old.link && old.pair.matches(w))
+                {
+                    // Another indistinguishable stream appeared. Preserve the
+                    // intact binding, but never guess a new one.
+                    continue;
                 } else if row.pair != Some(old.pair)
                     || row.link != Some(old.link)
                     || row.state != "satisfied"
@@ -698,6 +708,18 @@ impl Manager {
         let job = self.pending.take().unwrap();
         self.feed.1.acknowledge(false);
         self.refresh();
+        if job.keys.is_empty() {
+            let kind = if status.unknown {
+                Outcome::Unknown
+            } else if status.failed {
+                Outcome::Failed
+            } else {
+                Outcome::Complete
+            };
+            self.remember(job.ticket, status.lines.join(" / "), kind);
+            self.dirty = true;
+            return;
+        }
         // Policy can replace the source port while the first automatic
         // request is queued. Only a proven pre-factory refusal and loss of
         // the original endpoint permit a return to ordinary resolution.
@@ -840,6 +862,10 @@ impl Manager {
             if matches.next().is_some() {
                 return Err("Conflicting managed intents".into());
             }
+            #[cfg(feature = "owner-preview")]
+            if i < self.owner_required() {
+                return Err("Required studio link".into());
+            }
             remaining.push_back((self.editor.base.routes[i].key.clone(), leg));
         }
         self.batch = Some(Batch {
@@ -915,6 +941,9 @@ impl Manager {
         #[cfg(feature = "service-qa")]
         if let Some(lab) = &self.lab {
             v["offline_rack"] = json!(lab.id);
+        }
+        if self.live() && self.fault.is_some() && v["code"] == 4 {
+            v["code"] = json!(1);
         }
         v["document"] = json!(self.editor.base);
         v["projection"] = self
@@ -1063,6 +1092,8 @@ impl Manager {
                         | "forget"
                         | "manage"
                         | "patch"
+                        | "patch-once"
+                        | "unlink-external"
                 ))
             && !matches!(
                 msg.op.as_str(),
@@ -1213,7 +1244,11 @@ impl Manager {
             }
             (_, Some(_)) if rack => {}
             ("activate" | "stop" | "owner-arm", None)
-            | ("layout" | "patch" | "manage" | "add" | "pause" | "resume" | "forget", Some(_)) => {}
+            | (
+                "layout" | "patch" | "patch-once" | "unlink-external" | "manage" | "add" | "pause"
+                | "resume" | "forget",
+                Some(_),
+            ) => {}
             _ => {
                 return error(
                     2,
@@ -1404,12 +1439,52 @@ impl Manager {
             }
             return Ok("Layout saved".into());
         }
-        if matches!(msg.op.as_str(), "patch" | "manage") {
+        if msg.op == "unlink-external" {
+            if !msg.edit || !msg.release || !self.active {
+                return Err("Explicit external disconnect confirmation required".into());
+            }
+            let review: patch::External = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+            if patch::External::review(g, review.token, &self.owned)? != review {
+                return Err("Review the current external link".into());
+            }
+            if self
+                .rows
+                .iter()
+                .any(|row| row.pair == Some(review.leg.pair))
+            {
+                return Err(
+                    "Saved route · forget its intent first. Required studio links stay pinned"
+                        .into(),
+                );
+            }
+            return self.once(review.plan(), Some(review), ticket);
+        }
+        if matches!(msg.op.as_str(), "patch" | "manage" | "patch-once") {
             if !self.active {
                 return Err("Activate first".into());
             }
             let plan: Plan = serde_json::from_str(arg).map_err(|e| e.to_string())?;
             plan.validate(g, &self.owned)?;
+            #[cfg(feature = "owner-preview")]
+            if self.owner_mode() {
+                for l in &plan.legs {
+                    canvas::application_pair(g, l.pair)?;
+                }
+            }
+            if msg.op == "patch-once" {
+                if !msg.edit
+                    || msg.release != plan.remove
+                    || plan
+                        .legs
+                        .iter()
+                        .any(|l| self.rows.iter().any(|r| r.pair == Some(l.pair)))
+                {
+                    return Err(
+                        "Temporary edits require edit permission and unsaved connections".into(),
+                    );
+                }
+                return self.once(plan, None, ticket);
+            }
             if plan.remove {
                 if msg.op != "patch" || !msg.release {
                     return Err("Explicit managed removal required".into());
@@ -1418,6 +1493,14 @@ impl Manager {
             }
             let claim = msg.op == "manage";
             let mut next = canvas::addition(&s, g, &plan, claim, &self.proofs().index(&s, g))?;
+            #[cfg(feature = "owner-preview")]
+            if self.owner_mode()
+                && next.routes[s.routes.len()..]
+                    .iter()
+                    .any(|r| !canvas::application_route(&next, r))
+            {
+                return Err("Require application to virtual bus".into());
+            }
             let rows = self.planned(&next, g);
             let mut keys = vec![];
             for ((r, row), leg) in next
@@ -1506,7 +1589,14 @@ impl Manager {
         match msg.op.as_str() {
             "pause" => routes[i].paused = Some("Owner paused".into()),
             "resume" => {
-                if !self.active || !matches!(row.state, "satisfied" | "ready" | "waiting") {
+                #[cfg(not(feature = "owner-preview"))]
+                let offline_review = false;
+                #[cfg(feature = "owner-preview")]
+                let offline_review =
+                    self.owner_mode() && i < self.owner_required() && routes[i].paused.is_some();
+                if !(self.active || offline_review)
+                    || !matches!(row.state, "satisfied" | "ready" | "waiting")
+                {
                     return Err("Activate and resolve conflicts first".into());
                 }
                 if self
@@ -1556,5 +1646,43 @@ impl Manager {
             self.bindings.remove(arg);
         }
         Ok(format!("{} committed", msg.op))
+    }
+}
+
+impl Manager {
+    // Live-only edits use the normal single-flight queue, observation fence
+    // and result ticket. They must never enter durable reconciliation.
+    fn once(
+        &mut self,
+        plan: Plan,
+        external: Option<patch::External>,
+        ticket: &str,
+    ) -> Result<String> {
+        self.writes += 1;
+        let request = patch::Request {
+            id: self.writes,
+            generation: self.view.generation,
+            revision: self.view.revision,
+            plan: plan.clone(),
+        };
+        if let Some(review) = external {
+            self.feed.1.submit_external(request, review)?;
+        } else {
+            self.feed.1.submit(request)?;
+        }
+        self.pending = Some(Job {
+            keys: vec![],
+            remove: plan.remove,
+            plan,
+            ticket: ticket.to_owned(),
+            observation: self.view.revision,
+            replanned: false,
+        });
+        self.remember(
+            ticket.to_owned(),
+            "Awaiting PipeWire".into(),
+            Outcome::Pending,
+        );
+        Ok("Live edit submitted".into())
     }
 }

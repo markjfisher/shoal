@@ -31,6 +31,12 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
         pw_properties_set(props, "application.id", "org.shoal.fixture");
         pw_properties_set(props, "media.name", name);
     }
+    if (strcmp(name, "browser") == 0) {
+        pw_properties_set(props, "application.id", NULL);
+        pw_properties_set(props, "application.name", "Browser");
+        pw_properties_set(props, "application.process.binary", "browser");
+        pw_properties_set(props, "media.name", "Playback");
+    }
     struct pw_impl_node *node = pw_impl_factory_create_object(
         pw_context_find_factory(context, "adapter"), NULL, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE,
         props, SPA_ID_INVALID);
@@ -183,6 +189,12 @@ static void command(void *data, int fd, uint32_t mask)
             exit(1);
         break;
     }
+    case 'b':
+        partner = adapter("browser", "Stream/Output/Audio", false);
+        break;
+    case 'j':
+        collision = adapter("browser", "Stream/Output/Audio", false);
+        break;
     case 'p':
         partner = adapter("partner", "Audio/Sink", false);
         break;

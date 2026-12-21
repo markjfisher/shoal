@@ -118,6 +118,14 @@ def record(f, folder, control, blocks):
                     for w in s["muted_workers"]
                 )
             )
+        extra = [
+            (f"source:lane-{5+i}", f"games_sink:playback_{ch}")
+            for i, ch in enumerate(sides)
+        ]
+        if folder.name == "sum":
+            for edge in extra:
+                f.link(*edge)
+            f.wait(lambda s: len(s["links"]) == 74 and s["owner_preview"]["armed"])
         os.kill(src.pid, signal.SIGUSR2)
         with (f.root / "source").open("rb") as fh:
 
@@ -131,6 +139,11 @@ def record(f, folder, control, blocks):
                 time.sleep(0.002)
         (folder / "start").write_text(str(b - 1))
         deadline = time.monotonic() + blocks * 1024 / 48000 + 30
+        if folder.name in ("desktop", "move", "taps"):
+            from desktop import moves
+
+            moves(f, folder.name)
+            assert counter(f.root / "source")[0] < b + blocks
         if blocks > 1000:
             exercise(f, folder)
         last = 0
@@ -154,6 +167,11 @@ def record(f, folder, control, blocks):
             sum(k == "I" for k, _, _ in m["server"]),
             m["xruns"],
         )
+    if folder.name == "sum":
+        for edge in extra:
+            f.link("-d", *edge)
+        s = f.wait(lambda s: len(s["links"]) == 72)
+        assert all(w["render_permitted"] for w in s["muted_workers"])
     return m
 
 

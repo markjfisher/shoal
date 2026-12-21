@@ -1,0 +1,70 @@
+supervisor 3061248 ./target/owner/routing/release/shoal
+loaded 9ff3486690f40c244506c1b1a96e96ddb5fb30cbf6c4d9753b580e21ca2bfcd6 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+edits [['trim', -12, 155648], ['mute', True, 160768], ['mute', False, 165888], ['trim', -7.58446, 173056]]
+application joined and left
+GUI window 3061743 killed
+GUI window 3061801 killed
+blocks 40
+blocks 509
+blocks 978
+blocks 1447
+blocks 1918
+blocks 2388
+blocks 2857
+blocks 3326
+blocks 3796
+blocks 4267
+blocks 4738
+blocks 5206
+blocks 5677
+blocks 6148
+blocks 6617
+blocks 7085
+blocks 7554
+blocks 8024
+blocks 8492
+blocks 8961
+blocks 9431
+blocks 9899
+blocks 10368
+blocks 10839
+blocks 11307
+blocks 11778
+blocks 12247
+blocks 12717
+blocks 13186
+blocks 13654
+blocks 14125
+blocks 14595
+blocks 15066
+blocks 15537
+blocks 16005
+blocks 16476
+blocks 16946
+blocks 17417
+blocks 17887
+blocks 18357
+blocks 18826
+blocks 19296
+blocks 19765
+blocks 20234
+blocks 20705
+blocks 21175
+blocks 21646
+blocks 22116
+blocks 22587
+blocks 23055
+blocks 23526
+blocks 23996
+blocks 24467
+blocks 24937
+blocks 25407
+blocks 25878
+blocks 26348
+blocks 26819
+blocks 27288
+blocks 27758
+(28138, 0, 143360, 28956672, 1558259) (28174, 0, 145408, 28995584, 177702) incomplete 0 {14: 0, 17: 0, 24: 0, 29: 0, 34: 0, 39: 0, 44: 0, 49: 0, 54: 0, 59: 0, 64: 0, 69: 0, 74: 0, 79: 0, 84: 0, 89: 0, 94: 0, 99: 0, 104: 0, 109: 0, 114: 0, 119: 0, 126: 0, 135: 0, 140: 0, 145: 0, 150: 0, 154: 0, 200: 0, 217: 0}
+source (713529995092552, 713529995054934, 143360, 1024, 0, 15, 17, 1, 48000, 0, 0, 9278) (714130251075706, 714130251045555, 28955648, 1024, 0, 32767, 17, 1, 48000, 0, 0, 20729) {'capture'}
+receiver (713530038010251, 713530037721600, 145408, 1024, 31, 0, 17, 1, 48000, 0, 0, 3156) (714131062838465, 714131061712209, 28994560, 1024, 16383, 0, 17, 1, 48000, 0, 0, 4589) {'capture'}

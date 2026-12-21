@@ -8,6 +8,8 @@ out = Path("target/owner").resolve()
 voice_profile = os.environ.get("SHOAL_OWNER_VOICE") == "1"
 if voice_profile:
     out = out / "voice"
+    if os.environ.get("SHOAL_OWNER_ROUTING") == "1":
+        out = out.parent / "routing"
 home = Path.home()
 buses = "games music desktop discord slack chrome".split()
 sides = ("FL", "FR")

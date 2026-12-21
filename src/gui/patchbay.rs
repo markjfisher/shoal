@@ -18,6 +18,8 @@ pub struct Patchbay {
     pub boundary: Option<super::boundary::Dialog>,
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,
+    pub temporary: bool,
+    external_review: Option<(u64, patch::External)>,
     pub status: Status,
     #[cfg(feature = "gui-qa")]
     pub completed: Status,
@@ -51,6 +53,7 @@ impl Patchbay {
             || self.close
             || self.details
             || self.review.is_some()
+            || self.external_review.is_some()
     }
     pub fn begin(&mut self, v: &View, client: Option<&Client>, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
@@ -103,6 +106,7 @@ impl Patchbay {
             self.boundary = None;
             self.drag = None;
             self.review = None;
+            self.external_review = None;
             self.enable_prompt = false;
 
             self.hovered = None;
@@ -110,6 +114,14 @@ impl Patchbay {
                 self.enabled = false;
                 self.status.owned.clear();
             }
+        }
+        if self
+            .external_review
+            .as_ref()
+            .is_some_and(|(rev, _)| *rev != v.revision)
+        {
+            self.external_review = None;
+            self.warn(ctx, "Graph changed · review external link again".into());
         }
         if self
             .review
@@ -159,7 +171,7 @@ impl Patchbay {
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
             .on_hover_text(if self.rack_state().is_some() {
-                "Manage routes · enable editing from Racks"
+                "Toggle editing in this window"
             } else if self.managed.is_some() {
                 "Managed routing · toggle saved edits"
             } else {
@@ -170,7 +182,12 @@ impl Patchbay {
                 self.enabled = false;
                 self.drag = None
             } else {
-                if let Some(a) = &mut self.managed {
+                if self
+                    .rack_state()
+                    .is_some_and(|s| s.data["owner_preview"].is_object())
+                {
+                    self.enabled = true;
+                } else if let Some(a) = &mut self.managed {
                     a.open = true;
                 } else {
                     self.enable_prompt = true
@@ -183,6 +200,17 @@ impl Patchbay {
             "Pair matching FL and FR when both are unique. Other drops stay single.",
         );
         self.clicked(r, "stereo");
+        if self
+            .rack_state()
+            .is_some_and(|s| s.data["owner_preview"].is_object())
+        {
+            let mut remember = !self.temporary;
+            let button=ui.checkbox(&mut remember,"Remember").on_hover_text(
+                "Save new application routes and reconnect on return. Turn off for this connection only."
+            );
+            self.clicked(button, "remember");
+            self.temporary = !remember;
+        }
     }
     pub fn candidate(&self, g: &Graph, pair: Pair, rev: u64) -> Result<Option<Plan>, String> {
         if rev != self.revision {
@@ -199,6 +227,18 @@ impl Patchbay {
         }
         let plan = patch::gesture(g, pair, self.stereo)?;
         if let (Some(a), Some(p)) = (&self.managed, &plan) {
+            let state = a.state.as_ref().ok_or("Disconnected")?;
+            if state.data["owner_preview"].is_object() {
+                if state.data["owner_preview"]["armed"] != true {
+                    return Err("Arm the reviewed studio first".into());
+                }
+                for l in &p.legs {
+                    crate::service::canvas::application_pair(g, l.pair)?;
+                }
+                if self.temporary {
+                    return Ok(plan);
+                }
+            }
             crate::service::canvas::preview(
                 &a.state.as_ref().ok_or("Disconnected")?.doc,
                 g,
@@ -228,7 +268,9 @@ impl Patchbay {
             && let Some(plan) = &self.preview
         {
             let n = plan.legs.iter().filter(|l| l.existing.is_none()).count();
-            let title = if n == 1 {
+            let title = if self.temporary {
+                "Connect once"
+            } else if n == 1 {
                 "Save route"
             } else {
                 "Save both routes"
@@ -311,7 +353,13 @@ impl Patchbay {
             let plan = self.outgoing.take();
             if plan.is_some() || a.action.is_some() {
                 self.sequence += 1;
-                if let Err(e) = a.dispatch(ctx, plan.as_ref(), self.sequence, self.enabled) {
+                if let Err(e) = a.dispatch(
+                    ctx,
+                    plan.as_ref(),
+                    self.sequence,
+                    self.enabled,
+                    self.temporary,
+                ) {
                     self.pending.clear();
                     self.warn(ctx, e)
                 } else {
@@ -390,12 +438,53 @@ impl Patchbay {
                 self.diagnostics.clear();
                 self.details = false;
             }
+        } else if let Some((rev, external)) = self.external_review.clone() {
+            ui.heading("Disconnect external link?");
+            ui.label(&external.leg.label);
+            ui.label(format!(
+                "Link #{} · serial {}",
+                external.token.id, external.serial
+            ));
+            ui.label("This removes one live connection owned elsewhere. Its manager may recreate it. No other links or rules will be removed.");
+            if escape || self.clicked(ui.button("Cancel"), "cancel") {
+                self.external_review = None;
+            } else if self.clicked(ui.button("Disconnect external link"), "external_confirm") {
+                self.external_review = None;
+                if self.enabled
+                    && !self.status.pending
+                    && rev == v.revision
+                    && matches!(v.phase, Phase::Live)
+                    && v.graph
+                        .as_ref()
+                        .and_then(|g| {
+                            patch::External::review(g, external.token, &self.status.owned).ok()
+                        })
+                        .as_ref()
+                        == Some(&external)
+                    && let Some(a) = &mut self.managed
+                {
+                    a.action = Some((
+                        "unlink-external",
+                        serde_json::to_string(&external).unwrap(),
+                        true,
+                    ));
+                } else {
+                    self.warn(ui.ctx(), "External link changed · nothing submitted".into());
+                }
+            }
         } else if let Some((rev, plan)) = self.review.clone() {
-            ui.heading(if self.managed.is_some() {
-                format!("Delete {} saved routes and disconnect?", plan.legs.len())
-            } else {
-                format!("Disconnect {} temporary links?", plan.legs.len())
-            });
+            ui.heading(
+                if self.managed.is_some()
+                    && plan
+                        .legs
+                        .iter()
+                        .any(|l| l.existing.is_some_and(|k| self.saved_index(k).is_some()))
+                {
+                    format!("Delete {} saved routes and disconnect?", plan.legs.len())
+                } else {
+                    format!("Disconnect {} temporary links?", plan.legs.len())
+                },
+            );
             for l in &plan.legs {
                 ui.label(format!("#{}   {}", l.existing.unwrap().id, l.label));
             }
@@ -422,6 +511,18 @@ impl Patchbay {
     }
     pub fn available(&self) -> bool {
         self.enabled && !self.status.pending && self.outgoing.is_none() && !self.busy()
+    }
+    pub fn saved_index(&self, key: Token) -> Option<usize> {
+        self.managed.as_ref()?.state.as_ref()?.saved_index(key)
+    }
+    pub fn pinned(&self, key: Token) -> bool {
+        self.rack_state().is_some_and(|s| {
+            self.saved_index(key).is_some_and(|i| {
+                i < s.data["owner_preview"]["required_routes"]
+                    .as_u64()
+                    .unwrap_or(0) as usize
+            })
+        })
     }
     pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token, single: bool) {
         let Some(w) = g.wires.iter().find(|w| w.link.key == key) else {
@@ -462,10 +563,16 @@ impl Patchbay {
             ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
             ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
         }
+        if self.pinned(key) {
+            ui.label("Required studio connection · pinned during playback");
+            return;
+        }
         if self.status.owned.contains(&key) {
             ui.colored_label(
                 MINT,
-                if self.managed.is_some() {
+                if self.managed.is_some() && self.saved_index(key).is_none() {
+                    "Temporary · lasts until disconnected or the service stops"
+                } else if self.managed.is_some() {
                     "Managed · disconnect deletes the saved route"
                 } else {
                     LIFE
@@ -505,11 +612,36 @@ impl Patchbay {
                 }
             }
         } else {
-            ui.label("External · cannot be disconnected here");
+            ui.label("External connection");
+            if single
+                && self.enabled
+                && self
+                    .managed
+                    .as_ref()
+                    .and_then(|a| a.state.as_ref())
+                    .is_some_and(|s| s.active())
+            {
+                let saved = self.saved_index(key).is_some();
+                if saved {
+                    ui.label("Saved match · forget intent before removing an external wire.");
+                } else if let Ok(review) = patch::External::review(g, key, &self.status.owned) {
+                    let button =
+                        ui.add_enabled(self.available(), Button::new("Disconnect external…"));
+                    if self.clicked(button, "external_remove") {
+                        self.external_review = Some((self.revision, review));
+                    }
+                }
+            }
             if let Some(a) = &self.managed
                 && let Some(s) = &a.state
             {
-                ui.label("If an external or temporary link disappears with both endpoints present, its saved route pauses.");
+                if self.saved_index(key).is_some()
+                    || (s.data["owner_preview"].is_object()
+                        && crate::service::canvas::application_pair(g, Pair(w.from, w.to)).is_err())
+                {
+                    return;
+                }
+                ui.label("If this external link disappears with both endpoints present, its saved route pauses.");
                 if let Ok(plan) =
                     patch::plan(g, Pair(w.from, w.to), false, None, &self.status.owned)
                 {

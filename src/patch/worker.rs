@@ -19,6 +19,7 @@ pub struct Status {
 }
 type Check = Box<dyn Fn(&Graph) -> Result<(), String> + Send>;
 struct Submission {
+    external: Option<External>,
     request: Request,
     check: Check,
 }
@@ -60,6 +61,18 @@ impl Client {
         self.submit_checked(request, Box::new(|_| Ok(())))
     }
     pub fn submit_checked(&self, request: Request, check: Check) -> Result<(), String> {
+        self.enqueue(request, check, None)
+    }
+    #[cfg(feature = "service")]
+    pub(crate) fn submit_external(&self, request: Request, review: External) -> Result<(), String> {
+        self.enqueue(request, Box::new(|_| Ok(())), Some(review))
+    }
+    fn enqueue(
+        &self,
+        request: Request,
+        check: Check,
+        external: Option<External>,
+    ) -> Result<(), String> {
         let mut s = self.status.lock().unwrap();
         if s.id != 0 {
             return Err("Busy. Acknowledge the previous operation first".into());
@@ -72,7 +85,11 @@ impl Client {
             .map(|l| format!("Pending validation · {}", l.label))
             .collect();
         self.send
-            .try_send(Submission { request, check })
+            .try_send(Submission {
+                request,
+                check,
+                external,
+            })
             .map_err(|_| "Patch worker unavailable")?;
         s.failed = false;
         s.stale_before_dispatch = false;
@@ -130,11 +147,35 @@ impl<H> Default for Worker<H> {
     }
 }
 impl<H: Creation> Worker<H> {
+    pub fn removing(&self) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|j| matches!(j.step, Step::Removing))
+    }
+    pub fn reject_removal(&mut self, reason: String) {
+        if let Some(job) = &mut self.job
+            && matches!(job.step, Step::Removing)
+        {
+            job.failed = true;
+            job.lines[job.index] = reason;
+            job.index = job.lines.len();
+        }
+    }
+    #[cfg(test)]
     pub fn tick(
         &mut self,
         view: &View,
         server: &Server,
+        create: impl FnMut(Pair, usize) -> Result<H, String>,
+    ) -> bool {
+        self.tick_registry(view, server, create, |_| Err("No registry".into()))
+    }
+    pub fn tick_registry(
+        &mut self,
+        view: &View,
+        server: &Server,
         mut create: impl FnMut(Pair, usize) -> Result<H, String>,
+        mut destroy: impl FnMut(u32) -> Result<(), String>,
     ) -> bool {
         let mut refresh = false;
         let live = matches!(view.phase, Phase::Live);
@@ -148,7 +189,11 @@ impl<H: Creation> Worker<H> {
             });
         }
         if self.job.is_none()
-            && let Ok(Submission { request, check }) = server.recv.try_recv()
+            && let Ok(Submission {
+                request,
+                check,
+                external,
+            }) = server.recv.try_recv()
         {
             let lines = request
                 .plan
@@ -174,6 +219,16 @@ impl<H: Creation> Worker<H> {
                 server.status.lock().unwrap().stale_before_dispatch =
                     live && r.generation == view.generation;
                 Err("Stale preview. Review the latest live graph".into())
+            } else if let Some(review) = external {
+                let owned = self.owned.keys().copied().collect();
+                External::review(g, review.token, &owned).and_then(|now| {
+                    if now != review || review.plan() != r.plan {
+                        return Err("External link changed".into());
+                    }
+                    destroy(review.token.id)?;
+                    job.step = Step::Removing;
+                    Ok(())
+                })
             } else {
                 r.plan.validate(g, &self.owned.keys().copied().collect())
             };
