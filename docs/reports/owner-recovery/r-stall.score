@@ -1,0 +1,9 @@
+driver 17 cycles 119 incomplete 36 xruns {} journal 5494
+outstanding Counter({(17, 8, 3, 1): 36, (94, 2, 1, 0): 36, (149, 2, 1, 0): 36})
+fault origin ns 703110255180513 last old link removed ms 783.744023
+driver incomplete cycles 36 fully attributed 36 late by duration 17
+target monitor silent callbacks on detached driver 13 absent on original driver 50
+first new output active ms 1076.775663 rearm request ms 1143.319558
+quarantine upper bound ms 787.224713
+healthy errors 0 blocks 94 of 94 transitions [(0, 'silent'), (3, 'audio'), (4, 'silent'), (16, 'audio')] header [109, 0, 17408, 129024, 2304]
+target errors 0 blocks 44 of 94 transitions [(0, 'silent'), (2, 'audio'), (3, 'silent'), (16, 'audio'), (61, 'silent'), (82, 'audio')] header [73, 0, 15360, 128000, 2034]

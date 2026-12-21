@@ -1,0 +1,8 @@
+supervisor 2779529 ~/dev/rust/shoal/target/owner/release/shoal
+loaded 44abb9d7a0a84c534bd36b8e87b90b16149e5eff7f087c0a22ac0e66abe36f94 4
+staged 6 [('Voice', 'bound'), ('Line', 'bound')]
+driver 17 cycles 63 incomplete 0 xruns {} journal 2904
+outstanding Counter()
+misses []
+healthy errors 0 blocks 39 of 39 transitions [(0, 'silent'), (3, 'audio'), (4, 'silent'), (16, 'audio')] header [50, 0, 17408, 68608, 1774]
+target errors 0 blocks 39 of 39 transitions [(0, 'silent'), (2, 'audio'), (3, 'silent'), (16, 'audio')] header [51, 0, 15360, 67584, 1683]

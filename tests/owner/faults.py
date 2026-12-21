@@ -77,7 +77,12 @@ def trial(f, kind, folder):
     f.stage()
     probes = {"source": start(f, "source", 3, True, 512)}
     for i, k in enumerate(["target", "healthy"]):
+        # A disconnected target monitor can become its own driver.
+        # Preserve all its blocks and validate via actual driver intervals.
+        if k == "target":
+            f.env["SHOAL_D5_IDENTITY"] = "receiver"
         probes[k] = start(f, k, 1, False, 512)
+        f.env.pop("SHOAL_D5_IDENTITY", None)
         f.link(f"app{i}:monitor_FL", k + ":lane-0")
         f.link(f"source:lane-{i+1}", f"capture:input_AUX{i+1}")
     f.wait(lambda s: len(s["links"]) == 10)
@@ -142,6 +147,10 @@ def trial(f, kind, folder):
                 stage["muted_workers"][0]["safety_mute"]
                 and stage["muted_workers"][0]["pid"] != victim["pid"]
             )
+            print("replacement inhibited", stage["owner_preview"])
+            assert all(r["links"][0]["owner"] == "service" for r in stage["routes"])
+            f.edit("owner-arm", expect=old["expect"], allow=(3,))
+            assert not f.wait()["muted_workers"][0]["render_permitted"]
             m["rearm"] = time.monotonic_ns()
             f.edit("owner-arm")
             m["new"] = f.wait(ready)

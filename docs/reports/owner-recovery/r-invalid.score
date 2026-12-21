@@ -1,0 +1,9 @@
+driver 17 cycles 85 incomplete 0 xruns {} journal 3811
+outstanding Counter()
+fault origin ns 703080098054302 last old link removed ms 50.039447
+driver incomplete cycles 0 fully attributed 0 late by duration 0
+target monitor silent callbacks on detached driver 15 absent on original driver 15
+first new output active ms 372.422212 rearm request ms 430.809617
+quarantine upper bound ms 74.905719
+healthy errors 0 blocks 61 of 61 transitions [(0, 'silent'), (3, 'audio'), (4, 'silent'), (16, 'audio')] header [73, 0, 17408, 92160, 2064]
+target errors 0 blocks 46 of 61 transitions [(0, 'silent'), (2, 'audio'), (3, 'silent'), (16, 'audio'), (25, 'silent'), (49, 'audio')] header [74, 0, 15360, 91136, 1924]

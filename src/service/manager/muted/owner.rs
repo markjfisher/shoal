@@ -7,6 +7,7 @@ use shoal::dsp::{Key, Value as Target};
 pub(super) struct Gate {
     pub(super) digest: String,
     pub(super) approved: Option<Vec<(Pair, Token)>>,
+    pub(super) awaiting: Option<Token>,
     pub(super) generations: HashMap<Id, u64>,
 }
 
@@ -82,6 +83,7 @@ impl Supervisor {
         self.owner = Some(Gate {
             digest: digest.into(),
             approved: None,
+            awaiting: None,
             generations: HashMap::new(),
         });
         Ok(())
@@ -260,6 +262,58 @@ impl Manager {
         gate.generations = workers;
         Ok(())
     }
+    // A registry observation can precede completion of the checked creation.
+    // This exception protects only surviving generations. It never supplies
+    // ownership, a binding, or permission to render on the replacement.
+    fn pending_replacement(
+        &self,
+        changed: &HashSet<String>,
+        approved: &[(Pair, Token)],
+        token: Token,
+    ) -> bool {
+        let Some(job) = &self.pending else {
+            return false;
+        };
+        let ([key], [leg]) = (job.keys.as_slice(), job.plan.legs.as_slice()) else {
+            return false;
+        };
+        if job.remove || leg.existing.is_some() {
+            return false;
+        }
+        let Some(i) = self.editor.base.routes.iter().position(|r| r.key == *key) else {
+            return false;
+        };
+        let route = &self.editor.base.routes[i];
+        let row = &self.rows[i];
+        let old = approved[i].0;
+        let new = leg.pair;
+        let sup = self.muted.as_ref().unwrap();
+        let replacement = |name: &str, node| {
+            changed.contains(name)
+                && sup.workers.iter().any(|(id, w)| {
+                    id.to_string() == name
+                        && w.server == self.view.generation
+                        && w.binding.as_ref().is_some_and(|b| b.node == node)
+                })
+        };
+        let source = replacement(&route.output.node, new.0.0);
+        let sink = replacement(&route.input.node, new.1.0);
+        route.paused.as_deref() == Some(REVIEW)
+            && (source || sink)
+            && (source || old.0 == new.0)
+            && (sink || old.1 == new.1)
+            && row.pair == Some(new)
+            && row.link == Some(token)
+            && row.links.len() == 1
+            && !row.feedback
+            && sup
+                .owner
+                .as_ref()
+                .unwrap()
+                .awaiting
+                .is_none_or(|t| t == token)
+    }
+
     // A failed worker cannot pass its authority to a replacement. Unrelated
     // generations retain authority only for the original physical link set.
     pub(super) fn owner_dispatch(&mut self) -> bool {
@@ -271,6 +325,7 @@ impl Manager {
         if self.owner_edges().as_ref().ok() == Some(approved) {
             return true;
         }
+        let mut awaiting = None;
         if self.live()
             && self.active
             && self.fault.is_none()
@@ -318,8 +373,30 @@ impl Manager {
                                     .as_ref()
                                     .is_some_and(|b| b.node == w.to.0 || b.node == w.from.0)
                             }))
+                        || (awaiting.is_none()
+                            && self.pending_replacement(&changed, approved, w.link.key)
+                            && {
+                                awaiting = Some(w.link.key);
+                                true
+                            })
                 })
             {
+                if gate.awaiting != awaiting {
+                    if let Some(t) = awaiting {
+                        eprintln!(
+                            "Recovery · protected wire #{} visible before service ownership · pending {} · replacement inhibited",
+                            t.id,
+                            self.pending.as_ref().unwrap().keys[0]
+                        );
+                    }
+                    self.muted
+                        .as_mut()
+                        .unwrap()
+                        .owner
+                        .as_mut()
+                        .unwrap()
+                        .awaiting = awaiting;
+                }
                 return true;
             }
         }

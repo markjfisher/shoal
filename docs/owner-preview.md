@@ -1,6 +1,6 @@
 # Archy owner candidate · private handover sheet
 
-**Hold.** [Qualification report](reports/owner-preview.md) governs use. No authorisation for desktop activation, hardware or cutover. The commands below labelled *trial* can create live routes. Keep using Carla until separately authorised. Public D5 remains failed.
+**Hold.** [Recovery qualification](reports/owner-recovery.md) governs use. No authorisation for desktop activation, hardware or cutover. The commands below labelled *trial* can create live routes. Keep using Carla until separately authorised. Public D5 remains failed.
 
 ## Local kit and checks that need no audio server
 
@@ -12,7 +12,7 @@ From the checkout root, keep `target/owner` private and backed up before cleanin
 target/owner/release/shoal --validate target/owner/release/studio.json
 ```
 
-The first command checks both executables, the approved template and the three installed plugins. Any change requires review. Local working data live in `target/owner/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. The preview allows output attenuation up to unity and mute only. No live map, plugin, input gain, bypass, connection or session edits. Keep the physical safety controls accessible throughout.
+The corrected supervisor SHA-256 is `1b5a767b6de98c821180ab967f011411e0690835c97939d4d7b97fd7bdd0bd23`. Compare with the [review manifest](reports/owner-recovery/release.txt). The older kit in `target/owner/v1` is evidence only. The first command checks both executables, the approved template and the three installed plugins. Any change requires review. Local working data live in `target/owner/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. The preview allows output attenuation up to unity and mute only. No live map, plugin, input gain, bypass, connection or session edits. Keep the physical safety controls accessible throughout.
 
 ## Before a separately authorised trial
 
@@ -45,6 +45,8 @@ scripts/owner-preview stage
 scripts/owner-preview status
 ```
 
+**During staging, keep all other audio clients quiet and the hardware independently muted.** A private start recorded an incomplete driver cycle while routing was still inhibited. Observe the device clock and xrun counters relative to baseline. Stop on any unexpected event, even if the meters subsequently look normal. A clean counter cannot guarantee continuity.
+
 Type `stage` only to authorise the reviewed muted bring-up. Verify five bound workers with safety mute, 39 satisfied single active routes, no pauses, no raw, feedback or additional contributors. External buses and the direct Discord monitor remain outside Shoal's mute. If policy suspends a required path, abort rather than forcing a driver or changing the graph to pass. Check the final bindings and plugin state again before typing `arm`.
 
 ```sh
@@ -53,7 +55,7 @@ scripts/owner-preview status
 scripts/owner-preview gui
 ```
 
-Require the same peer, all five permitted with applied controls and advancing meters. A stale decision needs fresh inspection. Closing the GUI leaves workers running. Reattach with the same GUI command. Check quiet playback at low level first, then Line, wet local Voice on both mics, chat/recording, the full mix, deliberate mute, a private call and GUI reconnect. Calibrate speech only with the owner present. Never substitute raw capture. Stop immediately on a changed profile, unexpected audio, missing control, dropout, clipping, feedback, wrong route, unexplained xrun, fault or exceeded budget. Do not re-arm through a fault during the trial.
+Require the same peer, all five permitted with applied controls and advancing meters. In `status`, verify each entry of `muted_workers` has a current binding, `render_permitted=true`, `safety_mute=false`, equal requested and applied sequences, no fault and advancing native sample counts. The global `owner_preview.armed` flag alone is insufficient. Healthy workers can retain their authority when another is quarantined. A replacement has no render authority until its own links are confirmed and explicitly reviewed. The first hardware trial ends on any such fault. Do not test crash recovery on the desktop. A stale decision needs fresh inspection. Closing the GUI leaves workers running. Reattach with the same GUI command. Check quiet playback at low level first, then Line, wet local Voice on both mics, chat/recording, the full mix, deliberate mute, a private call and GUI reconnect. Calibrate speech only with the owner present. Never substitute raw capture. Stop immediately on a changed profile, unexpected audio, missing control, dropout, clipping, feedback, wrong route, unexplained xrun, fault or exceeded budget. Do not re-arm through a fault during the trial.
 
 ## Mandatory rollback even on success
 
@@ -61,7 +63,7 @@ Require the same peer, all five permitted with applied controls and advancing me
    ```sh
    scripts/owner-preview stop
    ```
-   For an unresponsive service use the recorded numeric **supervisor** PID, never the server PID. The helper checks UID, executable, command and socket, then signals only the pinned process via pidfd. Worker parent-death handling is a backstop. Check for survivors.
+   A stale review does not confirm shutdown. Keep hardware muted, inspect status and obtain a fresh stop review once retirement is visible. For an unresponsive service or unavailable review use the recorded numeric **supervisor** PID, never the server PID. The helper checks UID, executable, command and socket, then signals only the pinned process via pidfd. Worker parent-death handling is a backstop. Check for survivors.
    ```sh
    scripts/owner-preview emergency SUPERVISOR_PID
    ```

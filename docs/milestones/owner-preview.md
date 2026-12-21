@@ -1,6 +1,6 @@
 # Owner preview · one studio, one reversible migration
 
-**Approved for private work · 21 December 2026.** [Candidate report](../reports/owner-preview.md) · [Handover sheet](../owner-preview.md). Bring forward the deployment, session, baseline and rollback work from [M8](../M8-replacement.md). Deliver one pinned Arch build and one owner-approved studio for routine use on Hyprland, with Shoal replacing Carla processing and qpwgraph patching. **No hardware trial or cutover is authorised.** Approval permits private implementation and verification only.
+**Approved for private work · 21 December 2026.** [Recovery qualification](../reports/owner-recovery.md) · [Original candidate](../reports/owner-preview.md) · [Handover sheet](../owner-preview.md). Bring forward the deployment, session, baseline and rollback work from [M8](../M8-replacement.md). Deliver one pinned Arch build and one owner-approved studio for routine use on Hyprland, with Shoal replacing Carla processing and qpwgraph patching. **No hardware trial or cutover is authorised.** Approval permits private implementation and verification only.
 
 Keep three separate decisions in the release record.
 

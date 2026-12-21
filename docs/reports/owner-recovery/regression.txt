@@ -1,0 +1,8 @@
+Rejected missing obligation snapshot
+Rejected early authority
+Rejected changed peer generation
+Rejected lost applied state
+Rejected replaced surviving link
+Rejected external replacement
+Rejected missing peer cycle
+Rejected missing first restoration cycle

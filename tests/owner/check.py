@@ -64,6 +64,7 @@ class Preview(Fixture):
             missing or not s["studio"]["faults"]
         ), s["studio"]["faults"]
         assert not s["private_diagnostic"]
+        print("supervisor", self.p.pid, self.base[0], flush=True)
         print("loaded", sha, len(s["routes"]))
 
     def stage(self):

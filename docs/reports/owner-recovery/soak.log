@@ -1,0 +1,70 @@
+supervisor 2786920 ~/dev/rust/shoal/target/owner/release/shoal
+loaded 5cb8ba58d77e00f9f4f051579476a4f1a0ec5e132c78d3de4872fc3de50beb1a 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+edits [['trim', -12, 158720], ['mute', True, 165888], ['mute', False, 169984], ['trim', -7.58446, 178176]]
+application joined and left
+GUI window 2787490 killed
+GUI window 2787548 killed
+blocks 47
+blocks 517
+blocks 986
+blocks 1457
+blocks 1927
+blocks 2396
+blocks 2867
+blocks 3336
+blocks 3806
+blocks 4275
+blocks 4744
+blocks 5213
+blocks 5682
+blocks 6153
+blocks 6621
+blocks 7090
+blocks 7561
+blocks 8030
+blocks 8499
+blocks 8969
+blocks 9438
+blocks 9908
+blocks 10376
+blocks 10845
+blocks 11314
+blocks 11783
+blocks 12252
+blocks 12721
+blocks 13190
+blocks 13659
+blocks 14128
+blocks 14597
+blocks 15066
+blocks 15535
+blocks 16004
+blocks 16474
+blocks 16943
+blocks 17413
+blocks 17884
+blocks 18354
+blocks 18825
+blocks 19295
+blocks 19766
+blocks 20235
+blocks 20705
+blocks 21176
+blocks 21645
+blocks 22114
+blocks 22583
+blocks 23051
+blocks 23522
+blocks 23992
+blocks 24462
+blocks 24933
+blocks 25403
+blocks 25874
+blocks 26344
+blocks 26815
+blocks 27285
+blocks 27755
+(28139, 0, 146432, 28960768, 479516) (28189, 0, 149504, 29015040, 506746) incomplete 0 {14: 0, 17: 0, 24: 0, 29: 0, 34: 0, 39: 0, 44: 0, 49: 0, 54: 0, 59: 0, 64: 0, 69: 0, 74: 0, 79: 0, 84: 0, 89: 0, 94: 0, 99: 0, 104: 0, 109: 0, 114: 0, 119: 0, 126: 0, 135: 0, 140: 0, 144: 0, 149: 0, 154: 0, 200: 0, 216: 0}
+source (703140448697779, 703140448665909, 146432, 1024, 0, 1, 17, 1, 48000, 0, 0, 4157) (703740726012994, 703740725989863, 28959744, 1024, 0, 32767, 17, 1, 48000, 0, 0, 31569) {'capture'}
+receiver (703140512941369, 703140512665908, 149504, 1024, 255, 0, 17, 1, 48000, 0, 0, 3978) (703741858094186, 703741856656512, 29014016, 1024, 16383, 0, 17, 1, 48000, 0, 0, 4238) {'capture'}

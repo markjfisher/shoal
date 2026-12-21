@@ -1,5 +1,7 @@
 # Archy · private owner candidate · 21 December 2026
 
+See the [subsequent recovery correction and current verdict](owner-recovery.md). Original local release and soak data are preserved in `target/owner/v1`.
+
 **Private qualification failed during explicit worker recovery. Keep Carla active. No hardware trial.**
 
 [Approved scorecard](../milestones/owner-preview.md) · [Kit, trial commands, baseline and rollback](../owner-preview.md). No desktop playback, link edits, hardware tests, cutover, upstream polling or changes to public acceptance. Existing synchronous processing and independent rack workers retained.

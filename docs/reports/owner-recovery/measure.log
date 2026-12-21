@@ -1,0 +1,18 @@
+Speech peak correlation 0.995492 at 3008 samples 62.667 ms
+observed ages ms min median p99 max [12.204, 40.6383, 69.9946, 70.9029]
+consecutive polls with at least one repeated counter 3
+cpu 360.0148061600048 5.144232871291683
+RSS MiB [62.6914, 62.6914, 62.6914, 62.6914]
+control driver full graph ms [0.0237, 0.0985, 0.3012, 0.3333]
+supervised driver full graph ms [0.0947, 0.4052, 0.8496, 21.3511]
+Voice peak render ns 767874 age at last receiver ms 1002.929612
+Line peak render ns 48701 age at last receiver ms 1002.929612
+Master peak render ns 43692 age at last receiver ms 1002.929612
+Chat mic peak render ns 41728 age at last receiver ms 1002.929612
+Recording peak render ns 93875 age at last receiver ms 1002.929612
+soak driver full graph ms [0.0946, 0.4822, 0.8731, 3.2474]
+Voice peak render ns 2000155 age at last receiver ms 1174.770989
+Line peak render ns 1831250 age at last receiver ms 1174.770989
+Master peak render ns 187300 age at last receiver ms 1174.770989
+Chat mic peak render ns 1012881 age at last receiver ms 1174.770989
+Recording peak render ns 771661 age at last receiver ms 1174.770989

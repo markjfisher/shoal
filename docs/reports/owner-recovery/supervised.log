@@ -1,0 +1,17 @@
+supervisor 2785506 ~/dev/rust/shoal/target/owner/release/shoal
+loaded f80faafc34a7e932301a81ef27977ba0729fc71462b2ff005cbf7d3317c6e8b8 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+(141, 0, 72704, 217088, 56836) (185, 0, 74752, 264192, 4879) incomplete 1 {14: 0, 17: 0, 24: 0, 29: 0, 34: 0, 39: 0, 44: 0, 49: 0, 54: 0, 59: 0, 64: 0, 69: 0, 74: 0, 79: 0, 84: 0, 89: 0, 94: 0, 99: 0, 104: 0, 109: 0, 114: 0, 119: 0, 126: 0, 135: 0, 139: 0, 144: 0, 149: 0, 154: 0, 199: 0, 216: 0}
+source (703121706560171, 703121706531978, 72704, 1024, 0, 7, 17, 1, 48000, 0, 0, 5500) (703124693220681, 703124693198598, 216064, 1024, 0, 32767, 17, 1, 48000, 0, 0, 28282) {'capture'}
+receiver (703121749384897, 703121749198644, 74752, 1024, 7, 0, 17, 1, 48000, 0, 0, 3216) (703125674794877, 703125674531916, 263168, 1024, 16383, 0, 17, 1, 48000, 0, 0, 4549) {'capture'}
+first non-silent stimulus ordinal 10
+wet peak 0.814331591129303
+bad [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] peak [0, 0, 0, 0, 1.1920928955078125e-07, 1.1920928955078125e-07, 1.1920928955078125e-07, 1.1920928955078125e-07, 3.725290298461914e-09, 3.725290298461914e-09, 0, 0, 3.725290298461914e-09, 3.725290298461914e-09] first [None, None, None, None, None, None, None, None, None, None, None, None, None, None]
+Traceback (most recent call last):
+  File "~/dev/rust/shoal/tests/owner/score.py", line 101, in <module>
+    score(out / sys.argv[1], sys.argv[1] == "control")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "~/dev/rust/shoal/tests/owner/score.py", line 97, in score
+    assert not any(e[0] == "I" for e in m["server"]) and not any(m["xruns"].values())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

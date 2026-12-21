@@ -7,7 +7,7 @@ from studio import out
 
 pid = int(sys.argv[1])
 proc = Path("/proc") / str(pid)
-assert (proc / "exe").resolve() == out / "shoal"
+assert (proc / "exe").resolve() == out / "release" / "shoal"
 env = dict(
     x.split("=", 1) for x in (proc / "environ").read_text().split("\0") if "=" in x
 )
@@ -23,7 +23,7 @@ def status():
     data = json.loads(
         sp.check_output(
             [
-                out / "shoal",
+                out / "release" / "shoal",
                 "--remote",
                 root / "shoal-m0",
                 "--session",
@@ -52,7 +52,7 @@ with ExitStack() as stack:
         gui = stack.enter_context(
             sp.Popen(
                 [
-                    out / "shoal",
+                    out / "release" / "shoal",
                     "--remote",
                     root / "shoal-m0",
                     "--gui",

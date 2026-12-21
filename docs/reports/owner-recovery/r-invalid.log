@@ -1,0 +1,7 @@
+supervisor 2779799 ~/dev/rust/shoal/target/owner/release/shoal
+loaded 2d7c3428ccb4cb931aeb193b25f591b9d5e73c9fa07effeae7d77192b708978d 4
+staged 6 [('Voice', 'bound'), ('Line', 'bound')]
+incident [('quarantined', 'Private diagnostic · renderer or plugin fault · exit status: 27'), ('bound', None)]
+Recovery · protected wire #133 visible before service ownership · pending leg-0 · replacement inhibited
+Recovery · protected wire #138 visible before service ownership · pending leg-1 · replacement inhibited
+replacement inhibited {'armed': True, 'digest': '2d7c3428ccb4cb931aeb193b25f591b9d5e73c9fa07effeae7d77192b708978d'}

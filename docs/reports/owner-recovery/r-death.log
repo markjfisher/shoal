@@ -1,0 +1,13 @@
+supervisor 2781745 ~/dev/rust/shoal/target/owner/release/shoal
+loaded 40363887c529b031d3f865f0e7d61735a0d9f2d89c13b420db51bf8c4685fa2e 4
+staged 6 [('Voice', 'bound'), ('Line', 'bound')]
+incident [('quarantined', 'Private diagnostic · worker lost · signal: 9 (SIGKILL)'), ('bound', None)]
+Recovery · protected wire #133 visible before service ownership · pending leg-0 · replacement inhibited
+Recovery · protected wire #138 visible before service ownership · pending leg-1 · replacement inhibited
+replacement inhibited {'armed': True, 'digest': '40363887c529b031d3f865f0e7d61735a0d9f2d89c13b420db51bf8c4685fa2e'}
+driver 17 cycles 83 incomplete 0 xruns {} journal 3731
+outstanding Counter()
+misses []
+quarantine upper bound ms 5.543922
+healthy errors 0 blocks 58 of 58 transitions [(0, 'silent'), (3, 'audio'), (4, 'silent'), (16, 'audio')] header [71, 0, 17408, 90112, 2876]
+target errors 0 blocks 44 of 58 transitions [(0, 'silent'), (2, 'audio'), (3, 'silent'), (16, 'audio'), (25, 'silent'), (45, 'audio')] header [72, 0, 15360, 89088, 2204]

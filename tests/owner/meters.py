@@ -6,7 +6,7 @@ from studio import out
 
 pid = int(sys.argv[1])
 proc = Path("/proc") / str(pid)
-assert (proc / "exe").resolve() == out / "shoal"
+assert (proc / "exe").resolve() == out / "release" / "shoal"
 env = dict(
     x.split("=", 1) for x in (proc / "environ").read_text().split("\0") if "=" in x
 )
@@ -20,7 +20,7 @@ for _ in range(100):
     data = json.loads(
         subprocess.check_output(
             [
-                out / "shoal",
+                out / "release" / "shoal",
                 "--remote",
                 root / "shoal-m0",
                 "--session",

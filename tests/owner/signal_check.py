@@ -197,7 +197,7 @@ def exercise(f, folder):
         )
         for i in range(2):
             gui = f.start(
-                out / "shoal",
+                f.base[0],
                 "--remote",
                 f.socket,
                 "--gui",

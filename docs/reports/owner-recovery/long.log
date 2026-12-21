@@ -1,0 +1,23 @@
+channel 0 max error 0 peak 0.918207765
+channel 1 max error 0 peak 0.918207765
+channel 2 max error 0 peak 0.918207765
+channel 3 max error 0 peak 0.918207765
+channel 4 max error 2.384185791e-07 peak 0.878077447
+channel 5 max error 2.980232239e-07 peak 0.878077447
+channel 6 max error 2.384185791e-07 peak 0.878077447
+channel 7 max error 2.980232239e-07 peak 0.878077447
+channel 8 max error 3.725290298e-09 peak 0.0419359468
+channel 9 max error 3.725290298e-09 peak 0.0419340394
+channel 10 max error 0 peak 0.03125
+channel 11 max error 0 peak 0.03125
+channel 12 max error 3.725290298e-09 peak 0.0384226963
+channel 13 max error 3.725290298e-09 peak 0.0384226963
+wrong 0 of 403200000
+driver completion misses 0 []
+source callback ns 20869 35867 40736 479345
+receiver callback ns 3076 4178 5160 506395
+Voice 2000155 {'applied_at': 152576, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 1024, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 703740683323197, 'position': 28957696, 'stream': 0}, 'mixer': 1, 'queued': 3, 'samples': 28957696, 'schedule': 1, 'sequence': 5, 'wakes': 0, 'xruns': 0}
+Line 1831250 {'applied_at': 146432, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 7168, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 703740683323197, 'position': 28957696, 'stream': 0}, 'mixer': 1, 'queued': 3, 'samples': 28951552, 'schedule': 1, 'sequence': 6, 'wakes': 0, 'xruns': 0}
+Master 187300 {'applied_at': 160768, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 17408, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 703740683323197, 'position': 28957696, 'stream': 0}, 'mixer': 5, 'queued': 3, 'samples': 28941312, 'schedule': 1, 'sequence': 10, 'wakes': 0, 'xruns': 0}
+Chat mic 1012881 {'applied_at': 132096, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 21504, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 703740683323197, 'position': 28957696, 'stream': 0}, 'mixer': 1, 'queued': 3, 'samples': 28937216, 'schedule': 1, 'sequence': 6, 'wakes': 0, 'xruns': 0}
+Recording 771661 {'applied_at': 129024, 'changes': 0, 'discontinuities': 0, 'drops': 0, 'first': 24576, 'first_event': None, 'interval': 1, 'jumps': 0, 'last': {'driver': 17, 'duration': 1024, 'flags': 0, 'nsec': 703740683323197, 'position': 28957696, 'stream': 0}, 'mixer': 1, 'queued': 3, 'samples': 28934144, 'schedule': 1, 'sequence': 6, 'wakes': 0, 'xruns': 0}
