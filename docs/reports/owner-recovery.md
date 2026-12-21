@@ -1,5 +1,7 @@
 # Owner preview · recovery correction · 21 December 2026
 
+**Subsequent decision.** The owner accepted the fully inhibited setup exception and authorised a supervised trial of the recovery pin. Stage 2 uncovered a microphone level mismatch. See the [Voice revision](owner-voice.md) before proceeding. Original verdicts below are unchanged.
+
 **Private verdict — held for owner review.** Recovery and the ten-minute studio run passed. A separate short studio run missed one shared driver completion during inhibited setup. The strict startup assertion remains failed. Keep Carla active. No desktop authorisation.
 
 [Approved private contract](../milestones/owner-preview.md) · [Synchronous scoring](../milestones/D5-synchronous.md) · [Studio and previous verdict](owner-preview.md) · [Trial runbook](../owner-preview.md)

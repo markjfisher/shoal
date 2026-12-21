@@ -5,6 +5,9 @@ import hashlib, json, os, signal, socket, struct, subprocess, sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1] / "target/owner"
+if sys.argv[1:2] == ["--voice"]:
+    root = root / "voice"
+    del sys.argv[1]
 release = root / "release"
 exe = release / "shoal"
 remote = Path(f"/run/user/{os.getuid()}/pipewire-0")
@@ -51,7 +54,7 @@ def run():
         "stop",
     ):
         raise SystemExit(
-            "start | inspect | status | stage | arm | gui | stop | emergency PID"
+            "[--voice] start | inspect | status | stage | arm | gui | stop | emergency PID"
         )
     op = args[0]
     os.environ.update(

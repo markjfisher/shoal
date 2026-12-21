@@ -1,0 +1,6 @@
+input peak -inf RMS -inf, candidate peak -inf RMS -inf, saved model RMS -inf, limiter reports 66 frames
+input peak -27.093 RMS -46.657, candidate peak -4.788 RMS -24.729, saved model RMS -23.450, limiter reports 66 frames
+input peak -21.000 RMS -40.564, candidate peak -3.031 RMS -19.160, saved model RMS -17.357, limiter reports 66 frames
+input peak -12.000 RMS -31.564, candidate peak -3.019 RMS -17.429, saved model RMS -8.346, limiter reports 66 frames
+input peak 0.000 RMS -19.564, candidate peak -3.008 RMS -17.276, saved model RMS 3.672, limiter reports 66 frames
+input peak -inf RMS -inf, candidate peak -281.107 RMS -308.430, saved model RMS -291.631, limiter reports 66 frames

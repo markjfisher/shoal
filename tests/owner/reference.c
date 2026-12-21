@@ -21,6 +21,19 @@ int main(int argc, char **argv) {
     comp->ports[i + 5][0] = params[i];
   limit->ports[0][0] = -3.1034484f;
   limit->ports[1][0] = -1.1293436f;
+#ifdef VOICE_GAIN
+  static Unit front, mic;
+  load(&front, "/usr/lib/ladspa/amp.so", "amp_mono", 1, 2);
+  load(&mic, argv[3], "ldmx_mono", 4, 5);
+  front.ports[0][0] = pow(10., 0.6);
+  mic.ports[0][0] = -13;
+  mic.ports[1][0] = -3;
+  mic.ports[2][0] = 1;
+  if (front.d->activate)
+    front.d->activate(front.h);
+  if (mic.d->activate)
+    mic.d->activate(mic.h);
+#endif
   float line = pow(10., atof(argv[4]) / 20.),
         master = pow(10., atof(argv[5]) / 20.),
         reduce = pow(10., atof(argv[6]) / 20.);
@@ -31,11 +44,23 @@ int main(int argc, char **argv) {
   for (int block = first;; block++) {
     if (block >= start && !fread(current, sizeof current, 1, stdin))
       break;
-    memcpy(rn->ports[0], previous[0], sizeof previous[0]);
+    float *input = previous[0];
+#ifdef VOICE_GAIN
+    memcpy(front.ports[1], input, sizeof previous[0]);
+    front.d->run(front.h, N);
+    input = front.ports[2];
+#endif
+    memcpy(rn->ports[0], input, sizeof previous[0]);
     rn->d->run(rn->h, N);
+    float *output = rn->ports[1];
+#ifdef VOICE_GAIN
+    memcpy(mic.ports[4], output, sizeof previous[0]);
+    mic.d->run(mic.h, N);
+    output = mic.ports[5];
+#endif
     for (int side = 0; side < 2; side++) {
       for (int j = 0; j < N; j++) {
-        float wet = rn->ports[1][j],
+        float wet = output[j],
               game = current[3 + side][j] + previous[1 + side][j] * line;
         float chat = current[9 + side][j];
         float mix = game;
@@ -62,6 +87,14 @@ int main(int argc, char **argv) {
       assert(fwrite(expected, sizeof expected, 1, stdout) == 1);
     memcpy(previous, current, sizeof previous);
   }
+#ifdef VOICE_GAIN
+  if (front.d->deactivate)
+    front.d->deactivate(front.h);
+  if (mic.d->deactivate)
+    mic.d->deactivate(mic.h);
+  front.d->cleanup(front.h);
+  mic.d->cleanup(mic.h);
+#endif
   for (int i = 0; i < 3; i++) {
     if (units[i].d->deactivate)
       units[i].d->deactivate(units[i].h);

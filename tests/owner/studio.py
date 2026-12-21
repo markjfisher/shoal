@@ -5,6 +5,9 @@ from xml.etree import ElementTree as ET
 from pathlib import Path
 
 out = Path("target/owner").resolve()
+voice_profile = os.environ.get("SHOAL_OWNER_VOICE") == "1"
+if voice_profile:
+    out = out / "voice"
 home = Path.home()
 buses = "games music desktop discord slack chrome".split()
 sides = ("FL", "FR")
@@ -191,16 +194,22 @@ def studio(private, trims):
     def ep(k, role, ch):
         return dict(node=k, port=role + "_" + ch, channel=ch, media="audio")
 
-    mic, wet = rack(
-        "Voice",
-        plugins=[
-            (
-                home / "audio/plugins/ladspa/librnnoise_ladspa.so",
-                "Noise Suppressor for Voice (Mono)",
-                {2: 80, 3: 302, 4: 0},
-            )
-        ],
-    )
+    voice_plugins = [
+        (
+            home / "audio/plugins/ladspa/librnnoise_ladspa.so",
+            "Noise Suppressor for Voice (Mono)",
+            {2: 80, 3: 302, 4: 0},
+        )
+    ]
+    if voice_profile:
+        # Apply gain before the limiter. Keep both wet output trims at unity.
+        voice_plugins.insert(
+            0, ("/usr/lib/ladspa/amp.so", "Mono Amplifier", {0: 10 ** (12 / 20)})
+        )
+        voice_plugins.append(
+            ("/usr/lib/ladspa/la_LoudMax64.so", "LoudMax Mono", {0: -13, 1: -3, 2: 1})
+        )
+    mic, wet = rack("Voice", plugins=voice_plugins)
     line, game = rack("Line", trims[0])
     master, main = rack("Master", trims[1])
     reduce, quiet = rack("Chat mic", trims[2])
