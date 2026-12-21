@@ -2,6 +2,9 @@
 // M0 server socket and a bounded file in its disposable runtime.
 #define _GNU_SOURCE
 #include <assert.h>
+#ifdef MONITOR_LATENCY_TEST
+#include <spa/param/latency-utils.h>
+#endif
 #include <fcntl.h>
 #include <pipewire/filter.h>
 #include <pipewire/pipewire.h>
@@ -176,6 +179,18 @@ int main(int argc, char **argv) {
                           key, NULL),
         NULL, 0);
     assert(ports[i]);
+#ifdef MONITOR_LATENCY_TEST
+    // Sentinel declarations only. Neither side delays or shifts the audio.
+    if (identity && getenv("SHOAL_LATENCY_MARKERS")) {
+      uint8_t mem[512];
+      struct spa_pod_builder b = SPA_POD_BUILDER_INIT(mem, sizeof mem);
+      struct spa_latency_info latency = SPA_LATENCY_INFO(
+          source ? SPA_DIRECTION_OUTPUT : SPA_DIRECTION_INPUT);
+      latency.min_rate = latency.max_rate = source ? 37 : 19;
+      const struct spa_pod *param = spa_latency_build(&b, SPA_PARAM_Latency, &latency);
+      assert(param && pw_filter_update_params(f, ports[i], &param, 1) >= 0);
+    }
+#endif
   }
   assert(!pw_filter_connect(f, PW_FILTER_FLAG_RT_PROCESS, NULL, 0));
   pw_main_loop_run(loop);

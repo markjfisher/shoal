@@ -1,0 +1,956 @@
+{
+  "both": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": true,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "both-tags": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": true,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "omitted": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": false,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "omitted-tags": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": false,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "passthrough": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": false,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "passthrough-tags": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": false,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "volumes": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": true,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  },
+  "volumes-tags": {
+    "verdict": "failed",
+    "failures": [
+      "receiver PCM"
+    ],
+    "blocked": [
+      "ambiguous activation"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "receiver": {
+        "samples": 143360,
+        "bad": 143360,
+        "first": [
+          0,
+          0.0,
+          0.62548828125
+        ],
+        "max_error": 0.9967310428619385
+      }
+    },
+    "channel_volumes": true,
+    "channel_gains": [
+      1.0,
+      1.0
+    ],
+    "process_latency": [],
+    "driver": [
+      "probe_mic"
+    ],
+    "latency": {
+      "probe_mic:input_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "probe_mic:capture_FL": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "generator:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 37,
+          "maxRate": 37,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ],
+      "receiver:lane-0": [
+        {
+          "direction": "Input",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 19,
+          "maxRate": 19,
+          "minNs": 0,
+          "maxNs": 0
+        },
+        {
+          "direction": "Output",
+          "minQuantum": 0.0,
+          "maxQuantum": 0.0,
+          "minRate": 0,
+          "maxRate": 0,
+          "minNs": 0,
+          "maxNs": 0
+        }
+      ]
+    },
+    "first": 1,
+    "first_zero": true,
+    "rest_previous": true
+  }
+}
