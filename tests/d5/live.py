@@ -12,8 +12,8 @@ from lab import Lab, REMOTE
 
 
 class Live(Fixture):
-    def __init__(self, stack, n, voice):
-        lab = Lab(stack, n)
+    def __init__(self, stack, n, voice, *, audit_cycles=False):
+        lab = Lab(stack, n, audit_cycles=audit_cycles)
         self.__dict__.update(vars(lab))
         self.socket = self.root / REMOTE
         self.session = self.root / "data/shoal/sessions/studio.json"

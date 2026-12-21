@@ -1,0 +1,115 @@
+   Compiling shoal v0.1.0 (/home/markf/dev/rust/shoal)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.95s
+     Running unittests src/lib.rs (target/debug/deps/shoal-47bddff92fc345ab)
+
+running 1 test
+test dsp::compile::ownership::destruction_thread_and_final_sample ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/shoal-884cc7b1cb53fda3)
+
+running 40 tests
+test model::tests::child_before_parent_and_missing_channel ... ok
+test model::tests::link_requires_both_ports_with_matching_parents_and_directions ... ok
+test model::tests::generation_invalidates_callbacks_even_with_identical_ids_and_binding_order ... ok
+test model::tests::duplicate_info_and_identical_names ... ok
+test feed::tests::paused_consumer_gets_one_wake_and_only_the_latest_status ... ok
+test model::tests::remove_while_binding_then_reuse_id ... ok
+test model::tests::unknown_format_is_not_assumed_audio ... ok
+test observe::tests::denied_bind_fails_before_publication ... ok
+test gui::managed::tests::attachment_requires_a_complete_live_projection ... ok
+test observe::tests::malformed_optional_values_are_unknown ... ok
+test observe::tests::missing_sync_has_a_deadline ... ok
+test observe::tests::state_and_property_changes_are_independent ... ok
+test patch::worker::tests::automatic_pairing_requires_matching_unambiguous_audio_metadata ... ok
+test patch::worker::tests::busy_until_ack_and_late_observation_never_retries ... ok
+test patch::worker::tests::reject_direction_midi_unknown_permissions_self_monitor_cycle_and_replacement ... ok
+test patch::worker::tests::failed_compensation_keeps_residual_visible_until_observed_absent ... ok
+test service::ipc::tests::uid_gate ... ok
+test patch::worker::tests::stereo_needs_exact_unique_channels ... ok
+test patch::worker::tests::partial_removal_reports_remaining_leg_and_never_recreates ... ok
+test patch::worker::tests::stale_is_refused_but_fan_in_dispatches_without_confirmation ... ok
+test patch::worker::tests::arbitrary_batch_revalidates_ownership_and_stops_on_timeout_or_lost_authority ... ok
+test session::tests::camera_across_viewports_and_bookmark_edits_without_live_nodes ... ok
+test session::racks::tests::possible_dry_path_and_external_return ... ok
+test workspace::tests::marquee_visible_segments_order_and_identity ... ok
+test workspace::tests::replacement_does_not_inherit_selection_drag_or_history ... ok
+test session::tests::hardware_profile_remap_preserves_routing_and_missing_positions ... ok
+test session::tests::order_collisions_port_evidence_and_reused_ids ... ok
+test session::tests::planned_rack_does_not_hide_ambiguous_or_missing_peer ... ok
+test workspace::tests::adjacent_rows_have_separate_targets_and_disable_at_low_zoom ... ok
+test session::racks::tests::stopped_boundary_and_route_guards ... ok
+test workspace::tests::alignment_distribution_mixed_history_and_stale_group ... ok
+test session::store::tests::injected_save_failures_leave_complete_revisions ... ok
+test session::racks::tests::aggregate_resources ... ok
+test session::store::tests::explicit_upgrade_failure_boundaries ... ok
+test gui::canvas::tests::selection_snapshot_survives_additions_but_never_retargets_reused_ids ... ok
+test session::store::tests::roundtrip_lock_revision_route_guard_and_corruption ... ok
+test session::store::tests::v2_layout_roundtrip_preserves_rack_state ... ok
+test gui::canvas::tests::reused_node_and_reordered_ports_do_not_retarget_wires ... ok
+test session::tests::bounded_schema_and_reference_validation ... ok
+test session::racks::tests::dense_plans_are_charged_before_publication ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running unittests src/ladspa/main.rs (target/debug/deps/shoal_ladspa-efc4f73f8a1d9cb6)
+
+running 5 tests
+test native::irregular_handover ... ignored, requires tests/d5/prepare.py and the M5 plugin fixtures
+test native::native_pcm ... ignored, requires tests/d5/prepare.py and the M5 plugin fixtures
+test offline_blocks ... ignored, requires the real LADSPA SDK amplifier
+test native::timing::tests::clock_observation_is_independent_of_render_progress ... ok
+test native::timing::archived_handoffs_and_direct_controls ... ok
+
+test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/control.rs (target/debug/deps/control-8a0a6911bca7120f)
+
+running 5 tests
+test identity_metadata_and_validation ... ok
+test reject_before_publication ... ok
+test fault_latch_and_buffer_extents ... ok
+test saturation_and_explicit_commit ... ok
+test concurrent_feedback_tracks_rendered_sequence ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/network.rs (target/debug/deps/network-67017f2a97804b40)
+
+running 7 tests
+test boundary_remap_is_checked_and_atomic ... ok
+test explicit_silence_swaps_and_cancel ... ok
+test invalid_and_nested_feedback ... ok
+test fan_in_and_partial_sum ... ok
+test expanded_limits ... ok
+test blend_roundtrips_and_copies ... ok
+test shared_producer_and_plane_ceiling ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/realtime.rs (target/debug/deps/realtime-6a0aaa667400d733)
+
+running 1 test
+test allocation_audit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/signals.rs (target/debug/deps/signals-cdf6c96abda4c8ac)
+
+running 7 tests
+test isolate_fault_and_silent_default ... ok
+test bypass_skips_trim_but_never_mute_or_safety ... ok
+test ramp_retarget_and_matrix ... ok
+test detect_channel_swap_lost_block_and_offset ... ok
+test metering_and_invalid_values ... ok
+test serial_parallel ... ok
+test partition_and_signal_oracle ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+
+   Doc-tests shoal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

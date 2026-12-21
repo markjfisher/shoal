@@ -1,5 +1,6 @@
 //! Private diagnostic only. The PipeWire data thread has exclusive access to
 //! Audio from publication to filter destruction. Control owns all destructors.
+mod timing;
 use super::*;
 use rtrb::{Consumer, Producer, RingBuffer};
 use shoal::plugins::diagnostic::{Channel, Request};
@@ -11,6 +12,7 @@ use std::{
         atomic::{AtomicU64, Ordering::*},
     },
 };
+use timing::{Cycle, Progress};
 
 unsafe extern "C" {
     fn d5_worker(argc: i32, argv: *mut *mut c_char, handles: *mut std::ffi::c_void) -> i32;
@@ -65,16 +67,10 @@ struct Block {
 #[derive(Default)]
 struct Stats {
     requested: AtomicU64,
-    rendered: AtomicU64,
-    applied_at: AtomicU64,
-    until: AtomicU64,
-    first: AtomicU64,
-    samples: AtomicU64,
+    dropped: AtomicU64,
     max_ns: AtomicU64,
     late: AtomicU64,
     foreign: AtomicU64,
-    mixer: AtomicU64,
-    schedule: AtomicU64,
     inputs: AtomicU64,
     outputs: AtomicU64,
 }
@@ -92,8 +88,8 @@ struct Audio {
     raw: Vec<Vec<f32>>,
     lanes: Vec<Vec<f32>>,
     outs: Vec<Vec<f32>>,
-    position: Option<u64>,
-    clock: Option<u32>,
+    progress: Progress,
+    reports: Producer<Progress>,
     stats: Arc<Stats>,
 }
 struct Owner {
@@ -104,6 +100,8 @@ struct Owner {
     stats: Arc<Stats>,
     target: u64,
     mixer: bool,
+    reports: Consumer<Progress>,
+    latest: Progress,
     applied: u64,
     applied_at: Option<u64>,
 }
@@ -119,6 +117,7 @@ impl Owner {
             sequence: r.sequence,
         };
         let raw = vec![vec![0.; MAX_FRAMES]; e.plan.inputs.len()];
+        let (reports, reader) = RingBuffer::new(128);
         let a = Audio {
             renderer: e.renderer,
             units: e.units,
@@ -128,8 +127,8 @@ impl Owner {
             lanes: raw.clone(),
             raw,
             outs: vec![vec![0.; MAX_FRAMES]; e.plan.outputs.len()],
-            position: None,
-            clock: None,
+            progress: Progress::default(),
+            reports,
             stats: stats.clone(),
         };
         let o = Self {
@@ -140,6 +139,8 @@ impl Owner {
             next: tx,
             retired: collect,
             stats,
+            reports: reader,
+            latest: Progress::default(),
             applied: 0,
             applied_at: None,
         };
@@ -196,37 +197,50 @@ impl Owner {
         self.control.collect();
         while self.retired.pop().is_ok() {}
         let s = &self.stats;
-        let observed = if self.mixer { &s.mixer } else { &s.schedule };
-        let completed = s.rendered.load(Acquire);
+        for _ in 0..128 {
+            let Ok(report) = self.reports.pop() else {
+                break;
+            };
+            self.latest = report;
+        }
+        let progress = &self.latest;
+        let observed = if self.mixer {
+            progress.mixer
+        } else {
+            progress.schedule
+        };
+        let completed = progress.sequence;
         let status = self.control.status();
         if status.faulted || status.invalid_outputs != 0 {
             return Err("Renderer fault".into());
         }
-        if completed == self.request.sequence && observed.load(Acquire) == self.target {
+        if completed == self.request.sequence && observed == self.target {
             self.applied = completed;
-            self.applied_at = Some(s.applied_at.load(Acquire));
+            self.applied_at = Some(progress.applied_at);
         }
         let m = self
             .control
             .meters()
             .map(|m| json!({"window":m.window,"inputs":m.inputs,"outputs":m.outputs}));
-        Ok(
-            json!({"source":"private-native","generation":self.request.job.generation,"received":self.request.sequence,"applied":self.applied,"applied_at":self.applied_at,
-            "first":s.first.load(Acquire),"until":s.until.load(Acquire),"samples":s.samples.load(Acquire),"foreign_ns":s.foreign.load(Relaxed),
-            "peak_render_ns":s.max_ns.load(Relaxed),"late":s.late.load(Relaxed),"invalid_inputs":status.invalid_inputs,
-            "ramping":status.ramping,"meters":m,"queue_peak":status.queue_peak,"retired_peak":status.retired_peak}),
-        )
+        Ok(json!({
+            "version": 2, "source":"private-native", "rate":RATE,
+            "generation":self.request.job.generation, "received":self.request.sequence,
+            "applied":self.applied, "applied_at":self.applied_at,
+            "progress":progress, "first":progress.first, "samples":progress.samples,
+            "metadata_lost":s.dropped.load(Acquire),
+            "foreign_ns":s.foreign.load(Relaxed), "peak_render_ns":s.max_ns.load(Relaxed),
+            "late":s.late.load(Relaxed), "invalid_inputs":status.invalid_inputs,
+            "ramping":status.ramping, "meters":m,
+            "queue_peak":status.queue_peak,"retired_peak":status.retired_peak
+        }))
     }
 }
 impl Audio {
-    fn run(&mut self, b: &mut Block, at: u64, n: usize, inputs: u64, outputs: u64) -> bool {
+    fn run(&mut self, b: &mut Block, cycle: Cycle, n: usize, inputs: u64, outputs: u64) -> bool {
         let start = Instant::now();
         let s = &self.stats;
         let requested = s.requested.load(Acquire);
-        if self.position.is_some_and(|p| p != at)
-            || s.inputs.load(Acquire) & !inputs != 0
-            || s.outputs.load(Acquire) & !outputs != 0
-        {
+        if s.inputs.load(Acquire) & !inputs != 0 || s.outputs.load(Acquire) & !outputs != 0 {
             return false;
         }
         if !self.retired.is_full()
@@ -266,49 +280,38 @@ impl Audio {
         for (out, src) in b.outputs.iter_mut().zip(&self.outs) {
             out[..n].copy_from_slice(&src[..n]);
         }
-        if self.position.is_none() {
-            s.first.store(at, Release);
+        let p = &mut self.progress;
+        if requested != p.sequence || p.mixer != mixer || p.schedule != self.active.sequence {
+            p.applied_at = p.samples;
+            p.sequence = requested;
+            p.mixer = mixer;
+            p.schedule = self.active.sequence;
         }
-        let until = at + n as u64;
-        self.position = Some(until);
-        s.until.store(until, Release);
-        s.samples.fetch_add(n as u64, Relaxed);
+        p.observe(cycle);
         s.foreign.fetch_add(cost, Relaxed);
         let elapsed = start.elapsed().as_nanos() as u64;
         s.max_ns.fetch_max(elapsed, Relaxed);
         if elapsed * RATE as u64 >= n as u64 * 1_000_000_000 {
             s.late.fetch_add(1, Relaxed);
         }
-        if requested != s.rendered.load(Relaxed)
-            || s.mixer.load(Relaxed) != mixer
-            || s.schedule.load(Relaxed) != self.active.sequence
-        {
-            s.applied_at.store(at, Release);
-            s.mixer.store(mixer, Release);
-            s.schedule.store(self.active.sequence, Release);
-            s.rendered.store(requested, Release);
-        }
         true
     }
 }
+
+// Publish only after all dequeued outputs have been returned successfully.
+// This is bounded metadata, never an audio queue or proof of downstream receipt.
 #[unsafe(no_mangle)]
-extern "C" fn d5_render(
-    a: &mut Audio,
-    b: &mut Block,
-    at: u64,
-    n: u32,
-    i: u64,
-    o: u64,
-    clock: u32,
-) -> u32 {
-    if a.position.is_some_and(|p| p != at) {
-        // Positions in separate domains have unrelated origins. Both
-        // failures still stop before rendering. No automatic rebase.
-        return if a.clock.is_some_and(|id| id != clock) {
-            28
-        } else {
-            24
-        };
+extern "C" fn d5_complete(a: &mut Audio, queued: u64) {
+    a.progress.queued = queued;
+    if a.reports.push(a.progress).is_err() {
+        a.progress.drops += 1;
+        a.stats.dropped.store(a.progress.drops, Release);
+    }
+}
+#[unsafe(no_mangle)]
+extern "C" fn d5_render(a: &mut Audio, b: &mut Block, cycle: &Cycle, i: u64, o: u64) -> u32 {
+    if !(1..=MAX_FRAMES as u32).contains(&cycle.duration) {
+        return 20;
     }
     if a.stats.inputs.load(Acquire) & !i != 0 {
         return 25;
@@ -316,10 +319,9 @@ extern "C" fn d5_render(
     if a.stats.outputs.load(Acquire) & !o != 0 {
         return 26;
     }
-    if !a.run(b, at, n as usize, i, o) {
+    if !a.run(b, *cycle, cycle.duration as usize, i, o) {
         return 27;
     }
-    a.clock = Some(clock);
     0
 }
 struct Control {
@@ -426,11 +428,27 @@ fn native_pcm() {
                 }
             }
             b.inputs[0][..n].copy_from_slice(src);
+            let cycle = Cycle {
+                driver: if i == 0 { 14 } else { 74 },
+                position: if i == 0 {
+                    31_227_217_615
+                } else if i == 71 {
+                    0
+                } else {
+                    (i * n) as u64
+                },
+                duration: n as u32,
+                flags: match i {
+                    51 => 16,
+                    101 => 2,
+                    _ => 0,
+                },
+                stream: u32::from(i >= 123),
+                nsec: 0,
+            };
             let audit = stats_alloc::Region::new(ALLOC);
-            assert_eq!(
-                d5_render(&mut audio, &mut b, (i * n) as u64, n as u32, 1, 1, 14),
-                0
-            );
+            assert_eq!(d5_render(&mut audio, &mut b, &cycle, 1, 1), 0);
+            d5_complete(&mut audio, 1);
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             for k in 0..n {
                 let pos = i * n + k;
@@ -442,23 +460,114 @@ fn native_pcm() {
         assert_eq!(owner.applied, 101);
         assert_eq!(owner.applied_at, Some(149 * n as u64));
         assert!(peak <= 1e-5, "{peak}");
-        // Replay both classes of mismatch and a missing plane at the
-        // correct position. Neither check may advance the timeline.
         let at = input.len() as u64;
-        assert_eq!(d5_render(&mut audio, &mut b, 1024, n as u32, 1, 1, 74), 28);
-        assert_eq!(
-            d5_render(&mut audio, &mut b, at + n as u64, n as u32, 1, 1, 14),
-            24
-        );
-        assert_eq!(d5_render(&mut audio, &mut b, at, n as u32, 0, 1, 14), 25);
-        assert_eq!(d5_render(&mut audio, &mut b, at, n as u32, 1, 0, 14), 26);
-        assert_eq!(audio.position, Some(at));
-        assert_eq!(audio.clock, Some(14));
-        assert!(!audio.run(&mut b, input.len() as u64, n, 0, 1));
+        let bad = Cycle {
+            duration: n as u32,
+            driver: 79,
+            flags: 18,
+            ..Default::default()
+        };
+        assert_eq!(d5_render(&mut audio, &mut b, &bad, 0, 1), 25);
+        assert_eq!(d5_render(&mut audio, &mut b, &bad, 1, 0), 26);
+        assert_eq!(audio.progress.samples, at);
+        assert_eq!(audio.progress.last.driver, 74);
+        assert!(!audio.run(&mut b, bad, n, 0, 1));
+        let t = owner.feedback().unwrap();
+        for (k, v) in [
+            ("changes", 1),
+            ("discontinuities", 1),
+            ("xruns", 1),
+            ("jumps", 2),
+            ("wakes", 1),
+            ("drops", 0),
+        ] {
+            assert_eq!(t["progress"][k], v);
+        }
         eprintln!(
             "n={n} frames={} peak={peak} {}",
             input.len(),
             owner.feedback().unwrap()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires tests/d5/prepare.py and the M5 plugin fixtures"]
+fn irregular_handover() {
+    let job = std::fs::read("target/d5/job.json").unwrap();
+    let request = |sequence| Request {
+        sequence,
+        inputs: 1,
+        outputs: 1,
+        job: serde_json::from_slice(&job).unwrap(),
+    };
+    let (mut plain, mut baseline) = Owner::prepare(request(1)).unwrap();
+    let (mut changed, mut candidate) = Owner::prepare(request(1)).unwrap();
+    let addr = candidate.units.as_ptr();
+    let mut b = Block {
+        inputs: [[0.; 2048]; 64],
+        outputs: [[0.; 2048]; 64],
+    };
+    let mut at = 0u64;
+    let mut nonzero = false;
+    let mut expected = [0.; 2048];
+    for index in 0..320 {
+        let n = [31, 32, 1, 127, 256, 2048, 511, 1024][index % 8];
+        // Start a plan crossfade, then hand over during the ramp.
+        if index == 16 {
+            for owner in [&mut plain, &mut changed] {
+                let mut edit = request(2);
+                edit.job.plan.outputs[0].trim_db = -6.;
+                owner.change(edit).unwrap();
+            }
+        }
+        for (i, x) in b.inputs[0][..n].iter_mut().enumerate() {
+            *x = ((i as u64 + at) as f32 * 0.017).sin() * 0.1;
+        }
+        let raw = Cycle {
+            position: at,
+            driver: 14,
+            duration: n as u32,
+            ..Default::default()
+        };
+        let event = Cycle {
+            driver: if index < 17 { 14 } else { 74 },
+            position: if index < 17 { at } else { at + 117 },
+            flags: match index {
+                1 => 16,
+                2 => 2,
+                18 => 18,
+                _ => 0,
+            },
+            stream: u32::from(index >= 23),
+            ..raw
+        };
+        let audit = stats_alloc::Region::new(ALLOC);
+        assert_eq!(d5_render(&mut baseline, &mut b, &raw, 1, 1), 0);
+        d5_complete(&mut baseline, 1);
+        expected[..n].copy_from_slice(&b.outputs[0][..n]);
+        assert_eq!(d5_render(&mut candidate, &mut b, &event, 1, 1), 0);
+        d5_complete(&mut candidate, 1);
+        assert_eq!(audit.change(), stats_alloc::Stats::default());
+        assert_eq!(b.outputs[0][..n], expected[..n]);
+        nonzero |= expected[..n].iter().any(|v| v.abs() > 0.001);
+        assert_eq!(candidate.units.as_ptr(), addr);
+        at += n as u64;
+        plain.feedback().unwrap();
+        // Exercise metadata backpressure independently of the audio.
+        if !(32..200).contains(&index) {
+            changed.feedback().unwrap();
+        }
+    }
+    assert!(nonzero);
+    assert!(candidate.progress.drops > 0);
+    assert_eq!(changed.latest.samples, at);
+    assert_eq!(changed.applied, 2);
+    assert_eq!(changed.applied_at, plain.applied_at);
+    assert_eq!(changed.applied_at, Some(8060));
+    eprintln!(
+        "{} identical samples, applied {:?}, {} metadata drops",
+        at, changed.applied_at, candidate.progress.drops
+    );
 }

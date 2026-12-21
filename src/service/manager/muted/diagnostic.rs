@@ -51,6 +51,8 @@ impl Supervisor {
             if l.last.is_none_or(|(s, _, _)| s != stamp)
                 || l.feedback["applied"] != l.sent
                 || l.feedback["samples"] == 0
+                || l.last_block.elapsed() > CONTROL
+                || l.feedback["metadata_lost"] != l.feedback["progress"]["drops"]
                 || !w.running
             {
                 continue;
@@ -71,6 +73,7 @@ pub(super) struct Link {
     pub(super) feedback: Value,
     last: Option<(u64, u64, u64)>,
     progress: Instant,
+    last_block: Instant,
 }
 impl Link {
     pub(super) fn setup(cmd: &mut Command) -> Result<Self> {
@@ -84,6 +87,7 @@ impl Link {
             feedback: Value::Null,
             last: None,
             progress: Instant::now(),
+            last_block: Instant::now(),
         })
     }
     pub(super) fn ready(&self) -> bool {
@@ -103,7 +107,31 @@ impl Link {
                     .as_u64()
                     .is_some_and(|v| v >= self.feedback[key].as_u64().unwrap_or_default())
             };
-            if !monotone("received")
+            let progress = &msg["progress"];
+            let samples = msg["samples"].as_u64().unwrap_or_default();
+            if msg["version"] != 2
+                || msg["rate"] != RATE
+                || !monotone("metadata_lost")
+                || progress["drops"]
+                    .as_u64()
+                    .is_none_or(|d| Some(d) > msg["metadata_lost"].as_u64())
+                || progress["samples"] != msg["samples"]
+                || progress["first"] != msg["first"]
+                || (msg["samples"] == self.feedback["samples"]
+                    && *progress != self.feedback["progress"])
+                || (progress["sequence"] == msg["applied"]
+                    && msg["applied"] != 0
+                    && msg["applied_at"] != progress["applied_at"])
+                || progress["sequence"].as_u64().is_none_or(|s| {
+                    s > self.sent || s < msg["applied"].as_u64().unwrap_or_default()
+                })
+                || (msg["applied"] != 0
+                    && msg["applied_at"].as_u64().is_none_or(|at| at >= samples))
+                || (samples > 0
+                    && progress["last"]["duration"]
+                        .as_u64()
+                        .is_none_or(|n| n == 0 || n > 2048 || n > samples))
+                || !monotone("received")
                 || !monotone("applied")
                 || !monotone("samples")
                 || msg["applied"].as_u64() > msg["received"].as_u64()
@@ -113,6 +141,9 @@ impl Link {
                 || msg["applied"].as_u64().is_none_or(|s| s > self.sent)
             {
                 return Err("Unverified native feedback".into());
+            }
+            if msg["samples"] != self.feedback["samples"] {
+                self.last_block = Instant::now();
             }
             self.feedback = msg;
             self.progress = Instant::now();

@@ -9,7 +9,10 @@ struct event {
 };
 static struct event *events_log;
 static unsigned cursor;
-enum { LIMIT = 256 };
+enum { LIMIT = 1024 };
+#ifdef SHOAL_PRIVATE_D5
+static float (*pcm)[2][2048];
+#endif
 static void trace_init(const char *root) {
   int dir = open(root, O_DIRECTORY | O_RDONLY);
   char name[64];
@@ -23,6 +26,18 @@ static void trace_init(const char *root) {
     _exit(92);
   memset(events_log, 0, bytes);
   close(fd);
+#ifdef SHOAL_PRIVATE_D5
+  snprintf(name, sizeof name, "planes-%d", getpid());
+  fd = openat(dir, name, O_CREAT | O_RDWR | O_EXCL, 0600);
+  bytes = LIMIT * sizeof(*pcm);
+  if (fd < 0 || ftruncate(fd, bytes))
+    _exit(93);
+  pcm = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (pcm == MAP_FAILED)
+    _exit(94);
+  memset(pcm, 0, bytes);
+  close(fd);
+#endif
   close(dir);
 }
 static struct event *trace_begin(const struct spa_io_position *p) {

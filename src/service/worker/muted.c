@@ -68,6 +68,9 @@ static void process(void *data, struct spa_io_position *position) {
 
 #endif
 static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS,
+#ifdef SHOAL_PRIVATE_D5
+                                               .state_changed = state_changed,
+#endif
                                                .process = process};
 
 static void heartbeat(void *data, uint64_t expirations) {

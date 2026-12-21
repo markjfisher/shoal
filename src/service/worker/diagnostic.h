@@ -14,8 +14,23 @@ struct block {
   float in[64][2048], out[64][2048];
 };
 static struct block planes;
-extern unsigned d5_render(void *, struct block *, uint64_t, unsigned, uint64_t,
-                          uint64_t, unsigned);
+struct cycle {
+  uint64_t position, nsec;
+  uint32_t driver, duration, flags, stream;
+};
+_Static_assert(SPA_IO_CLOCK_FLAG_DISCONT == 16 &&
+               SPA_IO_CLOCK_FLAG_XRUN_RECOVER == 2, "SPA clock flags");
+static atomic_uint stream;
+static void state_changed(void *data, enum pw_filter_state old,
+                          enum pw_filter_state state, const char *error) {
+  (void)data;
+  (void)error;
+  if (old == PW_FILTER_STATE_STREAMING && state != old)
+    atomic_fetch_add(&stream, 1);
+}
+extern unsigned d5_render(void *, struct block *, const struct cycle *, uint64_t,
+                          uint64_t);
+extern void d5_complete(void *, uint64_t);
 
 static struct spa_data *plane(struct pw_buffer *buf, unsigned bytes,
                               bool input) {
@@ -75,7 +90,10 @@ static void process(void *data, struct spa_io_position *pos) {
   if (!ok && !error)
     error = 22;
   if (rt && ok) {
-    error = d5_render(rt, &planes, pos->clock.position, n, ins, outs, pos->clock.id);
+    const struct cycle clock = {pos->clock.position, pos->clock.nsec,
+                                pos->clock.id, n, pos->clock.flags,
+                                atomic_load(&stream)};
+    error = d5_render(rt, &planes, &clock, ins, outs);
     ok = !error;
   }
   for (unsigned i = 0; i < count[1]; ++i) {
@@ -95,7 +113,13 @@ static void process(void *data, struct spa_io_position *pos) {
     if (pw_filter_queue_buffer(ports[1][i], out[i]) < 0)
       ok = false;
   }
+  if (ok && rt)
+    d5_complete(rt, outs);
 #ifdef SHOAL_D5_TRACE
+  if (event && ok && rt) {
+    memcpy(pcm[event - events_log][0], planes.in[0], bytes);
+    memcpy(pcm[event - events_log][1], planes.out[0], bytes);
+  }
   trace_finish(event, ins, outs, ok ? 0 : error ? error : 23);
 #endif
   if (!ok) {

@@ -1,0 +1,1049 @@
+{
+  "1024-gain-direct": {
+    "verdict": "passed",
+    "failures": [],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 5.820766091346741e-11
+      },
+      "direct": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ]
+    },
+    "progress": {
+      "applied_at": 2048,
+      "changes": 0,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33059880935,
+      "first_event": null,
+      "interval": 1,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 1024,
+        "flags": 0,
+        "nsec": 688750548812500,
+        "position": 33060026343,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 146432,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 21941,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      56.105,
+      68.168,
+      77.154,
+      82.634
+    ],
+    "completed": 141,
+    "rss_kib": 22716,
+    "cpu_percent": 0.0,
+    "load": [
+      0.95703125,
+      0.87646484375,
+      0.53125
+    ]
+  },
+  "1024-gain-fanout": {
+    "verdict": "failed",
+    "failures": [
+      "incomplete driver cycle",
+      "mic PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "rack unresolved cycle coverage",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 5.820766091346741e-11
+      },
+      "direct": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "mic": {
+        "samples": 69632,
+        "bad": 69560,
+        "first": [
+          0,
+          0.0,
+          -0.3193359375
+        ],
+        "max_error": 0.31951904296875
+      },
+      "discord": {
+        "samples": 68608,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "mic": [
+        28,
+        96
+      ],
+      "discord": [
+        28,
+        95
+      ]
+    },
+    "progress": {
+      "applied_at": 2048,
+      "changes": 2,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33060886212,
+      "first_event": {
+        "at": 27648,
+        "current": {
+          "driver": 74,
+          "duration": 1024,
+          "flags": 0,
+          "nsec": 688769032954525,
+          "position": 1024,
+          "stream": 0
+        },
+        "previous": {
+          "driver": 14,
+          "duration": 1024,
+          "flags": 0,
+          "nsec": 688769017416666,
+          "position": 33060912836,
+          "stream": 0
+        }
+      },
+      "interval": 3,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 1024,
+        "flags": 0,
+        "nsec": 688771479395833,
+        "position": 33061031011,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145408,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 42419,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      },
+      "mic": {
+        "missing": [],
+        "first_zero": true,
+        "first_previous": false,
+        "rest_previous": true
+      },
+      "discord": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      61.785,
+      89.247,
+      108.773,
+      111.308
+    ],
+    "completed": 141,
+    "rss_kib": 22708,
+    "cpu_percent": 0.0,
+    "load": [
+      0.83935546875,
+      0.85302734375,
+      0.53125
+    ]
+  },
+  "1024-mixed-direct": {
+    "verdict": "passed",
+    "failures": [],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ]
+    },
+    "progress": {
+      "applied_at": 4096,
+      "changes": 0,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33060200622,
+      "first_event": null,
+      "interval": 1,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 1024,
+        "flags": 0,
+        "nsec": 688757187625000,
+        "position": 33060345006,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145408,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 1114350,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      635.497,
+      820.342,
+      967.516,
+      1157.892
+    ],
+    "completed": 141,
+    "rss_kib": 32996,
+    "cpu_percent": 3.262,
+    "load": [
+      0.88037109375,
+      0.86181640625,
+      0.5283203125
+    ]
+  },
+  "1024-mixed-fanout": {
+    "verdict": "failed",
+    "failures": [
+      "mic PCM"
+    ],
+    "blocked": [
+      "driver assignment ambiguous at transition",
+      "handover exceeds prior cycle",
+      "rack unresolved cycle coverage",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 143360,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "mic": {
+        "samples": 68608,
+        "bad": 58404,
+        "first": [
+          0,
+          0.0,
+          -0.001538702636025846
+        ],
+        "max_error": 1.0017114700749516
+      },
+      "discord": {
+        "samples": 68608,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        141
+      ],
+      "witness": [
+        1,
+        141
+      ],
+      "mic": [
+        28,
+        95
+      ],
+      "discord": [
+        28,
+        95
+      ]
+    },
+    "progress": {
+      "applied_at": 4096,
+      "changes": 2,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33061453360,
+      "first_event": {
+        "at": 27648,
+        "current": {
+          "driver": 74,
+          "duration": 1024,
+          "flags": 0,
+          "nsec": 688780846507588,
+          "position": 1024,
+          "stream": 0
+        },
+        "previous": {
+          "driver": 14,
+          "duration": 1024,
+          "flags": 0,
+          "nsec": 688780833000000,
+          "position": 33061479984,
+          "stream": 0
+        }
+      },
+      "interval": 3,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 1024,
+        "flags": 0,
+        "nsec": 688783286437500,
+        "position": 33061597749,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145408,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 1008092,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      },
+      "mic": {
+        "missing": [],
+        "first_zero": true,
+        "first_previous": false,
+        "rest_previous": true
+      },
+      "discord": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      683.556,
+      856.93,
+      993.826,
+      1062.664
+    ],
+    "completed": 141,
+    "rss_kib": 32332,
+    "cpu_percent": 3.261,
+    "load": [
+      0.72119140625,
+      0.82666015625,
+      0.5283203125
+    ]
+  },
+  "256-gain-direct": {
+    "verdict": "passed",
+    "failures": [],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 2.9103830456733704e-11
+      },
+      "direct": {
+        "samples": 144128,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 144128,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ]
+    },
+    "progress": {
+      "applied_at": 3840,
+      "changes": 0,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33060394466,
+      "first_event": null,
+      "interval": 1,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 256,
+        "flags": 0,
+        "nsec": 688761247375000,
+        "position": 33060539874,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145664,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 46817,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      29.815,
+      43.421,
+      62.076,
+      105.477
+    ],
+    "completed": 564,
+    "rss_kib": 22932,
+    "cpu_percent": 0.326,
+    "load": [
+      0.8095703125,
+      0.84716796875,
+      0.525390625
+    ]
+  },
+  "256-gain-fanout": {
+    "verdict": "failed",
+    "failures": [
+      "direct block count",
+      "direct cycle disagreement",
+      "direct sample count",
+      "direct PCM",
+      "witness block count",
+      "witness cycle disagreement",
+      "witness sample count",
+      "witness PCM",
+      "mic PCM"
+    ],
+    "blocked": [
+      "handover exceeds prior cycle",
+      "driver assignment ambiguous at transition",
+      "rack unresolved cycle coverage",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "pause and reactivation",
+      "ambiguous link command"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 2.9103830456733704e-11
+      },
+      "direct": {
+        "samples": 143872,
+        "bad": 116447,
+        "first": [
+          27136,
+          -0.319091796875,
+          -0.31903076171875
+        ],
+        "max_error": 0.23339705355465412
+      },
+      "witness": {
+        "samples": 143872,
+        "bad": 116736,
+        "first": [
+          27136,
+          0.63818359375,
+          0.6380615234375
+        ],
+        "max_error": 0.46679410710930824
+      },
+      "mic": {
+        "samples": 71424,
+        "bad": 71319,
+        "first": [
+          0,
+          0.0,
+          -0.319091796875
+        ],
+        "max_error": 0.319091796875
+      },
+      "discord": {
+        "samples": 70912,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "mic": [
+        108,
+        387
+      ],
+      "discord": [
+        109,
+        386
+      ]
+    },
+    "progress": {
+      "applied_at": 3840,
+      "changes": 2,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33061768852,
+      "first_event": {
+        "at": 27392,
+        "current": {
+          "driver": 74,
+          "duration": 256,
+          "flags": 0,
+          "nsec": 688787426686808,
+          "position": 256,
+          "stream": 1
+        },
+        "previous": {
+          "driver": 14,
+          "duration": 256,
+          "flags": 0,
+          "nsec": 688787416416666,
+          "position": 33061795988,
+          "stream": 0
+        }
+      },
+      "interval": 3,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 256,
+        "flags": 0,
+        "nsec": 688789879208333,
+        "position": 33061914202,
+        "stream": 1
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145152,
+      "schedule": 1,
+      "sequence": 3,
+      "wakes": 1,
+      "xruns": 0
+    },
+    "peak_ns": 20879,
+    "edges": {
+      "direct": {
+        "missing": [
+          107
+        ]
+      },
+      "witness": {
+        "missing": [
+          107
+        ]
+      },
+      "mic": {
+        "missing": [],
+        "first_zero": true,
+        "first_previous": false,
+        "rest_previous": true
+      },
+      "discord": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      32.491,
+      49.462,
+      57.778,
+      80.07
+    ],
+    "completed": 564,
+    "rss_kib": 22548,
+    "cpu_percent": 0.326,
+    "load": [
+      0.6630859375,
+      0.8125,
+      0.525390625
+    ]
+  },
+  "256-mixed-direct": {
+    "verdict": "passed",
+    "failures": [],
+    "blocked": [],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 144128,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "witness": {
+        "samples": 144128,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ]
+    },
+    "progress": {
+      "applied_at": 3584,
+      "changes": 0,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33060585583,
+      "first_event": null,
+      "interval": 1,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 256,
+        "flags": 0,
+        "nsec": 688765218312500,
+        "position": 33060730479,
+        "stream": 0
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 145152,
+      "schedule": 1,
+      "sequence": 2,
+      "wakes": 0,
+      "xruns": 0
+    },
+    "peak_ns": 977636,
+    "edges": {
+      "direct": {
+        "missing": []
+      },
+      "witness": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      556.168,
+      710.316,
+      780.377,
+      1027.649
+    ],
+    "completed": 564,
+    "rss_kib": 32960,
+    "cpu_percent": 9.821,
+    "load": [
+      0.8251953125,
+      0.85009765625,
+      0.5283203125
+    ]
+  },
+  "256-mixed-fanout": {
+    "verdict": "failed",
+    "failures": [
+      "incomplete driver cycle",
+      "driver deadline",
+      "direct block count",
+      "direct cycle disagreement",
+      "direct sample count",
+      "direct PCM",
+      "witness block count",
+      "witness cycle disagreement",
+      "witness sample count",
+      "witness PCM",
+      "mic PCM"
+    ],
+    "blocked": [
+      "handover exceeds prior cycle",
+      "driver assignment ambiguous at transition",
+      "rack unresolved cycle coverage",
+      "generator unresolved cycle coverage",
+      "direct unresolved cycle coverage",
+      "witness unresolved cycle coverage",
+      "pause and reactivation",
+      "ambiguous link command"
+    ],
+    "windows": {
+      "generator": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "input": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "output": {
+        "samples": 144384,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      },
+      "direct": {
+        "samples": 143872,
+        "bad": 100744,
+        "first": [
+          26880,
+          2.3157608666224405e-05,
+          -1.154160145233618e-06
+        ],
+        "max_error": 0.43596790730953217
+      },
+      "witness": {
+        "samples": 143872,
+        "bad": 116992,
+        "first": [
+          26880,
+          0.6380615234375,
+          0.637939453125
+        ],
+        "max_error": 0.46679410710930824
+      },
+      "mic": {
+        "samples": 71680,
+        "bad": 57234,
+        "first": [
+          0,
+          -1.154160145233618e-06,
+          2.3157608666224405e-05
+        ],
+        "max_error": 0.390588047914207
+      },
+      "discord": {
+        "samples": 71168,
+        "bad": 0,
+        "first": null,
+        "max_error": 0
+      }
+    },
+    "obligations": {
+      "direct": [
+        1,
+        564
+      ],
+      "witness": [
+        1,
+        564
+      ],
+      "mic": [
+        107,
+        387
+      ],
+      "discord": [
+        108,
+        386
+      ]
+    },
+    "progress": {
+      "applied_at": 4096,
+      "changes": 2,
+      "discontinuities": 0,
+      "drops": 0,
+      "first": 33061962718,
+      "first_event": {
+        "at": 27136,
+        "current": {
+          "driver": 74,
+          "duration": 256,
+          "flags": 0,
+          "nsec": 688791465730082,
+          "position": 256,
+          "stream": 1
+        },
+        "previous": {
+          "driver": 14,
+          "duration": 256,
+          "flags": 0,
+          "nsec": 688791449958333,
+          "position": 33061989598,
+          "stream": 0
+        }
+      },
+      "interval": 3,
+      "jumps": 0,
+      "last": {
+        "driver": 14,
+        "duration": 256,
+        "flags": 0,
+        "nsec": 688793917958333,
+        "position": 33062108062,
+        "stream": 1
+      },
+      "mixer": 0,
+      "queued": 1,
+      "samples": 144896,
+      "schedule": 1,
+      "sequence": 3,
+      "wakes": 1,
+      "xruns": 0
+    },
+    "peak_ns": 1694593,
+    "edges": {
+      "direct": {
+        "missing": [
+          106
+        ]
+      },
+      "witness": {
+        "missing": [
+          106
+        ]
+      },
+      "mic": {
+        "missing": [],
+        "first_zero": false,
+        "first_previous": true,
+        "rest_previous": true
+      },
+      "discord": {
+        "missing": []
+      }
+    },
+    "cycle_us": [
+      574.983,
+      927.712,
+      1274.198,
+      1745.609
+    ],
+    "completed": 563,
+    "rss_kib": 32932,
+    "cpu_percent": 10.763,
+    "load": [
+      0.6904296875,
+      0.81591796875,
+      0.5283203125
+    ]
+  }
+}

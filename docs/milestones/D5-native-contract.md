@@ -1,8 +1,8 @@
 # D5 · Native processing across PipeWire clock changes
 
-21 December 2026 · **Proposed for review** · [Accepted investigation](../reports/D5-investigation.md) · [Existing D5 gates](M3-D5.md)
+21 December 2026 · **Approved at ae930760** · [Implementation and failed live verdict](../reports/D5-native.md) · [Accepted investigation](../reports/D5-investigation.md) · [Existing D5 gates](M3-D5.md)
 
-**Recommendation.** Let PipeWire schedule each cycle. A supervised rack processes the valid audio offered for that cycle once. A change of time origin alone should neither stop processing nor reset the mixer or plugins. Keep the independent receiver responsible for proving what actually arrived. **Live acceptance remains failed.** This proposal authorises no experiments or deployment.
+**Recommendation.** Let PipeWire schedule each cycle. A supervised rack processes the valid audio offered for that cycle once. A change of time origin alone should neither stop processing nor reset the mixer or plugins. Keep the independent receiver responsible for proving what actually arrived. **Live acceptance remains failed.** Owner approval covers the private diagnostic matrix only.
 
 ## What 1.6.12 actually does
 

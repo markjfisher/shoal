@@ -19,7 +19,7 @@ REMOTE = "shoal-m0"
 CLI = (Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug" / "shoal").resolve()
 
 
-def fixture(stack, *, audio=False, private_build=None):
+def fixture(stack, *, audio=False, private_build=None, audit_cycles=False):
     root = Path(
         stack.enter_context(tempfile.TemporaryDirectory(prefix="shoal-", dir="/tmp"))
     )
@@ -51,6 +51,7 @@ context.objects = [
             "cc",
             "-Wall",
             "-Werror",
+            *(["-DSHOAL_D5_AUDIT"] if audit_cycles else []),
             HERE / "server.c",
             *flags.split(),
             "-o",

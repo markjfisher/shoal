@@ -179,7 +179,7 @@ impl Panel {
         )
         .on_hover_ui(|ui| {
             ui.label(format!(
-                "48 kHz   ·   Applied {} at frame {}",
+                "48 kHz   ·   Applied {} at local frame {}",
                 v["applied"], v["applied_at"]
             ));
             for (side, labels) in [

@@ -17,7 +17,7 @@
 #include "../../src/service/worker/trace.h"
 #endif
 static unsigned n, channels, capacity, voice;
-static bool source;
+static bool source, identity;
 static void *ports[16];
 static float speech[480000];
 static unsigned length;
@@ -46,7 +46,7 @@ static void process(void *data, struct spa_io_position *p) {
   if (!k)
     head->first = at;
   if (p->clock.duration != n || p->clock.rate.denom != 48000 ||
-      p->clock.rate.num != 1 || (k && at != head->next)) {
+      p->clock.rate.num != 1 || (!identity && k && at != head->next)) {
     if (!head->failed)
       head->failed = p->clock.duration != n ? 4
                      : p->clock.rate.denom != 48000 || p->clock.rate.num != 1
@@ -91,8 +91,14 @@ static void process(void *data, struct spa_io_position *p) {
       else
         memcpy(plane, (char *)d->data + offset, n * 4);
     }
-    if (pw_filter_queue_buffer(ports[ch], b) < 0)
+    if (pw_filter_queue_buffer(ports[ch], b) < 0) {
       head->failed = 3;
+#ifdef SHOAL_D5_TRACE
+      // Keep the failure latched, but record publication per attempted block.
+      if (identity && source)
+        mask &= ~(1ull << ch);
+#endif
+    }
   }
 #ifdef SHOAL_D5_TRACE
   trace_finish(event, source ? 0 : mask, source ? mask : 0, head->failed);
@@ -122,6 +128,9 @@ int main(int argc, char **argv) {
   trace_init(root);
 #endif
   source = atoi(argv[2]);
+#ifdef SHOAL_D5_TRACE
+  identity = getenv("SHOAL_D5_IDENTITY") != NULL;
+#endif
   n = atoi(argv[3]);
   channels = atoi(argv[4]);
   capacity = atoi(argv[5]);
@@ -129,10 +138,11 @@ int main(int argc, char **argv) {
   assert(n && n <= 2048 && channels && channels <= 16 && capacity &&
          (uint64_t)n * channels * capacity <= 16000000);
   if (source && voice) {
-    FILE *f = fopen("target/d5/input.f32", "rb");
+    FILE *f = fopen(identity ? getenv("SHOAL_D5_IDENTITY") : "target/d5/input.f32", "rb");
     assert(f);
     length = fread(speech, 4, 480000, f);
     assert(length);
+    assert(!identity || length >= n * capacity);
     fclose(f);
   }
   assert(!strchr(argv[7], '/'));

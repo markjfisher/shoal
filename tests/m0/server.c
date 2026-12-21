@@ -44,14 +44,20 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
 // Synchronous audit also sees globals too short-lived for a snapshot.
 static FILE *audit;
 static atomic_uint xruns;
-static struct { uint32_t id; atomic_uint count; } per_node[128];
+static struct counter { uint32_t id; atomic_uint count; } per_node[128];
+#ifdef SHOAL_D5_AUDIT
+#include "../d5/driver.h"
+#endif
 static void xrun(void *data)
 {
     atomic_fetch_add(&xruns, 1);
-    atomic_fetch_add((atomic_uint *)data, 1);
+    atomic_fetch_add(&((struct counter *)data)->count, 1);
 }
 static const struct pw_impl_node_rt_events node_events = {
     .version = PW_VERSION_IMPL_NODE_RT_EVENTS, .xrun = xrun,
+#ifdef SHOAL_D5_AUDIT
+    .start = started, .complete = completed, .incomplete = incomplete,
+#endif
 };
 static struct spa_hook monitors[SPA_N_ELEMENTS(per_node)];
 static size_t used;
@@ -62,7 +68,7 @@ static int monitor(void *data, struct pw_global *global)
             exit(1);
         per_node[used].id = pw_global_get_id(global);
         pw_impl_node_add_rt_listener(pw_global_get_object(global), &monitors[used], &node_events,
-                                     &per_node[used].count);
+                                     &per_node[used]);
         used++;
     }
     return 0;
@@ -70,10 +76,17 @@ static int monitor(void *data, struct pw_global *global)
 static void added(void *data, struct pw_global *global)
 {
     monitor(NULL, global);
+#ifdef SHOAL_D5_AUDIT
+    watch_link(global);
+#endif
     fprintf(audit, "+ %u %s\n", pw_global_get_id(global), pw_global_get_type(global));
 }
 static void removed(void *data, struct pw_global *global)
 {
+#ifdef SHOAL_D5_AUDIT
+    if (!strcmp(pw_global_get_type(global), PW_TYPE_INTERFACE_Link))
+        record_event(pw_global_get_id(global), 'R');
+#endif
     fprintf(audit, "- %u %s\n", pw_global_get_id(global), pw_global_get_type(global));
 }
 static const struct pw_context_events events = {
@@ -88,6 +101,11 @@ static void command(void *data, int fd, uint32_t mask)
     if (read(fd, &c, 1) != 1)
         exit(0);
     switch (c) {
+#ifdef SHOAL_D5_AUDIT
+    case 'D':
+        observations();
+        break;
+#endif
     case 'X':
         for (size_t i = 0; i < used; i++)
             printf("= %u %u\n", per_node[i].id, atomic_load(&per_node[i].count));
@@ -204,6 +222,9 @@ int main(int argc, char **argv)
         return 1;
     }
     struct spa_hook hook;
+#ifdef SHOAL_D5_AUDIT
+    memset(logbook, 0, sizeof logbook);
+#endif
     audit = tmpfile();
     if (!audit)
         return 1;
