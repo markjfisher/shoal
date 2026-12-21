@@ -15,6 +15,8 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
+#[cfg(feature = "owner-preview")]
+mod desktop;
 #[cfg(feature = "private-d5")]
 mod diagnostic;
 #[cfg(feature = "owner-preview")]
@@ -26,6 +28,8 @@ const LAUNCH: Duration = Duration::from_secs(3);
 pub(super) struct Supervisor {
     #[cfg(feature = "owner-preview")]
     owner: Option<owner::Gate>,
+    #[cfg(feature = "owner-preview")]
+    server: Option<desktop::Server>,
     pub(super) routing: bool,
     pub(super) diagnostic: bool,
     pub(super) pid: i32,
@@ -49,14 +53,11 @@ fn desktop(remote: &Path) -> bool {
 fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
     let stream = UnixStream::connect(remote).map_err(|e| e.to_string())?;
     let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
-    if peer.pid.as_raw_pid() != pid
-        || peer.uid != rustix::process::geteuid()
-        || fs::read_link(format!("/proc/{pid}/exe")).ok().as_ref()
-            != Some(&if desktop(remote) {
-                PathBuf::from("/usr/bin/pipewire")
-            } else {
-                remote.with_file_name("server")
-            })
+    if peer.pid.as_raw_pid() != pid || peer.uid != rustix::process::geteuid() {
+        return Err("PipeWire socket peer PID or UID mismatch".into());
+    }
+    if !desktop(remote)
+        && fs::read_link(format!("/proc/{pid}/exe")).ok() != Some(remote.with_file_name("server"))
     {
         return Err("Private server PID or executable mismatch".into());
     }
@@ -64,6 +65,14 @@ fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
 }
 
 impl Supervisor {
+    fn verified_socket(&self, remote: &Path) -> Result<UnixStream> {
+        let stream = socket(remote, self.pid)?;
+        #[cfg(feature = "owner-preview")]
+        if let Some(server) = &self.server {
+            server.verify(remote)?;
+        }
+        Ok(stream)
+    }
     pub fn recover(&mut self, editor: &Editor, unclean: bool) -> Result<()> {
         if self.routing {
             self.held = editor.holds()?;
@@ -145,10 +154,22 @@ impl Supervisor {
                 }
             }
         }
+        #[cfg(feature = "owner-preview")]
+        let endpoint = if owner && desktop(remote) {
+            Some(desktop::endpoint(remote)?)
+        } else {
+            None
+        };
         socket(remote, pid)?;
+        #[cfg(feature = "owner-preview")]
+        let server = endpoint
+            .map(|id| desktop::Server::discover(remote, pid, id))
+            .transpose()?;
         Ok(Self {
             #[cfg(feature = "owner-preview")]
             owner: None,
+            #[cfg(feature = "owner-preview")]
+            server,
             pid,
             routing,
             diagnostic: false,
@@ -198,7 +219,12 @@ impl Supervisor {
             v["private_diagnostic"] = json!(true);
             #[cfg(feature = "owner-preview")]
             if let Some(gate) = &self.owner {
-                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"digest":gate.digest});
+                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"digest":gate.digest,"handover":gate.handover});
+                if let Some(server) = &self.server {
+                    v["owner_preview"]["server_pid"] = json!(server.pid);
+                    v["owner_preview"]["socket_peer_pid"] = json!(self.pid);
+                    v["owner_preview"]["socket_activated"] = json!(server.activated());
+                }
                 v["private_diagnostic"] = json!(false);
             }
             for row in &mut rows {
@@ -317,7 +343,7 @@ fn named(g: &Graph, key: &str) -> Vec<usize> {
 
 impl Worker {
     fn spawn(m: &Manager, d: &Definition, generation: u64, pid: i32) -> Result<Self> {
-        let core = socket(&m.remote, pid)?;
+        let core = m.muted.as_ref().unwrap().verified_socket(&m.remote)?;
         let (mut control, child) = UnixStream::pair().map_err(|e| e.to_string())?;
         let launch = session::uuid()?;
         control
@@ -530,7 +556,7 @@ impl Manager {
         if self.verified != pid || self.view.generation != self.connected {
             return Err("Fixture generation changed".into());
         }
-        socket(&self.remote, pid)?;
+        sup.verified_socket(&self.remote)?;
         let graph = self.view.graph.as_deref().ok_or("No graph")?;
         let session = &self.editor.base;
         let mut requested = vec![];
@@ -777,7 +803,7 @@ impl Manager {
         if !sup.routing || self.verified != sup.pid || self.view.generation != self.connected {
             return Err("Require verified private edit manager".into());
         }
-        socket(&self.remote, sup.pid)?;
+        sup.verified_socket(&self.remote)?;
         let arg = msg.argument.as_deref().ok_or("Missing definition")?;
         let (id, d) = if msg.op == "rack-remove" {
             (
@@ -836,7 +862,7 @@ impl Manager {
         if !sup.routing || self.verified != sup.pid || self.view.generation != self.connected {
             return Err("Require verified private edit manager".into());
         }
-        socket(&self.remote, sup.pid)?;
+        sup.verified_socket(&self.remote)?;
         let arg = msg.argument.as_deref().ok_or("Missing parameter")?;
         if msg.op == "rack-cancel" {
             let id: Id = serde_json::from_value(json!(arg)).map_err(|_| "Expected rack UUID")?;
@@ -945,7 +971,7 @@ impl Manager {
         {
             return Err("Require verified private edit manager".into());
         }
-        socket(&self.remote, sup.pid).map(drop)
+        sup.verified_socket(&self.remote).map(drop)
     }
     pub(super) fn map_draft(&self, edit: &session::racks::MapEdit) -> Result<Session> {
         self.verify_fixture()?;

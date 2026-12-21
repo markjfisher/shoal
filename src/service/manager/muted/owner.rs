@@ -4,7 +4,63 @@ use super::*;
 use sha2::{Digest, Sha256};
 use shoal::dsp::{Key, Value as Target};
 
+// Local handover preferences never come from an imported session. Read once
+// per supervisor so a change cannot relax a reviewed activation in flight.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Handover {
+    block_processes: Vec<String>,
+    block_nodes: Vec<String>,
+}
+
+impl Handover {
+    fn load() -> Result<Self> {
+        let path = PathBuf::from(
+            std::env::var_os("XDG_CONFIG_HOME").ok_or("Missing owner config directory")?,
+        )
+        .join("shoal/handover.json");
+        let data = store::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let policy: Self =
+            serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", path.display()))?;
+        if policy
+            .block_processes
+            .iter()
+            .chain(&policy.block_nodes)
+            .any(|s| s.trim().is_empty() || s.trim() != s)
+        {
+            return Err("Invalid handover name".into());
+        }
+        Ok(policy)
+    }
+
+    fn check(&self, g: &Graph) -> Result<()> {
+        for card in &g.cards {
+            if let Facts::Node { name: Some(n), .. } = &card.node.record.facts
+                && self.block_nodes.contains(n)
+            {
+                return Err(format!("Handover blocked by node {n}"));
+            }
+        }
+        if !self.block_processes.is_empty() {
+            for entry in fs::read_dir("/proc").map_err(|e| e.to_string())?.flatten() {
+                if let Ok(meta) = entry.metadata()
+                    && meta.uid() == rustix::process::geteuid().as_raw()
+                    && let Ok(comm) = fs::read_to_string(entry.path().join("comm"))
+                    && self
+                        .block_processes
+                        .iter()
+                        .any(|name| name == comm.trim_end())
+                {
+                    return Err(format!("Handover blocked by process {}", comm.trim_end()));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Gate {
+    pub(super) handover: Handover,
     pub(super) digest: String,
     pub(super) approved: Option<Vec<(Pair, Token)>>,
     pub(super) awaiting: Option<Token>,
@@ -81,6 +137,7 @@ impl Supervisor {
             return Err("Require wet-only studio with non-boosting trims".into());
         }
         self.owner = Some(Gate {
+            handover: Handover::load()?,
             digest: digest.into(),
             approved: None,
             awaiting: None,
@@ -127,22 +184,18 @@ impl Manager {
     }
 
     fn owner_preflight(&self) -> Result<()> {
+        if let Some(server) = &self.muted.as_ref().unwrap().server {
+            server.verify(&self.remote)?;
+        }
         let g = self.view.graph.as_deref().ok_or("No live graph")?;
-        if g.cards.iter().any(|c| {
-            matches!(&c.node.record.facts,Facts::Node{name:Some(n),..}
-            if matches!(n.as_str(),"Carla"|"mic-boost-rn"|"discord-fx"|"Master Gain"|"Line 4-5 Gain"|"Discord Mic Reduce"))
-        }){
-            return Err("Retire Carla before staging".into())
-        }
-        if desktop(&self.remote) {
-            for entry in fs::read_dir("/proc").map_err(|e| e.to_string())?.flatten() {
-                if let Ok(comm) = fs::read_to_string(entry.path().join("comm"))
-                    && matches!(comm.trim(), "qpwgraph" | "carla")
-                {
-                    return Err("Stop the existing routing owner before staging".into());
-                }
-            }
-        }
+        self.muted
+            .as_ref()
+            .unwrap()
+            .owner
+            .as_ref()
+            .unwrap()
+            .handover
+            .check(g)?;
         let s = &self.editor.base;
         let index = session::resolve::Index::new(g);
         let nodes = s

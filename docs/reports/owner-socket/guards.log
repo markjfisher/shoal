@@ -1,0 +1,27 @@
+missing, incomplete and misspelled policies refused
+supervisor 3002163 ~/dev/rust/shoal/target/owner/voice/release/shoal
+loaded 975002d55ef2935476b36d2e7ce4d7e48c152c520c5442fc0ffa40cba114af5d 39
+Released managed links, baseline intact
+supervisor 3002307 ~/dev/rust/shoal/target/owner/voice/release/shoal
+loaded 975002d55ef2935476b36d2e7ce4d7e48c152c520c5442fc0ffa40cba114af5d 39
+Released managed links, baseline intact
+supervisor 3002331 ~/dev/rust/shoal/target/owner/voice/release/shoal
+loaded 975002d55ef2935476b36d2e7ce4d7e48c152c520c5442fc0ffa40cba114af5d 39
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+Released managed links, baseline intact
+custom process and node guards, startup snapshot and empty policy passed
+refused Private rehearsal requires verified fixture grant
+refused Review the current session digest
+supervisor 3002517 ~/dev/rust/shoal/target/owner/voice/release/shoal
+loaded bdd9ef2fe8fac9492e75b45216c827b84cf840efb355921552950e448978811d 39
+peer or duplicate refused PipeWire socket peer PID or UID mismatch
+
+peer or duplicate refused Remote already managed
+
+staged 41 [('Voice', 'bound'), ('Line', 'bound'), ('Master', 'bound'), ('Chat mic', 'bound'), ('Recording', 'bound')]
+unsafe cycle paused even after removal
+Released managed links, baseline intact
+supervisor 3002865 ~/dev/rust/shoal/target/owner/voice/release/shoal
+loaded 8fd4e5ef2dd7da3232299d57a33def231359fb918805312ee14526e582e5a2a0 39
+missing plugins refused
+Released managed links, baseline intact

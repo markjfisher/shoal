@@ -1,6 +1,6 @@
 # Archy owner candidate · private handover sheet
 
-**Stage 2 paused for approval of the [revised Voice profile](reports/owner-voice.md).** The first supervised trial was authorised for the previous pin. Keep Carla and qpwgraph running until the owner confirms the replacement and the preflight. Obtain confirmation separately before handover, staging and arming. No daily cutover. Public D5 remains failed.
+**First trial rolled back.** The previous [Voice build](reports/owner-voice.md) rejected the systemd socket before staging. See the [socket correction](reports/owner-socket.md). Keep the existing studio running for any separately confirmed disarmed check. Obtain confirmation separately before handover, staging and arming. No daily cutover. Public D5 remains failed.
 
 ## Local kit and checks that need no audio server
 
@@ -12,7 +12,15 @@ From the checkout root, keep `target/owner` private and backed up before cleanin
 target/owner/voice/release/shoal --validate target/owner/voice/release/studio.json
 ```
 
-The corrected supervisor SHA-256 is `dc859086036068a4732e97261e0a051fa5a9dfbb356bb515ff5b86735462b029`. Compare with the [review manifest](reports/owner-voice/release.txt). Use `--voice` throughout. Omitting it selects the earlier unity profile. Never run both. The first command checks both executables, the approved template and the four installed plugin libraries. Any change requires review. Local working data live in `target/owner/voice/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. The preview allows output attenuation up to unity and mute only. No live map, plugin, input gain, bypass, connection or session edits. Keep the physical safety controls accessible throughout.
+The corrected supervisor SHA-256 is `7a42500cbee09fafc1b22e29c5bc3644933e9cced09cb1314df47175992ce1d1`. Compare with the [review manifest](reports/owner-socket/release.txt). Use `--voice` throughout. Omitting it selects the earlier unity profile. Never run both. The first command checks both executables, the approved template and the four installed plugin libraries. Any change requires review. Local working data live in `target/owner/voice/local`. First start copies the approved document once, preserving UUIDs. Never overwrite this working copy to clear a pause or bypass crash review. Review all persisted output changes on subsequent starts. The preview allows output attenuation up to unity and mute only. No live map, plugin, input gain, bypass, connection or session edits. Keep the physical safety controls accessible throughout.
+
+## Local handover preferences
+
+Edit `target/owner/voice/local/config/shoal/handover.json` while the preview is stopped. The file is already provisioned for this trial. The [example](../tests/owner/handover.json) records the original exclusions. Keep these for the first handover. For another setup, `block_processes` lists exact current-user Linux process names (comm) and `block_nodes` lists exact PipeWire node.name values. Both lists are required. Use an empty list to disable that name check. Missing or invalid policy prevents startup. The supervisor snapshots it at startup and shows it in `owner_preview.handover`. Imported documents cannot change it. Staging and arming check the lists. They do not replace the routing, identity or ownership safeguards.
+
+## Disarmed check only · after confirmation
+
+Leave the current studio running. In terminal one run `scripts/owner-preview --voice start`. In another terminal run `scripts/owner-preview --voice inspect` once scanning finishes. Look for live observation, inactive service, unarmed owner preview, the expected server and socket peer, no worker PIDs and no owned links. Pending or unavailable rack endpoints are expected here. Do not stage or arm. Run `scripts/owner-preview --voice stop`, check supervisor exit and compare the graph to the precheck. Stop and inspect any mismatch. This check is separate from the trial below.
 
 ## Before a separately authorised trial
 

@@ -24,6 +24,42 @@ def no_workers(f, pids):
         time.sleep(0.01)
 
 
+def handover_policy(f):
+    # The self process and a fixture node are deterministic blockers.
+    empty = f.policy.read_bytes()
+    sha = hashlib.sha256(f.session.read_bytes()).hexdigest()
+    for invalid in [None, b"{}", b'{"block_nodes":[],"block_processes":[],"typo":[]}']:
+        if invalid is None:
+            f.policy.unlink()
+        else:
+            f.policy.write_bytes(invalid)
+        result = sp.run(
+            [*f.base, "serve-owner", str(f.server.pid), sha],
+            env=f.env | dict(SHOAL_D5_PRIVATE=f"{f.socket}:{f.server.pid}"),
+            capture_output=True,
+            timeout=4,
+        )
+        assert result.returncode and b"handover.json" in result.stdout, result
+        assert f.links() == f.original
+    print("missing, incomplete and misspelled policies refused")
+    for processes, nodes in [(["shoal"], []), ([], ["games_sink"])]:
+        rule = dict(block_processes=processes, block_nodes=nodes)
+        f.policy.write_text(json.dumps(rule))
+        f.launch()
+        f.policy.write_bytes(empty)
+        s = f.wait()
+        assert s["owner_preview"]["handover"] == rule
+        assert s["service"] == "inactive" and not s["owner_preview"]["armed"]
+        assert all(w["pid"] is None for w in s["muted_workers"])
+        f.edit("activate", allow=(2,))
+        assert f.links() == f.original
+        f.shutdown()
+    f.launch()
+    f.stage()
+    f.shutdown()
+    print("custom process and node guards, startup snapshot and empty policy passed")
+
+
 def exercise(f):
     base = defaults(f.dump())
     prior = ("app4:monitor_FL", "app0:input_FL")

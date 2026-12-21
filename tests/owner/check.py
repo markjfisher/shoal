@@ -22,6 +22,9 @@ class Preview(Fixture):
             LADSPA_PATH=f"{home}/audio/plugins/ladspa:/usr/lib/ladspa",
             LV2_PATH=self.root,
         )
+        self.policy = self.root / "shoal/handover.json"
+        self.policy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.policy.write_text(json.dumps(dict(block_nodes=[], block_processes=[])))
         self.session = self.root / "data/shoal/sessions/studio.json"
         self.base = [
             (out / "release" if (out / "release").exists() else out) / "shoal",

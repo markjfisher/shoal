@@ -1,0 +1,4 @@
+{
+  "block_processes": ["carla", "qpwgraph"],
+  "block_nodes": ["Carla", "mic-boost-rn", "discord-fx", "Master Gain", "Line 4-5 Gain", "Discord Mic Reduce"]
+}

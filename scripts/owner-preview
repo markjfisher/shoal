@@ -82,7 +82,7 @@ def run():
         print(
             "Supervisor PID",
             os.getpid(),
-            "server PID",
+            "socket peer PID",
             pid,
             "session",
             session,
