@@ -1,0 +1,14 @@
+Traceback (most recent call last):
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 800, in <module>
+    globals()[case](f)
+    ~~~~~~~~~~~~~~~^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 632, in residual
+    f.edit("stop", "--release", expect=idle["expect"])
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/markf/dev/rust/shoal/tests/m3/c4.py", line 74, in edit
+    return self.call(*args, "--edit", "--expect", expect, allow=allow)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tests/m2/service.py", line 55, in call
+    assert r.returncode in allow, (args, r.returncode, r.stdout[:500], r.stderr)
+           ^^^^^^^^^^^^^^^^^^^^^
+AssertionError: (('stop', '--release', '--edit', '--expect', '7889e502-92e5-409c-b98c-1c4ee8fe1dac.1.8.2.12'), 3, '{"code":3,"message":"Run rack-preview before authorising","version":1}\n', '')

@@ -3,7 +3,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 from copy import deepcopy
-import json, os, runpy, signal, sys, time
+import json, os, runpy, signal, socket, sys, time
 from lab import REMOTE, m0
 from boundaries import defaults
 
@@ -565,6 +565,35 @@ def crash(f):
     print("PASS uncertain recovery with explicit restart and resume")
 
 
+def idle_preview(f, previous, rack):
+    # Link removal and the follower's RUNNING -> IDLE transition can be
+    # distinct publications. Observe the manager's own confirmed projection.
+    node = worker(previous, rack)["binding"]["node"]
+    request = dict(
+        version=1, remote=str(f.socket), session="studio", op="canvas", release=False
+    )
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(3)
+        client.connect(str(next((f.root / "shoal").glob("*.sock"))))
+        client.sendall((json.dumps(request) + "\n").encode())
+        end = time.monotonic() + 3
+        with client.makefile("rb") as frames:
+            while time.monotonic() < end:
+                v = json.loads(frames.readline())
+                assert v["phase"] == "Live" and v["instance"] == previous["instance"]
+                assert v["revision"] == previous["revision"] and not v["pending"]
+                assert (
+                    v["links"] == previous["links"]
+                    and v["routes"] == previous["routes"]
+                )
+                card = next(
+                    c for c in v["projection"][0]["cards"] if c["node"]["key"] == node
+                )
+                if card["node"]["record"]["state"] == "idle":
+                    return v
+    raise AssertionError("No confirmed idle worker after residual removal")
+
+
 def residual(f):
     f.env["SHOAL_TEST_HOLD_ROLLBACK"] = "1"
     f.env["SHOAL_TEST_REJECT_RIGHT"] = "1"
@@ -594,7 +623,18 @@ def residual(f):
         f.audit() == [("-", "Link")] and f.call("result", ticket)["outcome"] == "failed"
     )
     assert all(r["state"] == "paused" for r in v["routes"])
-    f.stop()
+    idle = idle_preview(f, v, stereo)
+    # A stale release must still be rejected. Use only the reviewed idle
+    # snapshot for the real teardown, without replaying a rejected command.
+    stale = v if v["expect"] != idle["expect"] else s
+    refused = f.edit("stop", "--release", expect=stale["expect"], allow=(3,))
+    assert "Stale" in refused["message"] and f.p.poll() is None
+    f.check(idle)
+    assert not f.audit()
+    assert f.call("rack-preview")["expect"] == idle["expect"]
+    f.edit("stop", "--release", expect=idle["expect"])
+    assert f.p.wait(3) == 0
+    print("Residual removal / idle observations", v["observation"], idle["observation"])
     print(
         "PASS failed compensation visible, unknown inhibited until external cleanup",
         elapsed(t),

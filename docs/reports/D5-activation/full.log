@@ -1,0 +1,17 @@
+[('existing', 'external #125 · active'), ('record-left', 'service #158 · active'), ('record-right', 'Owner paused'), ('late-arrival', 'late · Waiting · no matching node'), ('feed', 'service #159 · active'), ('mix', 'service #160 · active')]
+[('existing', 'external #125 · active'), ('record-left', 'service #158 · active'), ('record-right', 'Owner paused'), ('late-arrival', 'late · Waiting · no matching node'), ('feed', 'c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required'), ('mix', 'c1000000-0000-4000-8000-00000000001e · Waiting · verified rack binding required')]
+PASS smoke
+PASS binding and convergence ms {'independent': [[73.19, 81.81]], 'rack-first': [[None, 53.81], [None, 56.88], [None, 56.49], [None, 56.04], [None, 56.38]], 'source-first': [[72.96, 131.58], [72.22, 130.66], [71.7, 130.1], [72.15, 130.36], [72.12, 130.32]], 'worker': [[72.73, 131.23], [72.03, 130.56], [72.26, 130.62], [72.4, 130.71], [71.95, 130.0]], 'service': [[69.67, 99.71], [69.56, 99.34], [69.96, 99.73], [73.67, 132.33], [73.8, 132.07]], 'replacement-independent': [[None, 201.42], [None, 224.53], [None, 227.08], [None, 226.78], [None, 201.59]], 'replacement-rack': [[72.17, 130.44], [71.98, 130.73], [71.9, 130.12], [72.28, 130.39], [72.09, 130.3]]}
+PASS external satisfaction, mixed refusal, monitor cycle, ownership and release guard
+PASS stereo independent deletion
+PASS stereo rejected
+PASS stereo interrupted
+PASS storage freeze, intent and link retained
+PASS active manager cleanup ms 15.87
+PASS uncertain recovery with explicit restart and resume
+Residual removal / idle observations 7 8
+PASS failed compensation visible, unknown inhibited until external cleanup 5189.2
+PASS rack to rack, stopped and failed holds across manager restart
+PASS lost ordering persisted for review, no replay of stale client addition
+PASS 10 repeated activations, 25 changes without repair ms 30117.94
+PASS divergence through restart, resume, no resurrection, defaults and serials

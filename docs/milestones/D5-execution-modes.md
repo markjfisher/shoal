@@ -1,8 +1,8 @@
 # D5 review · Process isolation and scheduling isolation
 
-21 December 2026 · Architecture proposal only · [Continuation criteria](D5-continuation.md) · [Failed campaign](../reports/D5-steady.md)
+21 December 2026 · Approved future direction · no mode implementation · [Continuation criteria](D5-continuation.md) · [Failed campaign](../reports/D5-steady.md)
 
-**Recommendation for review.** Keep the independent supervised rack process. Default to synchronous processing for bounded workloads. Offer a future explicit execution choice at a rack boundary, with the latency cost visible before activation. Evaluate PipeWire's native async scheduling first for a fixed pipeline. Reserve a separate bounded, buffered execution option for workloads that need more time or a different block size. No mode change, new allowance or live sign-off is implied. D5 remains failed and ordinary native activation remains safety-muted.
+**Approved direction.** Keep the independent supervised rack process. Default to synchronous processing for bounded workloads. Offer a future explicit execution choice at a rack boundary, with the latency cost visible before activation. Evaluate PipeWire's native async scheduling first for a fixed pipeline. Reserve a separate bounded, buffered execution option for workloads that need more time or a different block size. No mode change, new allowance or live sign-off is implied. D5 remains failed and ordinary native activation remains safety-muted.
 
 ## What the 34 events establish
 
@@ -55,3 +55,5 @@ All modes require bounded resource use, validated planes and finite output, rend
 - **C4 teardown.** The [residual test](../../tests/m3/c4.py#L567-L601) verified compensation uncertainty, durable pauses and external cleanup before [stop --release returned stale status 3](../reports/D5-steady/c4-muted.log). This is a failed control-plane regression with a conservative refusal. The available log does not identify which expectation component changed. It establishes neither routing corruption nor a scheduling fault. Preserve the guard and capture both revisions and intervening observations if later authorized.
 
 **Review boundary.** Keep the synchronous zero-extra-delay oracle and every existing acceptance gate. Any future mode needs a separately approved, predeclared latency contract and matched controls from the first eligible sample, including missing, duplicated, displaced and stale audio, graph deadlines, unrelated signal continuity and isolated recovery. No retrospective offsets or reclassification of failed runs.
+
+[Prospective synchronous containment contract](D5-synchronous.md) · [Subsequent activation and cleanup investigation](../reports/D5-activation.md)

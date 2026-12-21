@@ -30,3 +30,5 @@ Record expected and received counts, callback p50/p95/p99/max and deadline headr
 - **Sign-off.** Full unchanged B and service equivalents, interrupted C4 cases, policy coverage, owner disposition of prior failures and explicit usability approval remain mandatory. Any repeat of a failed exercise needs a discriminating reason and authority. No compensation, forced driver, production change or hardware trial.
 
 [Independent delivery report](../reports/D5-steady.md) · Failed shared deadline gate. Campaign stopped for owner review.
+
+[First-cycle investigation and C4 correction](../reports/D5-activation.md) · [Prospective synchronous fault contract](D5-synchronous.md). Original gate remains failed.
