@@ -5,10 +5,15 @@
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
 
+### Routing scope · 21 December 2026
+
+- Apply the [routing responsibility decision](docs/milestones/routing-scope.md). Shoal manages its own edits, saved routing intent and safe processing. It does not classify capture signals or control access by other clients. Independent raw and processed fan-out is normal.
+- Distinguish incorrect Shoal edits from independent external links. External changes may disrupt processing only when they demonstrably compromise correct or safe operation. Retain editing, ownership, feedback, output and worker safeguards.
+
 ### M3 approval · 19 December 2026
 
 - Approve the [M3 architecture and gates](docs/milestones/M3.md). Per-rack processes do not guarantee scheduling isolation. Stop at B for review if a kill or stall disrupts unrelated racks. Measure 48 kHz at 128 and, where supported, 64 frames as exploratory points.
-- Keep parameter identities and validated operations transport-independent. A transient adjustment and a durable commit have distinct meanings regardless of input device. No failure may automatically expose unprocessed microphone audio.
+- Keep parameter identities and validated operations transport-independent. A transient adjustment and a durable commit have distinct meanings regardless of input device. Shoal must never substitute dry audio on failure of a configured wet-only path.
 
 ### M2 approval
 
@@ -164,7 +169,7 @@ The preferred end state is a native PipeWire backend with stable externally rout
 - PipeWire runtime object IDs are ephemeral. Persist stable semantic identifiers where available (node.name, port names/channel positions, device identifiers and other validated properties); handle duplicate/ambiguous names without guessing.
 - Treat desired connections and observed links separately. Reconciliation must be idempotent, limited to Shoal-managed intent, observable and reversible. Cooperate with WirePlumber and manual patchbay changes; define policies for conflict and user overrides.
 - Use a versioned, human-inspectable session format with atomic saves and recoverable previous revisions. Persist per-instance plugin state separately as needed; never silently share it across instances.
-- Missing plugins are explicit placeholders with diagnostics; define safe bypass/silence behaviour rather than blindly pass microphone audio through.
+- Missing plugins are explicit placeholders with diagnostics; define safe bypass/silence behaviour without automatic dry fallback on wet-only paths.
 - No automatic modification of the user's PipeWire/WirePlumber configuration, system default devices, or startup settings without explicit approval.
 
 ### 4.4 Technologies — candidates, not commitments

@@ -2,6 +2,8 @@
 
 **First trial rolled back.** The previous [Voice build](reports/owner-voice.md) rejected the systemd socket before staging. See the [socket correction](reports/owner-socket.md). Keep the existing studio running for any separately confirmed disarmed check. Obtain confirmation separately before handover, staging and arming. No daily cutover. Public D5 remains failed.
 
+**Scope update.** The [routing decision](milestones/routing-scope.md) describes the intended replacement for the current guard. This binary can still disarm on independent meter connections. The previous desktop trial ended with verified rollback. No new activation is authorised by this document.
+
 ## Local kit and checks that need no audio server
 
 From the checkout root, keep `target/owner` private and backed up before cleaning Cargo outputs. The profile, hardware selectors, snapshots, session and binary containing that profile must stay off Git. No system install or autostart.
@@ -34,7 +36,7 @@ Leave the current studio running. In terminal one run `scripts/owner-preview --v
 | Playback, Line, recording peak/RMS and clipping margin | repeat passage, verify Line and recorder | playback within 1 dB, no clipping | — | — |
 | CPU/RSS, deadline headroom, new xruns | refresh counters | no new unexplained xruns or dropouts | — | — |
 
-3. Close all call, streaming, capture and playback clients. Independently mute capture, turn physical monitoring down, check direct monitoring and disable competing auto-restore for this window. When confirmed, the owner stops qpwgraph and Carla using their usual scripts. Verify both have gone, including ports. Check `pw-link -l` and `wpctl status -n`. Retain existing external links, including Discord AUX2/3. If any conflicting, raw mic, duplicate, unknown or missing required external feed remains, abort and roll back. Closing a patchbay can leave links behind. Never use bulk disconnect.
+3. Close all call, streaming, capture and playback clients. Independently mute capture, turn physical monitoring down, check direct monitoring and disable competing auto-restore for this window. When confirmed, the owner stops qpwgraph and Carla using their usual scripts. Verify both have gone, including ports. Check `pw-link -l` and `wpctl status -n`. Retain existing external links, including Discord AUX2/3. If a required path has a conflict, an unintended duplicate, an unresolved binding or a missing feed, abort and roll back. Closing a patchbay can leave links behind. Never use bulk disconnect.
 4. The Clarett was the default capture device. Apps must explicitly select the intended virtual source. Verify per app and check actual connections before opening capture. Never assume a default is wet. Review the historical USB raw-mic rule before restoring the patchbay.
 
 ## Trial commands · only after authorisation
@@ -60,7 +62,7 @@ scripts/owner-preview --voice stage
 scripts/owner-preview --voice status
 ```
 
-Type `stage` only to authorise the reviewed muted bring-up. Verify five bound workers with safety mute, 39 satisfied single active routes, no pauses, no raw, feedback or additional contributors. External buses and the direct Discord monitor remain outside Shoal's mute. If policy suspends a required path, abort rather than forcing a driver or changing the graph to pass. Recheck stable bindings, zero render authority, Voice plugin order and settings, and obtain separate owner confirmation before typing `arm`.
+Type `stage` only to authorise the reviewed muted bring-up. Verify five bound workers with safety mute, 39 satisfied single active routes, no pauses, no unintended dry substitution, no feedback and correct signal sums. External buses and the direct Discord monitor remain outside Shoal's mute. If policy suspends a required path, abort rather than forcing a driver or changing the graph to pass. Recheck stable bindings, zero render authority, Voice plugin order and settings, and obtain separate owner confirmation before typing `arm`.
 
 ```sh
 scripts/owner-preview --voice arm
@@ -86,5 +88,5 @@ Require the same peer, all five permitted with applied controls and advancing me
    carla "$HOME/.config/audio/main-archy.carxp"
    qpwgraph -a -m "$HOME/.config/audio/pb-archy.qpwgraph"
    ```
-   Restore original launch policy and app assignments once. Confirm exactly one intended feed per path, original external owners, defaults, volumes and plugin settings. Check privacy including old raw rules, then a low-level local recording and playback against baseline before reopening clients. Preserve session and evidence. To uninstall after verified rollback, archive the kit and move the local preview directory out of the checkout. No global configuration to remove.
+   Restore original launch policy and app assignments once. Confirm exactly one intended feed per path, original external owners, defaults, volumes and plugin settings. Check intended application assignments and wet paths, then a low-level local recording and playback against baseline before reopening clients. Preserve session and evidence. To uninstall after verified rollback, archive the kit and move the local preview directory out of the checkout. No global configuration to remove.
 4. Daily use requires another decision after a successful trial and rollback, then the two-day check in the [approved plan](milestones/owner-preview.md).
