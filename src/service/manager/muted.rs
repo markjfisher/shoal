@@ -503,6 +503,8 @@ impl Worker {
                     Some(25) => "missing required input",
                     Some(26) => "missing required output",
                     Some(27) => "renderer or plugin fault",
+                    Some(29) => "non-finite output",
+                    Some(30) => "extreme output · float power overflow",
                     _ => "worker lost",
                 };
                 return Err(format!("Native worker · {reason} · {status}"));

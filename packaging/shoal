@@ -340,14 +340,18 @@ def status(item, machine):
     if s["fault"]:
         print("Fault", s["fault"])
     for w in s["muted_workers"]:
-        quantum = (
-            w.get("native", {}).get("progress", {}).get("last", {}).get("duration")
-        )
+        # A newly started or quarantined worker may have no report yet.
+        native = w.get("native") or {}
+        last = (native.get("progress") or {}).get("last") or {}
+        quantum = last.get("duration")
+        outputs = (native.get("meters") or {}).get("outputs") or []
+        over = [str(i) for i, lane in enumerate(outputs, 1) if lane.get("over_range")]
         print(
             w["name"],
             w["state"],
             "render enabled" if w["render_permitted"] else "inhibited",
             f"48000 Hz / {quantum} frames" if quantum else "no clock observation",
+            "peak hold > 0 dBFS on output " + ",".join(over) if over else "",
             w["fault"] or "",
             "review then restart rack" if w["restart_required"] else "",
             "applied",

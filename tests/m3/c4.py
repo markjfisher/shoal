@@ -532,7 +532,7 @@ def storage(f):
     f.edit("activate")
     s = f.settled(3)
     backup = f.session.with_suffix(".previous.json")
-    backup.unlink()
+    assert not backup.exists(), "restoration should not create a backup"
     backup.mkdir()
     f.edit("forget", "feed", "--release", allow=(4,))
     f.check(s)

@@ -43,6 +43,14 @@ with ExitStack() as stack:
             )
         )
     f.session.write_text(json.dumps(d))
+
+    def files():
+        return [
+            (file.read_bytes(), file.stat().st_mtime_ns) if file.exists() else None
+            for file in (f.session, f.session.with_suffix(".previous.json"))
+        ]
+
+    before = files()
     f.launch()
     f.edit("activate")
 
@@ -92,6 +100,7 @@ with ExitStack() as stack:
         f.cmd("C")
         wait(41)
         assert f.links() == base
+        assert files() == before, "automatic routing rewrote the session or backup"
     print(
         "PASS 10 targeted recreations, exactly one external Null and managed Desktop stereo pair each"
     )

@@ -373,6 +373,25 @@ extern "C" fn d5_render(a: &mut Audio, b: &mut Block, cycle: &Cycle, i: u64, o: 
     if !a.run(b, *cycle, cycle.duration as usize, i, o) {
         return 27;
     }
+    validate_output(&b.outputs[..a.outs.len()], cycle.duration as usize)
+}
+
+// A DSP port transports float, including values above nominal full scale.
+// Fail the whole block if a sample is invalid or so extreme that even its
+// instantaneous power overflows binary32. No per-sample saturation or gain.
+fn validate_output(planes: &[[f32; MAX_FRAMES]], n: usize) -> u32 {
+    for plane in planes {
+        for &x in &plane[..n] {
+            if !x.is_finite() {
+                return 29;
+            }
+            // Compare before squaring to avoid raising a hardware FP exception.
+            const POWER_OVERFLOW: f32 = (1_u128 << 64) as f32;
+            if x.abs() >= POWER_OVERFLOW {
+                return 30;
+            }
+        }
+    }
     0
 }
 struct Control {
@@ -621,4 +640,24 @@ fn irregular_handover() {
         "{} identical samples, applied {:?}, {} metadata drops",
         at, changed.applied_at, candidate.progress.drops
     );
+}
+
+#[test]
+fn float_publication_preserves_headroom_and_rejects_invalid_blocks() {
+    let mut planes = [[0.; MAX_FRAMES]; 2];
+    planes[0][..5].copy_from_slice(&[1., -1., 1.5, -4., 1024.]);
+    let original = planes;
+    assert_eq!(validate_output(&planes, MAX_FRAMES), 0);
+    assert_eq!(planes, original);
+    for (x, reason) in [
+        (f32::NAN, 29),
+        (f32::INFINITY, 29),
+        (f32::NEG_INFINITY, 29),
+        (f32::MAX, 30),
+        (-f32::MAX, 30),
+    ] {
+        planes[1][MAX_FRAMES - 1] = x;
+        assert_eq!(validate_output(&planes, MAX_FRAMES - 1), 0);
+        assert_eq!(validate_output(&planes, MAX_FRAMES), reason);
+    }
 }

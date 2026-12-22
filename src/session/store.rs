@@ -329,6 +329,10 @@ impl Editor {
         Ok(held)
     }
     #[cfg(feature = "service")]
+    pub fn recovery_armed(&self) -> bool {
+        read(&self.path.with_extension("running")).is_ok_and(|id| id == self.base.uuid.as_bytes())
+    }
+    #[cfg(feature = "service")]
     pub fn running(&self, active: bool) -> Result<()> {
         let path = self.path.with_extension("running");
         if active {

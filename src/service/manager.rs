@@ -408,6 +408,7 @@ impl Manager {
                 self.reconnect = Instant::now() + Duration::from_millis(200);
                 self.owned.clear();
                 if let Some(j) = self.pending.take() {
+                    self.hold_unconfirmed(&j.keys);
                     for key in j.keys {
                         self.last.insert(key, "Unknown · server lost".into());
                     }
@@ -520,6 +521,17 @@ impl Manager {
         self.verified = pid;
         self.connected = self.view.generation;
     }
+    fn hold_unconfirmed(&mut self, keys: &[String]) {
+        let mut routes = self.editor.base.routes.clone();
+        for r in &mut routes {
+            if keys.contains(&r.key) && r.paused.is_none() {
+                r.paused = Some(REVIEW.into());
+            }
+        }
+        if routes != self.editor.base.routes {
+            let _ = self.save(routes);
+        }
+    }
     fn reconcile(&mut self) {
         let g = self.view.graph.as_ref().unwrap().clone();
         let mut routes = self.editor.base.routes.clone();
@@ -527,7 +539,12 @@ impl Manager {
         let mut excluded = Vec::new();
         let mut withdrawing = HashSet::new();
         for (r, row) in routes.iter_mut().zip(&self.rows) {
-            if r.paused.is_some() {
+            if r.paused.is_some()
+                || self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|j| j.keys.contains(&r.key))
+            {
                 continue;
             }
             if self.fixture_routing() && row.feedback {
@@ -614,15 +631,8 @@ impl Manager {
                 eligible = Some((r.key.clone(), member.pair.unwrap()));
             }
         }
-        if !excluded.is_empty() {
-            // Like automatic creation, leave a durable hold across an
-            // interrupted release. Never replay an uncertain withdrawal.
-            for r in &mut routes {
-                if withdrawing.contains(&r.key) && r.paused.is_none() {
-                    r.paused = Some(REVIEW.into());
-                }
-            }
-        }
+        // A running session already has a durable interruption marker.
+        // Pending automatic work is runtime state. Persist real pauses only.
         if routes != self.editor.base.routes && self.save(routes).is_err() {
             return;
         }
@@ -630,7 +640,10 @@ impl Manager {
             let ticket = format!("scope-{}", self.expect());
             match patch::disconnect(&g, &excluded, &self.owned) {
                 Ok(p) => self.dispatch(withdrawing.into_iter().collect(), p, ticket, None),
-                Err(e) => self.remember(ticket, e, Outcome::Failed),
+                Err(e) => {
+                    self.hold_unconfirmed(&withdrawing.into_iter().collect::<Vec<_>>());
+                    self.remember(ticket, e, Outcome::Failed);
+                }
             }
             return;
         }
@@ -638,14 +651,21 @@ impl Manager {
             && let Some((key, pair)) = eligible
             && let Ok(plan) = patch::plan(&g, pair, false, None, &self.owned)
         {
-            let mut routes = self.editor.base.routes.clone();
-            routes.iter_mut().find(|r| r.key == key).unwrap().paused = Some(REVIEW.into());
-            if self.save(routes).is_ok() {
-                self.dispatch(vec![key], plan, format!("auto-{}", self.expect()), None);
-            }
+            self.dispatch(vec![key], plan, format!("auto-{}", self.expect()), None);
         }
     }
     fn dispatch(&mut self, keys: Vec<String>, plan: Plan, ticket: String, removed: Option<Route>) {
+        if ticket.starts_with("auto-") || ticket.starts_with("scope-") {
+            if !self.editor.recovery_armed() {
+                self.active = false;
+                self.fault = Some("Missing service recovery marker".into());
+                return;
+            }
+            // Retain the stale-writer and preflight checks before dispatch.
+            if self.save(self.editor.base.routes.clone()).is_err() {
+                return;
+            }
+        }
         #[cfg(feature = "service-qa")]
         if std::env::var("SHOAL_INTERRUPT").as_deref()
             == Ok(if plan.remove { "deletion" } else { "creation" })
@@ -654,6 +674,10 @@ impl Manager {
         }
         #[cfg(feature = "service-qa")]
         if std::env::var_os("SHOAL_DELAY_DISPATCH").is_some() {
+            // A QA-only dispatch signal independent of session persistence.
+            if let Some(path) = std::env::var_os("SHOAL_DISPATCH_SIGNAL") {
+                let _ = std::fs::File::create_new(path);
+            }
             std::thread::sleep(Duration::from_millis(350));
         }
         self.writes += 1;
@@ -737,7 +761,10 @@ impl Manager {
                 });
                 "Pending".to_owned()
             }
-            Err(e) => format!("Not submitted · {e}"),
+            Err(e) => {
+                self.hold_unconfirmed(&keys);
+                format!("Not submitted · {e}")
+            }
         };
         for k in keys {
             self.last.insert(k, outcome.clone());
@@ -765,7 +792,7 @@ impl Manager {
                 });
             let mut routes = self.editor.base.routes.clone();
             for r in &mut routes {
-                if job.keys.contains(&r.key) && r.paused.as_deref() == Some(REVIEW) {
+                if job.keys.contains(&r.key) && r.paused.is_none() {
                     r.paused = (!confirmed)
                         .then(|| "Unconfirmed scope change · inspect before resume".into());
                 }
@@ -795,7 +822,7 @@ impl Manager {
             self.dirty = true;
             return;
         }
-        // Clear only the automatic interruption marker. A dispatched job
+        // No document edit for a retired or never-dispatched automatic job. A dispatched job
         // requires positive retirement evidence from the worker's live view
         // and the same absent stream incarnation at the manager.
         if self.active
@@ -809,7 +836,7 @@ impl Manager {
                 .base
                 .routes
                 .iter()
-                .position(|r| r.key == job.keys[0] && r.paused.as_deref() == Some(REVIEW))
+                .position(|r| r.key == job.keys[0] && r.paused.is_none())
             && let Some(app) =
                 plan::application_selector(&self.editor.base, &self.editor.base.routes[i])
             && (status.stale_before_dispatch || {
@@ -832,17 +859,12 @@ impl Manager {
                         .is_some_and(|g| !g.cards.iter().any(|c| c.node.key == stream))
             })
         {
-            let mut routes = self.editor.base.routes.clone();
-            routes[i].paused = None;
-            let reason = match self.save(routes) {
-                Ok(()) if status.stale_before_dispatch => {
-                    "Not dispatched · re-evaluate current application streams".to_owned()
-                }
-                Ok(()) => {
-                    "Stream retired during creation · re-evaluate remaining streams".to_owned()
-                }
-                Err(e) => e,
-            };
+            let reason = if status.stale_before_dispatch {
+                "Not dispatched · re-evaluate current application streams"
+            } else {
+                "Stream retired during creation · re-evaluate remaining streams"
+            }
+            .to_owned();
             self.last.insert(job.keys[0].clone(), reason.clone());
             self.remember(job.ticket, reason, Outcome::Failed);
             return;
@@ -860,21 +882,17 @@ impl Manager {
             && let Some(leg) = job.plan.legs.first()
             && (patch::endpoint(g, leg.pair.0, true).is_err()
                 || patch::endpoint(g, leg.pair.1, false).is_err())
+            && self
+                .editor
+                .base
+                .routes
+                .iter()
+                .any(|r| r.key == job.keys[0] && r.paused.is_none())
         {
-            let mut routes = self.editor.base.routes.clone();
-            if let Some(r) = routes
-                .iter_mut()
-                .find(|r| r.key == job.keys[0] && r.paused.as_deref() == Some(REVIEW))
-            {
-                r.paused = None;
-                let reason = match self.save(routes) {
-                    Ok(()) => "Not dispatched · endpoint retired before creation".to_owned(),
-                    Err(e) => e,
-                };
-                self.last.insert(job.keys[0].clone(), reason.clone());
-                self.remember(job.ticket, reason, Outcome::Failed);
-                return;
-            }
+            let reason = "Not dispatched · endpoint retired before creation".to_owned();
+            self.last.insert(job.keys[0].clone(), reason.clone());
+            self.remember(job.ticket, reason, Outcome::Failed);
+            return;
         }
         // Never replay a client request. M2 allows one fresh automatic
         // plan. In the managed fixture, policy can publish several newer

@@ -148,6 +148,12 @@ def workflow(f, st, mode):
                 d.capture("owner-mixer")
             d.button("back_graph")
             d.send("frame")
+        # Saving layout and managing bookmarks must work in the default
+        # view, with no permission to patch audio.
+        if "live_studio" in base:
+            d.close()
+            d = panel(f.wait())
+            assert not d.view["patching"]
         # Save through the native close request, then verify on a new attachment.
         pt = d.point(node)
         d.pointer("down", pt)
@@ -183,6 +189,21 @@ def workflow(f, st, mode):
                 d.button("recall" + str(i))
             d.capture("views")
             d.button("session_close")
+            assert not d.view["patching"]
+            pt = d.point(node)
+            d.pointer("down", pt)
+            d.pointer("move", (pt[0] + 45, pt[1] - 15))
+            d.pointer("up", (pt[0] + 45, pt[1] - 15))
+            d.send("frame")
+            assert d.view["session"]["dirty"]
+            d.send("save")
+            d.send("frame")
+            assert not d.view["session"]["dirty"]
+            latest = json.loads(f.session.read_text())
+            assert latest["revision"] == saved["revision"] + 1
+            for field in ["routes", "racks", "chains", "bookmarks"]:
+                assert latest[field] == saved[field]
+            print("PASS view-mode move, close prompt, bookmark management and Ctrl+S")
         d.close()
         print(
             "double-click, gain permissions, editable trim, Save and close, layout restored"

@@ -1,4 +1,4 @@
-// Private D5 only. Control publishes once after the supervisor verifies
+// Native F32 processing. Control publishes once after the supervisor verifies
 // the binding. No live borrow survives a dequeue/queue pair.
 #ifdef SHOAL_D5_TRACE
 #include "trace.h"
@@ -97,13 +97,8 @@ static void process(void *data, struct spa_io_position *pos) {
                                 pos->clock.id, n, pos->clock.flags,
                                 atomic_load(&stream)};
     error = d5_render(rt, &planes, &clock, ins, outs);
-#ifdef SHOAL_LIVE
-    if (owner && !error)
-      for (unsigned i=0;i<count[1];++i)
-        for(unsigned j=0;j<n;++j)
-          if (!(planes.out[i][j]>=-1.f && planes.out[i][j]<=1.f))
-            error=27;
-#endif
+    // The Rust renderer validates the entire float block. Conversion to a
+    // bounded hardware format belongs to the sink, never this DSP port.
     ok = !error;
   }
   for (unsigned i = 0; i < count[1]; ++i) {

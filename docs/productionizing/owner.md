@@ -1,5 +1,7 @@
 # Installed studio · desktop handover
 
+**Existing installations** · See the [desktop incident and follow-up candidate](../reports/installed-headroom.md) before an upgrade. Skip the first-time migration on a working studio.
+
 **For review. Wait for separate authorisation before installation, migration or starting desktop audio.** [Private results](../reports/installed.md) · [Approved scope](README.md). The desktop still uses Carla and qpwgraph. No login activation is required.
 
 ## Install once after approval

@@ -537,7 +537,7 @@ def storage(f):
     orig = f.links()
     # Replace the backup destination with a directory in disposable storage.
     backup = f.session.with_suffix(".previous.json")
-    backup.unlink()
+    assert not backup.exists(), "restoration should not create a backup"
     backup.mkdir()
     f.edit("forget", "record-left", "--release", allow=(4,))
     assert f.links() == orig and f.session.read_bytes() == saved
@@ -568,10 +568,12 @@ def uncertain(f):
 
 def duplicate(f):
     f.env["SHOAL_DELAY_DISPATCH"] = "1"
+    gate = f.root / "dispatch"
+    f.env["SHOAL_DISPATCH_SIGNAL"] = str(gate)
     f.service()
     f.edit("activate")
     end = time.monotonic() + 1
-    while not json.loads(f.session.read_text())["routes"][1]["paused"]:
+    while not gate.exists():
         assert time.monotonic() < end
         time.sleep(0.01)
     f.run(

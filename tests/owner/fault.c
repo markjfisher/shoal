@@ -12,13 +12,27 @@ static float marker(unsigned j) {
 }
 static void injected(LADSPA_Handle h, unsigned long n) {
   float **p = h;
+  // Private worker fixture has a single instance. Exercise 16 full quanta
+  // of both signs, then return below full scale without a control edit.
+  static unsigned remaining;
   if (n > 1 && p[0][0] == marker(0) && p[0][1] == marker(1)) {
+    if (INJECT == 4) remaining = 16;
+    if (INJECT == 5) {
+      for (unsigned long i = 0; i < n; i++) p[1][i] = 0x1p70f;
+      return;
+    }
     if (INJECT == 1) raise(SIGKILL);
     if (INJECT == 2) for (;;) pause();
     if (INJECT == 3) {
       p[1][0] = NAN;
       return;
     }
+  }
+  if (remaining) {
+    --remaining;
+    for (unsigned long i = 0; i < n; i++)
+      p[1][i] = (i & 1) ? 2.5f : -2.5f;
+    return;
   }
   for (unsigned long i = 0; i < n; i++)
     p[1][i] = -p[0][i];

@@ -88,9 +88,7 @@ impl Document {
                 "Layout changed elsewhere or disconnected · review and discard or reconnect",
             )?;
             let rack = nav.patch.rack_state().is_some();
-            if rack && !nav.patch.enabled {
-                return Err("Enable managed editing before saving".into());
-            }
+            // The service validates this as layout-only even on a rack session.
             let rev = authority.save(&self.layout.draft, token.clone(), rack)?;
             self.editor.base = self.layout.draft.clone();
             self.editor.base.revision = rev;
@@ -289,9 +287,6 @@ impl Library {
         let Some(doc) = &mut self.active else { return };
         if doc.synced.is_none() || nav.ws.dragging() {
             return;
-        }
-        if nav.patch.rack_state().is_some() && !nav.patch.enabled {
-            doc.edit = nav.ws.edit;
         }
         if doc.edit != nav.ws.edit {
             doc.edit = nav.ws.edit;
@@ -666,17 +661,7 @@ impl Library {
                 );
             }
             ui.label(if self.attached{"Save layout before closing? Managed audio continues."}else{"Save node positions and bookmarks before closing? Temporary links are handled separately."});
-            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
-            if !allowed {
-                ui.colored_label(
-                    Color32::LIGHT_YELLOW,
-                    "Cancel and enable managed editing to save this layout.",
-                );
-            }
-            if nav.patch.clicked(
-                ui.add_enabled(allowed, Button::new("Save and close")),
-                "save_exit",
-            ) {
+            if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
                 doc.save(nav)?;
             } else if nav
                 .patch
@@ -721,21 +706,8 @@ impl Library {
                     if dirty { "Unsaved changes" } else { "Saved" }
                 ),
             );
-            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
-            if dirty && !allowed {
-                ui.colored_label(
-                    Color32::LIGHT_YELLOW,
-                    "Enable managed editing to save this layout.",
-                );
-            }
             ui.horizontal_wrapped(|ui| {
-                if action(
-                    ui,
-                    nav,
-                    "Save layout   Ctrl+S",
-                    "save_layout",
-                    dirty && allowed,
-                ) {
+                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
                     self.save(nav);
                 }
                 if action(ui, nav, "Discard layout changes", "discard", dirty) {
@@ -795,22 +767,6 @@ impl Library {
             return Ok(());
         };
         let current = CameraView::capture(nav.ws.camera, nav.size);
-        if self.attached && !nav.patch.enabled {
-            for (i, b) in doc.layout.draft.bookmarks.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(&b.name);
-                    if nav
-                        .patch
-                        .clicked(ui.button("Recall"), &format!("recall{i}"))
-                    {
-                        nav.ws.camera = b.view.restore(nav.size);
-                        nav.manual_camera = true;
-                    }
-                });
-            }
-            ui.label("Enable editing to change named views.");
-            return Ok(());
-        }
         ui.label("Save layout stores positions and named views together.");
         let name = self.bookmark.trim();
         let valid =
@@ -831,17 +787,7 @@ impl Library {
                 doc.layout.bookmark(&self.bookmark, current, false)?;
                 self.bookmark.clear();
             }
-            let allowed = nav.patch.rack_state().is_none() || nav.patch.enabled;
-            if doc.dirty() && !allowed {
-                ui.label("Enable managed editing to save.");
-            }
-            if action(
-                ui,
-                nav,
-                "Save layout",
-                "save_layout",
-                doc.dirty() && allowed,
-            ) {
+            if action(ui, nav, "Save layout", "save_layout", doc.dirty()) {
                 doc.save(nav)?;
             }
             Ok::<_, String>(())

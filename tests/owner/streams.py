@@ -39,6 +39,7 @@ def setup(f, stale, existing=False):
     f.session.write_text(json.dumps(doc))
     if stale:
         f.base[0] = Path(os.environ["SHOAL_GUI_CLI"]).resolve()
+        f.env["SHOAL_DISPATCH_SIGNAL"] = str(f.root / "dispatch")
         f.env["SHOAL_DELAY_DISPATCH"] = "1"  # Existing service-qa dispatch barrier.
     if existing:
         f.cmd("b")
@@ -164,9 +165,11 @@ def external(f):
 
 
 def interrupted(f, base):
+    gate = f.root / "dispatch"
+    gate.unlink()
     f.cmd("b")
     end = time.monotonic() + 4
-    while not json.loads(f.session.read_text())["routes"][-2]["paused"]:
+    while not gate.exists():
         assert time.monotonic() < end
     # A second matching stream arrives while the first FL creation is still queued.
     f.cmd("j")

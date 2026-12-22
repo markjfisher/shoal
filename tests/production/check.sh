@@ -11,7 +11,7 @@ SHOAL_INSTALLED_TEST=$(mktemp -d "$PWD/target/qualification-XXXXXXXX")
 out=$SHOAL_INSTALLED_TEST
 echo "$out"
 backup=$(realpath "${1:?path to the verified migration backup}")
-cp -r target/studio-kit "$out/kit"
+cp -r "${SHOAL_TEST_KIT:-target/studio-kit}" "$out/kit"
 "$out/kit/install" --prefix "$out/prefix"
 cli="$out/prefix/bin/shoal"
 bin=$(dirname "$(realpath "$cli")")
@@ -26,11 +26,13 @@ cc -O3 tests/owner/long.c -o "$out/long" -lm
 cc -O3 tests/owner/lag.c -o "$out/lag" -lm
 cc -O2 -Wall -Werror -DSHOAL_D5_TIMINGS -DSHOAL_D5_TRACE -DSHOAL_OWNER_SIGNAL tests/d5/probe.c $(pkg-config --cflags --libs libpipewire-0.3) -o "$out/probe"
 python tests/owner/studio.py
+python tests/production/status.py "$cli"
 python tests/production/migrate.py "$cli" "$backup"
 python tests/production/attach.py "$cli"
 python tests/production/lifecycle.py "$cli"
 python tests/production/degraded.py
 python tests/production/routing.py
+python tests/production/headroom.py
 for mode in control supervised; do
     python tests/owner/signal_check.py "$mode"
     python tests/owner/score.py "$mode"
