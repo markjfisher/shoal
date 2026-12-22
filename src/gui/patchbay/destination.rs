@@ -14,7 +14,9 @@ fn name(g: &Graph, id: Token) -> String {
 
 fn destination_row(ui: &mut Ui, action: &str, destination: &str) {
     ui.horizontal_top(|ui| {
-        ui.add_sized([124., 0.], Label::new(action).halign(Align::Min));
+        ui.allocate_ui_with_layout(vec2(124., 0.), Layout::right_to_left(Align::Min), |ui| {
+            ui.label(format!("{action}:"));
+        });
         ui.add(Label::new(destination).wrap());
     });
 }
@@ -254,6 +256,32 @@ impl Patchbay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn destination_columns_align() {
+        let ctx = Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                destination_row(ui, "Keep connected", "Desktop Audio");
+                destination_row(ui, "Disconnect", "Null Audio");
+            });
+        });
+        output.textures_delta.clear();
+        let mut labels = std::collections::HashMap::new();
+        for shape in output.shapes {
+            if let Shape::Text(text) = shape.shape {
+                labels.insert(
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                );
+            }
+        }
+        let right = labels["Keep connected:"].right();
+        let left = labels["Desktop Audio"].left();
+        assert!((right - labels["Disconnect:"].right()).abs() <= 1.);
+        assert_eq!(left, labels["Null Audio"].left());
+        assert!(right < left);
+    }
+
     #[test]
     fn primary_wire_offers_each_send_once_and_never_itself() {
         let mut ids = crate::model::Inventory::new(1);
