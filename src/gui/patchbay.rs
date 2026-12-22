@@ -11,6 +11,7 @@ use crate::{
 };
 use eframe::egui::*;
 
+const REMEMBER: &str = "WirePlumber may save a move. Enable Remember for Replace or use Add once.";
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
@@ -19,6 +20,8 @@ pub struct Patchbay {
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,
     pub temporary: bool,
+    pub replace: bool,
+    destination: Option<(u64, patch::destination::Move)>,
     external_review: Option<(u64, Vec<patch::Removal>)>,
     pub status: Status,
     #[cfg(feature = "gui-qa")]
@@ -54,6 +57,7 @@ impl Patchbay {
             || self.details
             || self.review.is_some()
             || self.external_review.is_some()
+            || self.destination.is_some()
     }
     pub fn begin(&mut self, v: &View, client: Option<&Client>, ctx: &Context, veto: bool) {
         #[cfg(feature = "gui-qa")]
@@ -102,6 +106,21 @@ impl Patchbay {
             self.notice = None;
         }
         self.revision = v.revision;
+        if !self.enabled || !matches!(v.phase, Phase::Live) || self.temporary {
+            self.replace = false;
+            self.destination = None;
+        }
+        if self
+            .destination
+            .as_ref()
+            .is_some_and(|(rev, _)| *rev != v.revision)
+        {
+            self.destination = None;
+            self.warn(
+                ctx,
+                "Playback graph changed · review destination again".into(),
+            );
+        }
         if !matches!(v.phase, Phase::Live) {
             self.boundary = None;
             self.drag = None;
@@ -210,6 +229,18 @@ impl Patchbay {
             );
             self.clicked(button, "remember");
             self.temporary = !remember;
+            self.replace &= remember;
+            ui.selectable_value(&mut self.replace, false, "Add")
+                .on_hover_text("Keep the current destination and add a send");
+            ui.add_enabled_ui(remember, |ui| {
+                ui.selectable_value(&mut self.replace, true, "Replace")
+                    .on_hover_text("Move the whole playback stream and keep other sends");
+            })
+            .response
+            .on_disabled_hover_text(REMEMBER);
+            if !remember {
+                ui.small("Replace needs Remember").on_hover_text(REMEMBER);
+            }
         }
     }
     pub fn candidate(&self, g: &Graph, pair: Pair, rev: u64) -> Result<Option<Plan>, String> {
@@ -224,6 +255,22 @@ impl Patchbay {
         }
         if self.rack_state().is_some_and(|s| !s.active()) {
             return Err("Activate the session in Racks first".into());
+        }
+        if self.replace {
+            if self.temporary {
+                return Err(REMEMBER.into());
+            }
+            let r =
+                patch::destination::Move::review(g, pair.0.0, Some(pair.1.0), &self.status.owned)?;
+            let m = r
+                .members
+                .into_iter()
+                .find(|m| m.stream == r.source)
+                .unwrap();
+            if !m.plan.legs.iter().any(|l| l.pair == pair) {
+                return Err("Use matching channels for Replace".into());
+            }
+            return Ok(Some(m.plan));
         }
         let plan = patch::gesture(g, pair, self.stereo)?;
         if let (Some(a), Some(p)) = (&self.managed, &plan) {
@@ -291,6 +338,23 @@ impl Patchbay {
             a.action = Some(("disconnect", serde_json::to_string(&items).unwrap(), true));
         }
     }
+    pub fn review_destination(
+        &mut self,
+        ctx: &Context,
+        g: &Graph,
+        source: Token,
+        to: Option<Token>,
+    ) {
+        self.replace = false;
+        if self.temporary {
+            self.warn(ctx, REMEMBER.into());
+            return;
+        }
+        match patch::destination::Move::review(g, source, to, &self.status.owned) {
+            Err(e) => self.warn(ctx, e),
+            Ok(r) => self.destination = Some((self.revision, r)),
+        }
+    }
     pub fn queue(&mut self, plan: Plan) {
         self.notice = None;
         self.pending = plan
@@ -306,7 +370,9 @@ impl Patchbay {
             && let Some(plan) = &self.preview
         {
             let n = plan.legs.iter().filter(|l| l.existing.is_none()).count();
-            let title = if self.temporary {
+            let title = if self.replace {
+                "Replace whole stream · keep other sends"
+            } else if self.temporary {
                 "Connect once"
             } else if n == 1 {
                 "Save route"
@@ -488,6 +554,58 @@ impl Patchbay {
                 self.diagnostics.clear();
                 self.details = false;
             }
+        } else if let Some((_, r)) = self.destination.clone()
+            && let Some(g) = v.graph.as_deref()
+        {
+            let name = |id| {
+                g.cards
+                    .iter()
+                    .find(|c| c.node.key == id)
+                    .map(|c| crate::workspace::friendly(g, c))
+                    .unwrap_or_default()
+            };
+            let action = if r.reset {
+                "Return to default"
+            } else {
+                "Replace"
+            };
+            ui.heading(format!("{action} · {}", name(r.sink)));
+            for m in &r.members {
+                ui.label(format!(
+                    "{} #{} · {} → {}",
+                    name(m.stream),
+                    m.stream.id,
+                    name(m.previous),
+                    name(r.sink)
+                ));
+                for l in &m.plan.legs {
+                    super::copyable(ui, &l.label);
+                }
+            }
+            if !r.release.is_empty() {
+                ui.label(format!(
+                    "Hand off {} Shoal wires at this sink and remove their saved Add rules. Keep other sends.",
+                    r.release.len()
+                ));
+            }
+            ui.separator();
+            ui.label("Shared WirePlumber preference");
+            super::copyable(ui, &r.scope);
+            ui.label(if r.reset {
+                "Clear the desktop preference for this identity, including future launches outside Shoal. Move the selected stream to the current default."
+            }else{
+                "WirePlumber can remember this sink for every default stream sharing this key, even in other applications and sessions. This overrides the selected stream’s current target now. New streams declaring a target keep their choice."
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() || escape {
+                    self.destination = None;
+                } else if ui.button(format!("{action} for this scope")).clicked()
+                    && let Some(a) = &mut self.managed
+                {
+                    self.destination = None;
+                    a.action = Some(("destination", serde_json::to_string(&r).unwrap(), true));
+                }
+            });
         } else if let Some((rev, items)) = self.external_review.clone() {
             ui.heading(match items.len() {
                 1 => "Disconnect this link?".to_owned(),
@@ -666,6 +784,24 @@ impl Patchbay {
         } else {
             ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
             ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
+        }
+        if self.enabled
+            && single
+            && g.policy.streams.contains_key(&w.from.0.id)
+            && self.managed.is_some()
+        {
+            if self.temporary {
+                ui.label(REMEMBER);
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Replace with this sink").clicked() {
+                        self.review_destination(ui.ctx(), g, w.from.0, Some(w.to.0))
+                    }
+                    if ui.button("Return to default").clicked() {
+                        self.review_destination(ui.ctx(), g, w.from.0, None)
+                    }
+                });
+            }
         }
         if self.status.owned.contains(&key) {
             ui.colored_label(

@@ -26,6 +26,13 @@ shoal
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
+## Application destinations after the Add and Replace upgrade
+
+- **Add** keeps the current destination. Use it for extra sends and individual channels. Existing rules continue unchanged. Turn Remember off for a temporary send. WirePlumber can persist moves, so Replace requires Remember.
+- **Replace** moves the whole playback stream. In edit mode, select Replace and drag a matching channel to a stereo or mono sink. For WoW already connected to Games Audio, select **one Games wire** and choose **Replace with this sink**. Check both channels and the WirePlumber key before confirming. Shoal converts the matching sends and returns the toolbar to Add.
+- The displayed preference applies across desktop sessions. Other default streams sharing the key can move too. A declared destination can be overridden for the selected live stream. A later launch with a fresh explicit target keeps that target. Leave Omaview on Add to retain both Null and Desktop.
+- **Return to default** in the wire or stream inspector clears the shared preference and moves the selected stream to the current desktop default. A later desktop move takes precedence. Shoal never changes the system default. If confirmation fails, inspect the actual primary and any paused Add rules before resuming.
+
 ## Historical first installation and revision 348 migration
 
 The archived commands below describe the completed initial handover. Do not run these for upgrades. Use your regular user, with the normal XDG environment and no test variables. Keep Carla running for the baseline. Close all Shoal writers. This kit needs Python 3.11+, PipeWire, Wayland/OpenGL, Lilv and the local plugin set. No Cargo at runtime. Keep the extracted installer and original archive.

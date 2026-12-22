@@ -24,7 +24,11 @@ pub fn declared(g: &Graph, c: &Card) -> Result<Option<Selector>> {
     let Some(raw) = playback_target(c) else {
         return Ok(None);
     };
+    let overridden = patch::destination::overridden_declaration(g, c.node.key);
     let mut matches = g.cards.iter().filter(|peer| {
+        if let Some(target) = overridden {
+            return peer.node.key == target;
+        }
         let named = matches!(&peer.node.record.facts,Facts::Node{name:Some(n),..} if n==raw);
         let numeric = raw
             .parse::<u64>()

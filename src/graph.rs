@@ -24,6 +24,8 @@ pub struct Wire {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Graph {
+    #[serde(default)]
+    pub policy: crate::patch::destination::Policy,
     pub devices: Vec<Item>,
     pub cards: Vec<Card>,
     pub wires: Vec<Wire>,
@@ -32,7 +34,10 @@ pub struct Graph {
 impl Graph {
     // Called only after Inventory::snapshot validates parents and endpoints.
     pub fn project(inventory: &Inventory, records: Vec<&Record>) -> Self {
-        let mut graph = Self::default();
+        let mut graph = Self {
+            policy: inventory.policy.clone(),
+            ..Self::default()
+        };
         let mut nodes = BTreeMap::new();
         let mut ports = Vec::new();
         for r in records {

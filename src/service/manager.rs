@@ -1,4 +1,5 @@
 use super::*;
+mod destination;
 #[cfg(feature = "service-qa")]
 mod lab;
 mod model;
@@ -57,6 +58,7 @@ struct Manager {
     connected: u64,
     reconnect: Instant,
     pending: Option<Job>,
+    moving: Option<destination::Handoff>,
     owned: HashSet<Token>,
     bindings: HashMap<String, Vec<Bound>>,
     last: HashMap<String, String>,
@@ -169,6 +171,7 @@ pub fn run(
         connected: 0,
         reconnect: Instant::now(),
         pending: None,
+        moving: None,
         owned: HashSet::new(),
         bindings: HashMap::new(),
         last: HashMap::new(),
@@ -441,6 +444,7 @@ impl Manager {
             self.dirty = true;
         }
         self.receive();
+        self.poll_destination();
         if (self.muted.is_none() || self.fixture_routing())
             && matches!(self.view.phase, Phase::Disconnected(_))
             && Instant::now() >= self.reconnect
@@ -504,8 +508,10 @@ impl Manager {
         if self.dirty {
             self.refresh();
             if self.active && self.live() && self.fault.is_none() {
-                self.reconcile();
-                self.history_gap = false;
+                if self.moving.is_none() {
+                    self.reconcile();
+                    self.history_gap = false;
+                }
                 self.refresh();
             }
             // One published revision per main loop. Commands can also
@@ -797,6 +803,10 @@ impl Manager {
         let job = self.pending.take().unwrap();
         self.feed.1.acknowledge(false);
         self.refresh();
+        if self.moving.is_some() {
+            self.released(status);
+            return;
+        }
         if job.ticket.starts_with("scope-") {
             let confirmed = !status.failed
                 && !status.unknown
@@ -1225,11 +1235,20 @@ impl Manager {
             }
             routes.push(out);
         }
-        let pending = self.pending.as_ref().map(|j| {
-            let status = self.feed.1.status();
-            json!({"request":j.ticket, "keys":j.keys, "remove":j.remove,
+        let pending = self
+            .pending
+            .as_ref()
+            .map(|j| {
+                let status = self.feed.1.status();
+                json!({"request":j.ticket, "keys":j.keys, "remove":j.remove,
                 "unknown":status.unknown,"diagnostics":status.lines})
-        });
+            })
+            .or_else(|| {
+                self.moving.as_ref().map(|h| {
+                    json!({"request":h.ticket,"keys":h.keys,"remove":false,
+                "unknown":false,"diagnostics":["Checking desktop destination"]})
+                })
+            });
         let mut links = vec![];
         let mut ports = vec![];
         if let Some(g) = &self.view.graph {
@@ -1322,6 +1341,7 @@ impl Manager {
                         | "manage"
                         | "patch"
                         | "patch-once"
+                        | "destination"
                         | "disconnect"
                         | "unlink-external"
                 ))
@@ -1487,8 +1507,8 @@ impl Manager {
             (_, Some(_)) if rack => {}
             ("activate" | "stop", None)
             | (
-                "layout" | "patch" | "patch-once" | "disconnect" | "unlink-external" | "manage"
-                | "add" | "pause" | "resume" | "narrow" | "forget",
+                "layout" | "patch" | "patch-once" | "destination" | "disconnect"
+                | "unlink-external" | "manage" | "add" | "pause" | "resume" | "narrow" | "forget",
                 Some(_),
             ) => {}
             _ => {
@@ -1529,7 +1549,7 @@ impl Manager {
                 "Stale, replayed or missing --expect · request fresh status",
             );
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.moving.is_some() && msg.op != "stop" {
             return error(3, "Operation pending · inspect result and resync");
         }
         if let Some(s) = &self.muted
@@ -1637,6 +1657,7 @@ impl Manager {
         match result {
             Ok(text) => {
                 if self.pending.is_none()
+                    && self.moving.is_none()
                     && self.results.back().is_none_or(|(id, _, _)| id != &ticket)
                 {
                     self.remember(ticket.clone(), text.clone(), Outcome::Complete);
@@ -1672,6 +1693,16 @@ impl Manager {
                 return Err(e);
             }
             return Ok("Layout saved".into());
+        }
+        if msg.op == "destination" {
+            if !msg.edit
+                || !msg.release
+                || !self.active
+                || !self.muted.as_ref().is_some_and(|s| s.production())
+            {
+                return Err("Explicit destination confirmation in live edit mode required".into());
+            }
+            return self.destination(arg, ticket);
         }
         if msg.op == "disconnect" {
             if !msg.edit || !msg.release || !self.active {
@@ -1948,3 +1979,6 @@ impl Manager {
         Ok("Live edit submitted".into())
     }
 }
+
+#[cfg(test)]
+mod destination_test;

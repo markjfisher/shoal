@@ -204,6 +204,46 @@ fn node_update(
     next
 }
 
+#[cfg(feature = "service")]
+fn playback(p: &Properties<'_>) -> crate::patch::destination::Stream {
+    let key = if p.string("media.role").as_deref() == Some("Notification") {
+        Some("media.role:Notification".into())
+    } else {
+        [
+            "application.id",
+            "application.name",
+            "media.name",
+            "node.name",
+        ]
+        .into_iter()
+        .find_map(|k| p.string(k).map(|s| format!("{k}:{s}")))
+    };
+    crate::patch::destination::Stream {
+        scope: key.map(|key| format!("Output/Audio:{key}")),
+        object: p.string("target.object"),
+        legacy: p.string("node.target"),
+        blocked: ["node.dont-move", "node.dont-reconnect", "node.exclusive"]
+            .into_iter()
+            .any(|k| p.flag(k) == Some(true))
+            || p.flag("state.restore-target") == Some(false),
+    }
+}
+
+#[cfg(feature = "service")]
+fn update_playback(inv: &mut Inventory, id: u32, props: Option<&DictRef>) {
+    if let Some(props) = props
+        && props.get("media.class") == Some("Stream/Output/Audio")
+    {
+        let stream = playback(&Properties(Some(props)));
+        if inv.policy.streams.get(&id) != Some(&stream) {
+            inv.policy.streams.insert(id, stream);
+            inv.dirty = true;
+        }
+    } else {
+        inv.dirty |= inv.policy.streams.remove(&id).is_some();
+    }
+}
+
 fn bind(
     registry: &Registry,
     obj: &GlobalObject<&DictRef>,
@@ -215,12 +255,19 @@ fn bind(
     // Info events carry complete property dictionaries when properties change.
     // State-only notifications must retain the previous dictionary and vice versa.
     macro_rules! listen {
-        ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr) => {{
+        ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr $(, $node_props:expr)?) => {{
             let proxy: $ty = registry.bind(obj)?;
             let listener = proxy
                 .add_listener_local()
                 .info(move |$info| {
-                    model.borrow_mut().update(token, |prior| {
+                    let mut inv = model.borrow_mut();
+                    $(
+                    #[cfg(feature = "service")]
+                    if $node_props && inv.current(token) {
+                        update_playback(&mut inv,id,$info.props());
+                    }
+                    )?
+                    inv.update(token, |prior| {
                         let $p = Properties($info.props());
                         let $old = prior.map(|r| &r.facts);
                         let serial = $p
@@ -283,15 +330,19 @@ fn bind(
                 }
             }
         }),
-        ObjectType::Node => listen!(Node, |info, p, old| {
-            let mask = info.change_mask();
-            node_update(
-                old,
-                p,
-                mask,
-                mask.contains(NodeChangeMask::STATE).then(|| info.state()),
-            )
-        }),
+        ObjectType::Node => listen!(
+            Node,
+            |info, p, old| {
+                let mask = info.change_mask();
+                node_update(
+                    old,
+                    p,
+                    mask,
+                    mask.contains(NodeChangeMask::STATE).then(|| info.state()),
+                )
+            },
+            info.change_mask().contains(NodeChangeMask::PROPS)
+        ),
         ObjectType::Link => listen!(Link, |info, p, old| {
             if let Some(previous) =
                 old.filter(|_| !info.change_mask().contains(LinkChangeMask::STATE))
@@ -461,6 +512,8 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         retired.borrow_mut().sync(seq.raw());
         Ok::<_, pw::Error>(seq)
     };
+    #[cfg(feature = "service")]
+    let metadata_local = Rc::new(Cell::new(None));
     let _core_listener = core
         .add_listener_local()
         .done({
@@ -480,7 +533,16 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             #[cfg(feature = "service")]
             let (removal, rejection) = (removal.clone(), rejection.clone());
             let retired = retired.clone();
+            #[cfg(feature = "service")]
+            let metadata_local = metadata_local.clone();
             move |id, _seq, code, msg| {
+                #[cfg(feature = "service")]
+                if metadata_local.get() == Some(id) && matches!(code, -2 | -13 | -1) {
+                    // A refused move does not invalidate the registry. The
+                    // handoff requires positive metadata and link evidence.
+                    eprintln!("Desktop metadata request refused ({code}) · {msg}");
+                    return;
+                }
                 // A request-local registry refusal is an edit failure. Other
                 // errors still invalidate the observation connection.
                 #[cfg(feature = "service")]
@@ -502,6 +564,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         })
         .register();
 
+    #[cfg(feature = "service")]
+    let metadata = Rc::new(RefCell::new(
+        None::<(u32, pw::metadata::MetadataListener, pw::metadata::Metadata)>,
+    ));
     let bindings = Rc::new(RefCell::new(HashMap::new()));
     #[cfg(feature = "service")]
     let clients = sink.patch().is_some();
@@ -515,7 +581,42 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let health = health.clone();
             let bindings = bindings.clone();
             let retired = retired.clone();
+            #[cfg(feature = "service")]
+            let metadata = metadata.clone();
+            #[cfg(feature = "service")]
+            let metadata_local = metadata_local.clone();
             move |obj| {
+                #[cfg(feature = "service")]
+                if clients
+                    && obj.type_ == ObjectType::Metadata
+                    && obj.props.and_then(|p| p.get("metadata.name")) == Some("default")
+                {
+                    if metadata.borrow().is_some() || obj.permissions.bits() & 0o300 != 0o300 {
+                        return;
+                    }
+                    let Some(registry) = registry.upgrade() else {
+                        return;
+                    };
+                    let Ok(proxy) = registry.bind::<pw::metadata::Metadata, _>(obj) else {
+                        return;
+                    };
+                    let id = obj.id;
+                    let model = model.clone();
+                    model.borrow_mut().policy.metadata = Some(id);
+                    model.borrow_mut().dirty = true;
+                    let listener = proxy
+                        .add_listener_local()
+                        .property(move |subject, key, _, value| {
+                            let mut inv = model.borrow_mut();
+                            inv.dirty |= inv.policy.property(subject, key, value);
+                            0
+                        })
+                        .register();
+                    retired.borrow_mut().0.remove(&proxy.upcast_ref().id());
+                    metadata_local.set(Some(proxy.upcast_ref().id()));
+                    *metadata.borrow_mut() = Some((id, listener, proxy));
+                    return;
+                }
                 if clients && obj.type_ == ObjectType::Client {
                     // Missing metadata leaves the stream temporary-only.
                     let Some(registry) = registry.upgrade() else {
@@ -572,7 +673,21 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         .global_remove({
             let retired = retired.clone();
             let model = model.clone();
+            #[cfg(feature = "service")]
+            let metadata = metadata.clone();
             move |id| {
+                #[cfg(feature = "service")]
+                if metadata.borrow().as_ref().is_some_and(|m| m.0 == id) {
+                    let (_, _listener, proxy) = metadata.borrow_mut().take().unwrap();
+                    retired.borrow_mut().retire(proxy.upcast_ref().id(), id);
+                    metadata_local.set(None);
+                    drop(_listener);
+                    let mut inv = model.borrow_mut();
+                    inv.policy.metadata = None;
+                    inv.policy.default_sink = None;
+                    inv.policy.targets.clear();
+                    inv.dirty = true;
+                }
                 model.borrow_mut().remove(id);
                 if let Some(binding) = bindings.borrow_mut().remove(&id) {
                     retired.borrow_mut().retire(binding.local, id);
@@ -686,6 +801,26 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             inventory.dirty = true;
         }
         #[cfg(feature = "service")]
+        if let Some((view, server)) = sink.patch()
+            && let Ok(write) = server.destinations.try_recv()
+        {
+            let valid = !inventory.dirty
+                && view.revision == write.revision
+                && view.generation == write.generation
+                && matches!(view.phase, crate::feed::Phase::Live)
+                && Instant::now() < write.until;
+            let meta = metadata.borrow();
+            let sent = if valid && let Some((_, _, proxy)) = meta.as_ref() {
+                for id in write.subjects {
+                    proxy.set_property(id, "target.object", Some("Spa:Id"), Some(&write.value));
+                }
+                true
+            } else {
+                false
+            };
+            let _ = write.sent.send(sent);
+        }
+        #[cfg(feature = "service")]
         if !worker.removing() {
             removal.set(None);
         }
@@ -720,6 +855,23 @@ mod tests {
         assert!(retired.consume(0, -2, "unknown resource 241 op:7"));
         assert!(!retired.consume(0, -2, "unknown resource 241 op:7"));
         assert!(!retired.consume(241, -2, "no global 230"));
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn desktop_scope_uses_node_properties_and_notification_exception() {
+        let p = properties! {"application.name"=>"Game","media.name"=>"Track","application.process.binary"=>"wine"};
+        assert_eq!(
+            playback(&Properties(Some(p.dict()))).scope.as_deref(),
+            Some("Output/Audio:application.name:Game")
+        );
+        let p = properties! {"media.role"=>"Notification","application.id"=>"org.app","node.dont-move"=>"true"};
+        let d = playback(&Properties(Some(p.dict())));
+        assert_eq!(
+            d.scope.as_deref(),
+            Some("Output/Audio:media.role:Notification")
+        );
+        assert!(d.blocked);
     }
 
     #[test]

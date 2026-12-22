@@ -308,11 +308,16 @@ impl Navigation {
                     .patch
                     .candidate(g, crate::patch::Pair(start, (node, port)), rev)
                 {
+                    Ok(Some(_)) if self.patch.replace => {
+                        self.patch
+                            .review_destination(ui.ctx(), g, start.0, Some(node))
+                    }
                     Ok(Some(plan)) => self.patch.queue(plan),
                     Ok(None) => {}
                     Err(reason) => self.patch.warn(ui.ctx(), reason),
                 }
             }
+            self.patch.replace = false;
             return;
         }
         if p.pan

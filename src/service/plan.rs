@@ -205,6 +205,10 @@ pub fn indexed(
                     row.link = None;
                     row.state = "conflict";
                     row.reason = "Multiple matching links".into();
+                } else if row.links.is_empty() && patch::destination::selected(g, a.0) == Some(b.0)
+                {
+                    row.state = "waiting";
+                    row.reason = "Waiting for WirePlumber primary channels".into();
                 } else if row.links.is_empty() {
                     match patch::plan(g, p, false, None, owned) {
                         Err(e) => row.reason = e,

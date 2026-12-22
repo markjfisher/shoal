@@ -1,5 +1,6 @@
 //! Pure routing decisions over a confirmed snapshot. Nothing in this module
 //! infers ownership from names, endpoint equality or object properties.
+pub mod destination;
 pub mod native;
 mod worker;
 use crate::{

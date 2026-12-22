@@ -350,3 +350,32 @@ fn arbitrary_batch_revalidates_ownership_and_stops_on_timeout_or_lost_authority(
         assert_eq!(t.calls, 0);
     }
 }
+
+#[test]
+fn desktop_metadata_precedence_and_retirement() {
+    let mut inv = fixture();
+    let mut g = graph(&inv);
+    for c in &mut g.cards {
+        let id = c.node.key.id;
+        c.node.record.serial = Some(3 - id as u64);
+        if let Facts::Node { class, name, .. } = &mut c.node.record.facts {
+            *class = Some("Audio/Sink".into());
+            *name = Some(format!("sink{id}"));
+        }
+    }
+    let src = inv.announce(99);
+    let p = &mut g.policy;
+    p.streams.insert(src.id, destination::Stream::default());
+    p.property(0, Some("default.audio.sink"), Some(r#"{"name":"sink1"}"#));
+    assert!(p.property(src.id, Some("target.node"), Some("2")));
+    assert_eq!(destination::selected(&g, src), Some(inv.token(2)));
+    g.policy.property(src.id, Some("target.object"), Some("2"));
+    assert_eq!(destination::selected(&g, src), Some(inv.token(1)));
+    g.policy.property(src.id, Some("target.object"), None);
+    assert_eq!(destination::selected(&g, src), Some(inv.token(2)));
+    g.policy.property(src.id, Some("target.object"), Some("-1"));
+    assert_eq!(destination::selected(&g, src), Some(inv.token(1)));
+    inv.policy = g.policy;
+    inv.remove(src.id);
+    assert!(inv.policy.targets.is_empty() && inv.policy.streams.is_empty());
+}

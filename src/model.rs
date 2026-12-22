@@ -102,6 +102,8 @@ struct Entry {
 }
 
 pub struct Inventory {
+    #[cfg(feature = "service")]
+    pub policy: crate::patch::destination::Policy,
     pub generation: u64,
     next: u64,
     entries: BTreeMap<u32, Entry>,
@@ -114,6 +116,8 @@ impl Inventory {
     pub fn new(generation: u64) -> Self {
         Self {
             generation,
+            #[cfg(feature = "service")]
+            policy: Default::default(),
             next: 0,
             entries: BTreeMap::new(),
             clients: BTreeMap::new(),
@@ -189,6 +193,11 @@ impl Inventory {
         }
     }
     pub fn remove(&mut self, id: u32) {
+        #[cfg(feature = "service")]
+        {
+            self.policy.streams.remove(&id);
+            self.policy.targets.remove(&id);
+        }
         if self.clients.remove(&id).is_some() {
             self.dirty |= self.uses_client(id);
         }
@@ -212,6 +221,12 @@ impl Inventory {
     }
 
     #[cfg(any(feature = "gui", feature = "service"))]
+    pub fn current(&self, t: Token) -> bool {
+        self.entries
+            .get(&t.id)
+            .is_some_and(|e| e.binding == t.binding && self.generation == t.generation)
+    }
+    #[cfg(feature = "service")]
     pub fn token(&self, id: u32) -> Token {
         Token {
             id,

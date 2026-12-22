@@ -26,23 +26,32 @@ struct Submission {
     check: Check,
 }
 pub struct Client {
+    pub destinations: mpsc::SyncSender<destination::Write>,
     send: mpsc::SyncSender<Submission>,
     status: Arc<Mutex<Status>>,
 }
 pub struct Server {
+    pub destinations: mpsc::Receiver<destination::Write>,
     recv: mpsc::Receiver<Submission>,
     status: Arc<Mutex<Status>>,
     wake: mpsc::SyncSender<()>,
 }
 pub fn channel(wake: mpsc::SyncSender<()>) -> (Client, Server) {
+    let (tx, rx) = mpsc::sync_channel(1);
     let (send, recv) = mpsc::sync_channel(1);
     let status = Arc::default();
     (
         Client {
+            destinations: tx,
             send,
             status: Arc::clone(&status),
         },
-        Server { recv, status, wake },
+        Server {
+            destinations: rx,
+            recv,
+            status,
+            wake,
+        },
     )
 }
 impl Server {

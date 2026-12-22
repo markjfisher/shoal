@@ -123,7 +123,7 @@ impl Navigation {
         self.inspector = false;
     }
     pub fn toolbar(&mut self, ui: &mut Ui, top: Rect, graph: &Graph) {
-        let wide = top.width() >= 1080.;
+        let wide = top.width() >= if self.patch.enabled { 1450. } else { 1080. };
         let bar = top.shrink2(vec2(if wide { 275. } else { 122. }, 12.));
         let mut controls = ui.new_child(
             UiBuilder::new()
@@ -189,7 +189,7 @@ impl Navigation {
         }
         self.racks_button(&mut controls);
         self.routes_button(&mut controls);
-        if top.width() > 1480. {
+        if top.width() > if self.patch.enabled { 1740. } else { 1480. } {
             let n = graph.cards.len();
             let p: usize = graph
                 .cards
@@ -349,6 +349,23 @@ impl Navigation {
                 super::copyable(ui, friendly(graph, card));
                 if ui.button("Centre node").clicked() {
                     jump = Some(target);
+                }
+                if let Some(primary) = crate::patch::destination::selected(graph, card.node.key)
+                    && let Some(peer) = graph.cards.iter().find(|c| c.node.key == primary)
+                {
+                    ui.label(format!("Desktop target · {}", friendly(graph, peer)));
+                    if self.patch.available()
+                        && self.patch.managed.is_some()
+                        && ui
+                            .add_enabled(!self.patch.temporary, Button::new("Return to default"))
+                            .on_disabled_hover_text(
+                                "Enable Remember to clear the desktop preference",
+                            )
+                            .clicked()
+                    {
+                        self.patch
+                            .review_destination(ui.ctx(), graph, card.node.key, None);
+                    }
                 }
                 details(ui, &card.node);
                 if let Facts::Node {
