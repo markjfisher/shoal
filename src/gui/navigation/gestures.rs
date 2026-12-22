@@ -60,7 +60,8 @@ impl Navigation {
     }
     pub(in crate::gui) fn target_at(&self, g: &Graph, pos: Pos2) -> Option<Target> {
         let t = self.ws.hit(g, (pos - self.origin).into())?;
-        if self.ws.foreground.contains(&t.node)
+        if (self.patch.enabled && t.port.is_some())
+            || self.ws.foreground.contains(&t.node)
             || self.ws.selected.is_empty()
             || self.ws.foreground.is_empty() && self.ws.selected.links().next().is_none()
             || self.wires_at(g, pos).is_empty()
@@ -246,7 +247,8 @@ impl Navigation {
         if !p.pan && !p.moved && p.start.distance(pos) > 5. {
             p.moved = true;
             if p.button == PointerButton::Primary
-                && let Some(Target { node, port: None }) = p.target
+                && let Some(Target { node, port }) = p.target
+                && (port.is_none() || !self.patch.enabled)
             {
                 self.ws.port = None;
                 let m = Member::Node(node);

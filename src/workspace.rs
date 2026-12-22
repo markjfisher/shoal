@@ -9,7 +9,12 @@ mod selection;
 pub use selection::*;
 pub type Point = [f32; 2];
 type Positions = HashMap<Token, Point>;
-pub const MIN_PIN_SCALE: f32 = 20. / ROW_STEP;
+// Keep six logical points between neighbouring channel centres. At
+// overview scales below that, double-clicking still brings a card into focus.
+pub const MIN_PIN_SCALE: f32 = 6. / ROW_STEP;
+pub fn pin_reach(scale: f32) -> f32 {
+    (13. * scale).max(10.)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -235,17 +240,18 @@ impl Workspace {
 
     pub fn hit(&self, graph: &Graph, screen: Point) -> Option<Target> {
         let [x, y] = self.camera.world(screen);
+        let reach = pin_reach(self.camera.scale) / self.camera.scale;
         for card in self.ordered(graph).into_iter().rev() {
             let node = card.node.key;
             let [left, top] = self.positions[&node];
             let (dx, dy) = (x - left, y - top);
             if self.camera.scale >= MIN_PIN_SCALE {
                 let row = ((dy - FIRST_PIN) / ROW_STEP).round();
-                if row >= 0. && (dy - FIRST_PIN - row * ROW_STEP).abs() < ROW_STEP / 2. {
+                if dy >= FIRST_PIN - ROW_STEP / 2. {
                     for (pin, sign, ports) in
                         [(0., 1., &card.inputs), (CARD_WIDTH, -1., &card.outputs)]
                     {
-                        if (-13. ..CARD_WIDTH / 2. - 3.).contains(&((dx - pin) * sign))
+                        if (-reach..CARD_WIDTH / 2. - 3.).contains(&((dx - pin) * sign))
                             && let Some(item) = ports.get(row as usize)
                         {
                             return Some(Target {
@@ -481,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_rows_have_separate_targets_and_disable_at_low_zoom() {
+    fn adjacent_rows_have_separate_targets_until_overview_zoom() {
         let mut inv = Inventory::new(1);
         let n = node(&mut inv, 1);
         for id in 2..5 {
@@ -520,7 +526,25 @@ mod tests {
                 }
             }
         }
-        ws.camera.scale = 0.8;
+        for scale in [0.83, 0.5, 0.33, 0.25] {
+            ws.camera.scale = scale;
+            for i in 0..3 {
+                let [px, py] = ws.camera.screen([x, y + FIRST_PIN + i as f32 * ROW_STEP]);
+                for dy in [-2., 0., 2.] {
+                    for dx in [-9., 0., 20.] {
+                        assert_eq!(
+                            ws.hit(&graph, [px + dx, py + dy]).unwrap().port.unwrap().id,
+                            2 + i
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                ws.hit(&graph, ws.camera.screen([x + 12., y + 25.])),
+                Some(Target::node(n))
+            );
+        }
+        ws.camera.scale = 0.24;
         assert_eq!(
             ws.hit(&graph, ws.camera.screen([x + 1., y + FIRST_PIN])),
             Some(Target::node(n))

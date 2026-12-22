@@ -4,7 +4,7 @@ use crate::{
     feed::{Phase, View},
     graph::{CARD_WIDTH, Card, FIRST_PIN, Graph, Item, ROW_STEP},
     model::{Facts, Media, Token},
-    workspace::{MIN_PIN_SCALE, Target, friendly},
+    workspace::{MIN_PIN_SCALE, Target, friendly, pin_reach},
 };
 use eframe::egui::*;
 use std::{collections::HashMap, path::Path};
@@ -800,16 +800,21 @@ impl<'a> Scene<'a> {
                 let connected = links.get(&key);
                 let lit =
                     self.lit.contains(&key) || self.active.iter().any(|t| t.port == Some(port.key));
+                let radius = if s >= MIN_PIN_SCALE {
+                    (5. * s).max(2.25)
+                } else {
+                    5. * s
+                };
                 if lit {
-                    p.circle_stroke(point, 8. * s, Stroke::new(1.5, TEXT));
+                    p.circle_stroke(point, (8. * s).max(radius + 1.), Stroke::new(1.5, TEXT));
                 }
                 let fill = if connected.is_some() { ink } else { BG };
                 let edge = Stroke::new(1.6 * s, if connected.is_some() { ink } else { DIM });
                 if *media == Some(Media::Audio) {
-                    p.circle(point, 5. * s, fill, edge);
+                    p.circle(point, radius, fill, edge);
                 } else {
                     p.rect(
-                        Rect::from_center_size(point, Vec2::splat(10. * s)),
+                        Rect::from_center_size(point, Vec2::splat(2. * radius)),
                         1,
                         fill,
                         edge,
@@ -843,8 +848,14 @@ impl<'a> Scene<'a> {
                 if s < MIN_PIN_SCALE {
                     continue;
                 }
+                let mut hover = hit;
+                if input {
+                    hover.min.x = point.x - pin_reach(s);
+                } else {
+                    hover.max.x = point.x + pin_reach(s);
+                }
                 ui.interact(
-                    hit.intersect(ui.clip_rect()),
+                    hover.intersect(ui.clip_rect()),
                     Id::unique(key),
                     Sense::hover(),
                 )
@@ -1016,6 +1027,67 @@ mod tests {
         }
     }
     #[test]
+    fn zoomed_out_drag_patches_across_canvas_without_moving_cards() {
+        use crate::{patch::Pair, workspace::Camera};
+        let mut inv = Inventory::new(1);
+        add(&mut inv, 1, node());
+        add(&mut inv, 2, node());
+        add(&mut inv, 3, port(1, Direction::Output, 0));
+        add(&mut inv, 4, port(2, Direction::Input, 0));
+        let mut g = project(&inv);
+        for c in &mut g.cards {
+            c.node.record.permissions = 0o700;
+            for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+                p.record.permissions = 0o500;
+                if let Facts::Port { media, .. } = &mut p.record.facts {
+                    *media = Some(Media::Audio);
+                }
+            }
+        }
+        let clip = Rect::from_min_size(Pos2::ZERO, vec2(1600., 960.));
+        for scale in [0.83, 0.5, 0.25] {
+            let mut nav = Navigation::default();
+            nav.sync(&g, 1, clip, true);
+            nav.patch.enabled = true;
+            nav.ws.camera = Camera {
+                scale,
+                offset: [0., 0.],
+            };
+            nav.ws.positions.insert(inv.token(1), [0., 0.]);
+            nav.ws
+                .positions
+                .insert(inv.token(2), [1200. / scale, 400. / scale]);
+            let before = nav.ws.positions.clone();
+            let start = nav.origin + vec2(CARD_WIDTH * scale + 8., FIRST_PIN * scale);
+            let end = nav.origin + vec2(1200. - 8., 400. + FIRST_PIN * scale);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            let input = RawInput {
+                events: vec![
+                    button(start, true),
+                    Event::PointerMoved(end),
+                    button(end, false),
+                ],
+                ..Default::default()
+            };
+            let mut out = Context::default().run_ui(input, |ui| nav.input(ui, clip, &g));
+            out.textures_delta.clear();
+            assert_eq!(nav.ws.positions, before);
+            assert_eq!(
+                nav.patch.pending,
+                [Pair(
+                    (inv.token(1), inv.token(3)),
+                    (inv.token(2), inv.token(4))
+                )]
+            );
+        }
+    }
+
+    #[test]
     fn raised_wire_crosses_background_card_but_not_its_own_or_a_raised_pin() {
         use crate::workspace::{Camera, Member};
         let mut inv = Inventory::new(9);
@@ -1055,6 +1127,9 @@ mod tests {
         nav.ws.raise(inv.token(1));
         assert_eq!(nav.target_at(&g, point), None);
         assert_eq!(nav.wires_at(&g, point), vec![inv.token(7)]);
+        nav.patch.enabled = true;
+        assert_eq!(nav.target_at(&g, point).unwrap().port, Some(inv.token(6)));
+        nav.patch.enabled = false;
         assert_eq!(
             nav.target_at(&g, nav.origin + vec2(CARD_WIDTH, FIRST_PIN))
                 .unwrap()
