@@ -68,11 +68,6 @@ fn endpoint(
     key: &mut impl FnMut() -> Result<String>,
 ) -> Result<Endpoint> {
     let (card, p) = patch::endpoint(g, e, out)?;
-    if let Some(destination) = session::resolve::playback_target(card) {
-        return Err(format!(
-            "Stream targets {destination} · turn Remember off to patch once"
-        ));
-    }
     let selector = match index
         .eligible()
         .find(|(s, t)| matches!(s, session::Selector::Rack { .. }) && *t == card.node.key)
@@ -172,56 +167,41 @@ fn prepare(
         }
         let output = endpoint(&mut next, g, index, leg.pair.0, true, &mut key)?;
         let input = endpoint(&mut next, g, index, leg.pair.1, false, &mut key)?;
-        if s.routes
-            .iter()
-            .any(|r| r.output == output && r.input == input)
-        {
-            return Err("Already saved · review this route in Routes".into());
+        let source = patch::endpoint(g, leg.pair.0, true)?.0;
+        let include_target = session::resolve::declared(g, source)?;
+        if let Some(sel) = &include_target {
+            if claim || next.schema < 3 {
+                return Err("Use a reviewed playback connection".into());
+            }
+            index.unique(sel)?;
+            next.schema = 6;
         }
+        // Widen the existing default rule in place semantically. Keep
+        // its key so old bindings and divergence evidence still apply.
+        let route_key = if let Some(i) = next
+            .routes
+            .iter()
+            .position(|r| r.output == output && r.input == input)
+        {
+            let old = &next.routes[i];
+            if include_target.is_none() || old.include_target.is_some() || old.paused.is_some() {
+                return Err("Already saved · review this route in Routes".into());
+            }
+            next.routes.remove(i).key
+        } else {
+            key()?
+        };
         next.routes.push(Route {
-            key: key()?,
+            include_target,
+            key: route_key,
             input,
             output,
             paused: None,
         });
     }
-    if next.routes.len() == s.routes.len() {
+    if !plan.legs.iter().any(|l| l.existing.is_some() == claim) {
         return Err("No new route".into());
     }
     next.validate()?;
     Ok(next)
-}
-
-// Owner edits are additive stream-to-bus routes. The pinned hardware paths,
-// processors and rack declarations cannot be rewritten through a patch.
-#[cfg(feature = "owner-preview")]
-pub fn application_route(s: &Session, r: &Route) -> bool {
-    use session::Selector::*;
-    let selector = |k: &str| s.nodes.iter().find(|n| n.key == k).map(|n| &n.selector);
-    match (selector(&r.output.node), selector(&r.input.node)) {
-        (Some(Application { class: a, .. }), Some(Virtual { class: b, .. })) => {
-            a == "Stream/Output/Audio" && matches!(b.as_str(), "Audio/Sink" | "Audio/Sink/Virtual")
-        }
-        (Some(Virtual { class: b, .. }), Some(Application { class: a, .. })) => {
-            a == "Stream/Input/Audio"
-                && matches!(b.as_str(), "Audio/Source" | "Audio/Source/Virtual")
-        }
-        _ => false,
-    }
-}
-
-#[cfg(feature = "gui")]
-pub fn application_pair(g: &Graph, pair: Pair) -> Result<()> {
-    let (a, _) = patch::endpoint(g, pair.0, true)?;
-    let (b, _) = patch::endpoint(g, pair.1, false)?;
-    let stream = |card: &crate::graph::Card, expected: &str| matches!(&card.node.record.facts, Facts::Node { class: Some(class), device: None, .. } if class==expected);
-    if (stream(a, "Stream/Output/Audio")
-        && matches!(candidate(g,b),Ok(session::Selector::Virtual{class,..}) if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual")))
-        || (stream(b, "Stream/Input/Audio")
-            && matches!(candidate(g,a),Ok(session::Selector::Virtual{class,..}) if matches!(class.as_str(),"Audio/Source"|"Audio/Source/Virtual")))
-    {
-        Ok(())
-    } else {
-        Err("Live preview edits connect application streams and virtual buses only".into())
-    }
 }

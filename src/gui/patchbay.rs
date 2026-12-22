@@ -170,9 +170,7 @@ impl Patchbay {
                 rect,
                 Button::new(RichText::new(text).color(if self.enabled { MINT } else { TEXT })),
             )
-            .on_hover_text(if self.rack_state().is_some_and(|s|s.data["owner_preview"].is_object()){
-                "Owner preview · edit layout and application routes, attenuate or mute outputs. Studio paths and processors stay locked."
-            }else if self.rack_state().is_some() {
+            .on_hover_text(if self.rack_state().is_some() {
                 "Toggle editing in this window"
             } else if self.managed.is_some() {
                 "Managed routing · toggle saved edits"
@@ -186,7 +184,7 @@ impl Patchbay {
             } else {
                 if self
                     .rack_state()
-                    .is_some_and(|s| s.data["owner_preview"].is_object())
+                    .is_some_and(|s| s.data["live_studio"].is_object())
                 {
                     self.enabled = true;
                 } else if let Some(a) = &mut self.managed {
@@ -204,11 +202,11 @@ impl Patchbay {
         self.clicked(r, "stereo");
         if self
             .rack_state()
-            .is_some_and(|s| s.data["owner_preview"].is_object())
+            .is_some_and(|s| s.data["live_studio"].is_object())
         {
             let mut remember = !self.temporary;
             let button=ui.checkbox(&mut remember,"Remember").on_hover_text(
-                "Remember matching streams, including future default playback. Explicit playback targets are skipped. Turn off to connect once."
+                "Remember matching streams, including future default playback. Explicit playback targets require a separate choice. Turn off to connect once."
             );
             self.clicked(button, "remember");
             self.temporary = !remember;
@@ -230,16 +228,8 @@ impl Patchbay {
         let plan = patch::gesture(g, pair, self.stereo)?;
         if let (Some(a), Some(p)) = (&self.managed, &plan) {
             let state = a.state.as_ref().ok_or("Disconnected")?;
-            if state.data["owner_preview"].is_object() {
-                if state.data["owner_preview"]["armed"] != true {
-                    return Err("Arm the reviewed studio first".into());
-                }
-                for l in &p.legs {
-                    crate::service::canvas::application_pair(g, l.pair)?;
-                }
-                if self.temporary {
-                    return Ok(plan);
-                }
+            if state.data["live_studio"].is_object() && self.temporary {
+                return Ok(plan);
             }
             crate::service::canvas::preview(
                 &a.state.as_ref().ok_or("Disconnected")?.doc,
@@ -341,6 +331,18 @@ impl Patchbay {
             || !self.diagnostics.is_empty()
     }
     pub fn finish_frame(&mut self, ctx: &Context, v: &View, client: Option<&Client>) {
+        if !self.temporary
+            && self.managed.is_some()
+            && let Some(plan) = &self.outgoing
+            && !plan.remove
+            && let Some(g) = v.graph.as_deref()
+            && plan.legs.iter().any(|l| {
+                patch::endpoint(g, l.pair.0, true)
+                    .is_ok_and(|(c, _)| crate::session::resolve::playback_target(c).is_some())
+            })
+        {
+            self.review = self.outgoing.take().map(|p| (v.revision, p));
+        }
         if self.busy() && self.boundary.is_none() {
             Modal::new(Id::unique("patch"))
                 .frame(Frame::new().fill(PANEL).inner_margin(20.))
@@ -475,6 +477,52 @@ impl Patchbay {
                 }
             }
         } else if let Some((rev, plan)) = self.review.clone() {
+            if !plan.remove {
+                let target = v.graph.as_deref().and_then(|g| {
+                    let source = patch::endpoint(g, plan.legs.first()?.pair.0, true).ok()?.0;
+                    crate::session::resolve::declared(g, source).ok().flatten()
+                });
+                let Some(sel @ crate::session::Selector::Virtual { .. }) = target else {
+                    self.review = None;
+                    return;
+                };
+                ui.heading("Remember playback destination?");
+                for leg in &plan.legs {
+                    ui.label(&leg.label);
+                }
+                ui.label("Keep the existing destination. Also connect matching default streams and streams targeting this sink. Saves schema 6.");
+                if escape || ui.button("Cancel").clicked() || rev != v.revision {
+                    self.pending.clear();
+                    self.review = None;
+                    return;
+                }
+                let once = self.clicked(ui.button("Connect once"), "scope_once");
+                let name = match &sel {
+                    crate::session::Selector::Virtual { name, .. } => name,
+                    _ => unreachable!(),
+                };
+                if once
+                    || self.clicked(
+                        ui.button(format!("Also connect when targeting {name}")),
+                        "scope_save",
+                    )
+                {
+                    self.review = None;
+                    if self.enabled
+                        && !self.status.pending
+                        && rev == v.revision
+                        && matches!(v.phase, Phase::Live)
+                        && let Some(a) = &mut self.managed
+                    {
+                        a.action = Some(if once {
+                            ("patch-once", serde_json::to_string(&plan).unwrap(), false)
+                        } else {
+                            ("patch", serde_json::to_string(&(plan, sel)).unwrap(), false)
+                        });
+                    }
+                }
+                return;
+            }
             ui.heading(
                 if self.managed.is_some()
                     && plan
@@ -517,15 +565,6 @@ impl Patchbay {
     pub fn saved_index(&self, key: Token) -> Option<usize> {
         self.managed.as_ref()?.state.as_ref()?.saved_index(key)
     }
-    pub fn pinned(&self, key: Token) -> bool {
-        self.rack_state().is_some_and(|s| {
-            self.saved_index(key).is_some_and(|i| {
-                i < s.data["owner_preview"]["required_routes"]
-                    .as_u64()
-                    .unwrap_or(0) as usize
-            })
-        })
-    }
     pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token, single: bool) {
         let Some(w) = g.wires.iter().find(|w| w.link.key == key) else {
             return;
@@ -564,10 +603,6 @@ impl Patchbay {
         } else {
             ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
             ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
-        }
-        if self.pinned(key) {
-            ui.label("Required studio connection · pinned during playback");
-            return;
         }
         if self.status.owned.contains(&key) {
             ui.colored_label(
@@ -637,10 +672,7 @@ impl Patchbay {
             if let Some(a) = &self.managed
                 && let Some(s) = &a.state
             {
-                if self.saved_index(key).is_some()
-                    || (s.data["owner_preview"].is_object()
-                        && crate::service::canvas::application_pair(g, Pair(w.from, w.to)).is_err())
-                {
+                if self.saved_index(key).is_some() {
                     return;
                 }
                 ui.label("If this external link disappears with both endpoints present, its saved route pauses.");

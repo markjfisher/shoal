@@ -6,6 +6,14 @@ import json, os, sys, time, subprocess as sp
 import gzip, struct, signal, runpy, shutil
 
 
+def live(s):
+    if "live_studio" in s:
+        return s["service"] == "active" and all(
+            w["render_permitted"] for w in s["muted_workers"]
+        )
+    return s["owner_preview"]["armed"]
+
+
 def counter(path):
     with path.open("rb") as f:
         return struct.unpack("=IIQQQ", f.read(32))
@@ -109,7 +117,8 @@ def record(f, folder, control, blocks):
     try:
         if not control:
             s = f.wait(lambda s: len(s["links"]) == 72)
-            f.edit("owner-arm")
+            if not os.environ.get("SHOAL_INSTALLED_TEST"):
+                f.edit("owner-arm")
             f.wait(
                 lambda s: all(
                     w["render_permitted"]
@@ -125,7 +134,7 @@ def record(f, folder, control, blocks):
         if folder.name == "sum":
             for edge in extra:
                 f.link(*edge)
-            f.wait(lambda s: len(s["links"]) == 74 and s["owner_preview"]["armed"])
+            f.wait(lambda s: len(s["links"]) == 74 and live(s))
         os.kill(src.pid, signal.SIGUSR2)
         with (f.root / "source").open("rb") as fh:
 
@@ -153,7 +162,7 @@ def record(f, folder, control, blocks):
                 last = time.monotonic()
                 s = f.call("status")
                 print("blocks", counter(f.root / "source")[0] - b + 1, flush=True)
-                assert s["owner_preview"]["armed"] and all(
+                assert live(s) and all(
                     w["render_permitted"] and not w["fault"] and not w["native"]["late"]
                     for w in s["muted_workers"]
                 )
@@ -203,10 +212,10 @@ def exercise(f, folder):
     # Ordinary application on the existing games bus.
     for ch in sides:
         f.link("app3:monitor_" + ch, "games_sink:playback_" + ch)
-    f.wait(lambda s: len(s["links"]) == 74 and s["owner_preview"]["armed"])
+    f.wait(lambda s: len(s["links"]) == 74 and live(s))
     for ch in sides:
         f.link("-d", "app3:monitor_" + ch, "games_sink:playback_" + ch)
-    f.wait(lambda s: len(s["links"]) == 72 and s["owner_preview"]["armed"])
+    f.wait(lambda s: len(s["links"]) == 72 and live(s))
     print("application joined and left")
     with ExitStack() as stack:
         screen = runpy.run_path("tests/m1/check.py")["display"](stack)
@@ -234,7 +243,7 @@ def exercise(f, folder):
             gui.kill()
             assert gui.wait(2) == -signal.SIGKILL
             print("GUI window", gui.pid, "killed")
-            assert f.wait()["owner_preview"]["armed"]
+            assert live(f.wait())
 
 
 if __name__ == "__main__":

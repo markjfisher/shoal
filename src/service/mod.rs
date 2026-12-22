@@ -53,9 +53,9 @@ fn print(value: &Value, machine: bool) -> u8 {
             }
         }
         if let Some(rows) = value["muted_workers"].as_array() {
-            if let Some(armed) = value["owner_preview"]["armed"].as_bool() {
+            if value["live_studio"].is_object() {
                 println!(
-                    "Owner preview · armed {armed} · render permitted on {} of {} racks",
+                    "Live studio · render permitted on {} of {} racks",
                     rows.iter()
                         .filter(|w| w["render_permitted"] == true)
                         .count(),
@@ -190,8 +190,8 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(path));
     let studio = cfg!(feature = "studio") && op == "serve-studio";
-    #[cfg(feature = "owner-preview")]
-    if op == "serve-owner" {
+    #[cfg(feature = "production")]
+    if op == "serve-live" {
         let [pid, digest] = rest else {
             return bad("Expected server PID and reviewed session SHA256");
         };
@@ -263,7 +263,13 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
             "--release"
                 if matches!(
                     op.as_str(),
-                    "forget" | "rack-stop" | "stop" | "unlink-external" | "patch" | "patch-once"
+                    "forget"
+                        | "rack-edit"
+                        | "rack-stop"
+                        | "stop"
+                        | "unlink-external"
+                        | "patch"
+                        | "patch-once"
                 ) =>
             {
                 msg.release = true

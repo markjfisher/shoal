@@ -26,6 +26,14 @@ fn root(state: bool) -> Result<PathBuf> {
         .ok_or_else(|| format!("No absolute {key} or HOME"))
 }
 pub fn session_path(name: &str) -> Result<PathBuf> {
+    #[cfg(feature = "production")]
+    if let Some(path) = env::var_os("SHOAL_SESSION_FILE").map(PathBuf::from)
+        && path.is_absolute()
+        && path.extension().is_some_and(|x| x == "json")
+        && path.file_stem().and_then(|s| s.to_str()) == Some(name)
+    {
+        return Ok(path);
+    }
     if name.is_empty()
         || name.len() > 100
         || !name
@@ -365,6 +373,11 @@ impl Editor {
 
 #[cfg(feature = "studio")]
 pub fn library_dir() -> Result<PathBuf> {
+    #[cfg(feature = "production")]
+    {
+        Ok(root(false)?.join("racks"))
+    }
+    #[cfg(not(feature = "production"))]
     Ok(env::var_os("SHOAL_PLUGIN_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

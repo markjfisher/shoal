@@ -120,7 +120,8 @@ def client_identity(f):
     f.launch()
     f.edit("activate")
     f.wait(lambda s: len(s["links"]) == 41, timeout=10)
-    f.edit("owner-arm", allow=(1,))
+    if not os.environ.get("SHOAL_INSTALLED_TEST"):
+        f.edit("owner-arm", allow=(1,))
     for _ in range(2):
         with open("/dev/zero", "rb") as silence:
             p = sp.Popen(
@@ -147,7 +148,11 @@ def client_identity(f):
             s = f.wait(
                 lambda s: all(r["state"] == "satisfied" for r in s["routes"]), timeout=5
             )
-            assert s["owner_preview"]["armed"] and len(s["links"]) == 43
+            assert (
+                all(w["render_permitted"] for w in s["muted_workers"])
+                if "live_studio" in s
+                else s["owner_preview"]["armed"]
+            ) and len(s["links"]) == 43
         finally:
             p.kill()
             p.wait(3)

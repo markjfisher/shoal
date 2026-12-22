@@ -217,8 +217,7 @@ impl Panel {
         let s = &state.data["studio"];
         let temp = &s["temporary"][&k];
         let output_edit = current && p.enabled && !p.status.pending;
-        let owner = state.data["owner_preview"].is_object();
-        let ready = output_edit && !owner;
+        let ready = output_edit;
         let list = state
             .doc
             .chains
@@ -230,7 +229,7 @@ impl Panel {
         if !self.modular.initialized {
             self.modular.initialized = true;
             self.modular.graph =
-                chain.is_some_and(|c| c.network.is_some()) || state.doc.schema == 5;
+                chain.is_some_and(|c| c.network.is_some()) || state.doc.schema >= 5;
         }
         let target = list
             .iter()
@@ -328,11 +327,7 @@ impl Panel {
                 } else if !p.enabled {
                     "Read only"
                 } else {
-                    if owner {
-                        "Processing chain locked"
-                    } else {
-                        "Edits save independently of layout"
-                    }
+                    "Edits save independently of layout"
                 },
             );
         });
@@ -359,7 +354,7 @@ impl Panel {
                     ui.colored_label(channel_color(i.port.channel.as_deref()), &i.port.label);
                 }
             });
-            if list.is_empty() && !owner {
+            if list.is_empty() {
                 ui.label("Add a gain, suppressor or compressor to process the input before mixing.");
             }
             for (n,t) in list.iter().enumerate() {
@@ -525,7 +520,12 @@ impl Panel {
         }
         ui.separator();
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
-        let running = !state.data["studio"]["runners"][rack.to_string()].is_null();
+        let running = !state.data["studio"]["runners"][rack.to_string()].is_null()
+            || state.racks.as_ref().is_some_and(|rs| {
+                rs.workers
+                    .iter()
+                    .any(|w| w.id == rack && w.binding.is_some())
+            });
         for (i, b) in t.plugin.ports.iter().enumerate().filter(|(_, b)| !b.audio) {
             let key = t.plugin.key(i);
             if t.plugin

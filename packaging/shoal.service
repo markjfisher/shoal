@@ -1,0 +1,13 @@
+[Unit]
+Description=Shoal audio studio
+After=pipewire.service wireplumber.service
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/shoal foreground
+KillMode=mixed
+TimeoutStopSec=12
+Restart=no
+
+[Install]
+WantedBy=default.target

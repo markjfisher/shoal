@@ -85,27 +85,30 @@ pub fn run(
     model: Option<bool>,
     fixture: Option<(i32, bool)>,
     studio: bool,
-    owner: Option<&str>,
+    live_hash: Option<&str>,
 ) -> Result<()> {
     let mut muted = fixture
-        .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing, owner.is_some()))
+        .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing, live_hash.is_some()))
         .transpose()?;
     #[cfg(feature = "private-d5")]
     if let Some(s) = &mut muted {
-        #[cfg(feature = "owner-preview")]
-        if owner.is_some() {
-            s.owner_authorize(&remote)?;
+        #[cfg(feature = "production")]
+        if live_hash.is_some() {
+            s.live_authorize(&remote)?;
         } else {
             s.authorize(&remote, studio)?;
         }
-        #[cfg(not(feature = "owner-preview"))]
+        #[cfg(not(feature = "production"))]
         s.authorize(&remote, studio)?;
     }
     let mut listener = Listener::bind(&remote)?;
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
-    #[cfg(feature = "owner-preview")]
-    if let Some(hash) = owner {
+    #[cfg(feature = "production")]
+    if let Some(hash) = live_hash {
+        if editor.interrupted()? {
+            return Err("Interrupted session · review recovery before starting".into());
+        }
         muted
             .as_mut()
             .unwrap()
@@ -199,6 +202,8 @@ pub fn run(
                 .map_err(|e| e.to_string())?;
         }
         m.poll();
+        #[cfg(feature = "production")]
+        m.bind_new();
         #[cfg(feature = "studio")]
         {
             m.studio_poll(before);
@@ -519,6 +524,8 @@ impl Manager {
         let g = self.view.graph.as_ref().unwrap().clone();
         let mut routes = self.editor.base.routes.clone();
         let mut eligible = None;
+        let mut excluded = Vec::new();
+        let mut withdrawing = HashSet::new();
         for (r, row) in routes.iter_mut().zip(&self.rows) {
             if r.paused.is_some() {
                 continue;
@@ -527,9 +534,36 @@ impl Manager {
                 r.paused = Some(format!("Unsafe · {}", row.reason));
                 continue;
             }
+            let mut retain = vec![];
             for old in self.bindings.get(&r.key).into_iter().flatten() {
                 let endpoints = patch::endpoint(&g, old.pair.0, true).is_ok()
                     && patch::endpoint(&g, old.pair.1, false).is_ok();
+                // A stream may be retargeted in place, or the user may
+                // narrow its scope. Release only the exact owned incarnation.
+                if endpoints
+                    && !self.history_gap
+                    && row.member(old.pair).is_none()
+                    && plan::application_selector(&self.editor.base, r).is_some()
+                    && g.wires.iter().any(|w| w.link.key == old.link)
+                    && let Ok((source, _)) = patch::endpoint(&g, old.pair.0, true)
+                    && session::resolve::playback_target(source).is_some()
+                {
+                    if self.owned.contains(&old.link) {
+                        if self.pending.is_some() {
+                            retain.push(*old);
+                            continue;
+                        }
+                        if !self
+                            .rows
+                            .iter()
+                            .any(|other| other.member(old.pair).is_some())
+                        {
+                            excluded.push(old.link);
+                            withdrawing.insert(r.key.clone());
+                        }
+                    }
+                    continue;
+                }
                 // Retirement may lead the registry. An intact old wire on an
                 // invalidated rack is not evidence of an external disconnect.
                 let retiring = self.fixture_routing()
@@ -573,22 +607,31 @@ impl Manager {
                 continue;
             }
             self.bindings
-                .insert(r.key.clone(), row.attached().collect());
+                .insert(r.key.clone(), row.attached().chain(retain).collect());
             if eligible.is_none()
                 && let Some(member) = row.instances().iter().find(|m| m.state == "ready")
             {
-                #[cfg(feature = "owner-preview")]
-                if self.owner_mode()
-                    && r.input.node == "playback"
-                    && r.output.node == "discord_sink"
-                {
-                    // External hardware monitor must never be made by staging.
-                    continue;
-                }
                 eligible = Some((r.key.clone(), member.pair.unwrap()));
             }
         }
+        if !excluded.is_empty() {
+            // Like automatic creation, leave a durable hold across an
+            // interrupted release. Never replay an uncertain withdrawal.
+            for r in &mut routes {
+                if withdrawing.contains(&r.key) && r.paused.is_none() {
+                    r.paused = Some(REVIEW.into());
+                }
+            }
+        }
         if routes != self.editor.base.routes && self.save(routes).is_err() {
+            return;
+        }
+        if !excluded.is_empty() {
+            let ticket = format!("scope-{}", self.expect());
+            match patch::disconnect(&g, &excluded, &self.owned) {
+                Ok(p) => self.dispatch(withdrawing.into_iter().collect(), p, ticket, None),
+                Err(e) => self.remember(ticket, e, Outcome::Failed),
+            }
             return;
         }
         if self.pending.is_none()
@@ -643,6 +686,9 @@ impl Manager {
             .count();
         let proofs = self.proofs();
         let fixture = self.fixture_routing();
+        let withdrawal = ticket
+            .starts_with("scope-")
+            .then(|| plan.legs.iter().map(|l| l.pair).collect::<Vec<_>>());
         let check = move |g: &Graph| {
             let rows = plan::indexed(
                 &preview,
@@ -651,6 +697,17 @@ impl Manager {
                 &proofs.index(&preview, g),
                 fixture,
             );
+            if let Some(pairs) = &withdrawal {
+                for pair in pairs {
+                    let (source, _) = patch::endpoint(g, pair.0, true)?;
+                    if session::resolve::playback_target(source).is_none()
+                        || rows.iter().any(|row| row.member(*pair).is_some())
+                    {
+                        return Err("Destination changed · review scope".into());
+                    }
+                }
+                return Ok(());
+            }
             if targets.len() != count
                 || targets.iter().any(|(i, p)| {
                     rows[*i]
@@ -696,6 +753,36 @@ impl Manager {
         let job = self.pending.take().unwrap();
         self.feed.1.acknowledge(false);
         self.refresh();
+        if job.ticket.starts_with("scope-") {
+            let confirmed = !status.failed
+                && !status.unknown
+                && self.live()
+                && self.view.graph.as_ref().is_some_and(|g| {
+                    job.plan
+                        .legs
+                        .iter()
+                        .all(|l| !g.wires.iter().any(|w| Some(w.link.key) == l.existing))
+                });
+            let mut routes = self.editor.base.routes.clone();
+            for r in &mut routes {
+                if job.keys.contains(&r.key) && r.paused.as_deref() == Some(REVIEW) {
+                    r.paused = (!confirmed)
+                        .then(|| "Unconfirmed scope change · inspect before resume".into());
+                }
+            }
+            let saved = self.save(routes);
+            self.remember(
+                job.ticket,
+                status.lines.join(" / "),
+                if confirmed && saved.is_ok() {
+                    Outcome::Complete
+                } else {
+                    Outcome::Unknown
+                },
+            );
+            self.dirty = true;
+            return;
+        }
         if job.keys.is_empty() {
             let kind = if status.unknown {
                 Outcome::Unknown
@@ -909,10 +996,6 @@ impl Manager {
             if matches.next().is_some() {
                 return Err("Conflicting managed intents".into());
             }
-            #[cfg(feature = "owner-preview")]
-            if i < self.owner_required() {
-                return Err("Required studio link".into());
-            }
             remaining.push_back((self.editor.base.routes[i].key.clone(), leg));
         }
         self.batch = Some(Batch {
@@ -1123,9 +1206,10 @@ impl Manager {
         if matches!(msg.op.as_str(), "offline" | "offline-test") {
             return self.lab_command(&msg);
         }
-        #[cfg(feature = "owner-preview")]
-        if self.owner_mode()
-            && let Err(e) = self.owner_command(&msg)
+        if msg.edit
+            && msg.op != "stop"
+            && self.muted.as_ref().is_some_and(|s| s.production())
+            && let Err(e) = self.verify_fixture()
         {
             return error(2, &e);
         }
@@ -1134,13 +1218,13 @@ impl Manager {
                 && matches!(
                     msg.op.as_str(),
                     "activate"
-                        | "owner-arm"
                         | "rack-stop"
                         | "rack-restart"
                         | "rack-adjust"
                         | "rack-cancel"
                         | "add"
                         | "resume"
+                        | "narrow"
                         | "pause"
                         | "forget"
                         | "manage"
@@ -1260,10 +1344,6 @@ impl Manager {
                 } else {
                     "Muted fixture · links are never created or restored · stopping removes any incident links"
                 }.into();
-                #[cfg(feature = "owner-preview")]
-                if self.owner_mode() {
-                    lines[0]="Owner preview · activate stages routing and muted workers · owner-arm permits live output".into();
-                }
                 lines.extend(session::resolve::rack_feedback(
                     &self.editor.base,
                     g,
@@ -1296,10 +1376,10 @@ impl Manager {
                 };
             }
             (_, Some(_)) if rack => {}
-            ("activate" | "stop" | "owner-arm", None)
+            ("activate" | "stop", None)
             | (
                 "layout" | "patch" | "patch-once" | "unlink-external" | "manage" | "add" | "pause"
-                | "resume" | "forget",
+                | "resume" | "narrow" | "forget",
                 Some(_),
             ) => {}
             _ => {
@@ -1314,8 +1394,7 @@ impl Manager {
                 || (!self.fixture_routing() || rack && !definition && !parameter)
                     && !matches!(
                         (msg.op.as_str(), arg),
-                        ("activate" | "stop" | "owner-arm", None)
-                            | ("rack-restart" | "rack-stop", Some(_))
+                        ("activate" | "stop", None) | ("rack-restart" | "rack-stop", Some(_))
                     ))
         {
             return error(
@@ -1345,7 +1424,7 @@ impl Manager {
             return error(3, "Operation pending · inspect result and resync");
         }
         if let Some(s) = &self.muted
-            && (rack || matches!(msg.op.as_str(), "activate" | "stop" | "owner-arm"))
+            && (rack || matches!(msg.op.as_str(), "activate" | "stop"))
             && !s.reviewed(&ticket)
         {
             return error(3, "Run rack-preview before authorising");
@@ -1386,19 +1465,6 @@ impl Manager {
             Ok(doc) if doc == self.editor.base => {}
             Ok(_) => return error(3, "Stale session on disk · restart and review"),
             Err(e) => return error(4, &e),
-        }
-        if msg.op == "owner-arm" {
-            #[cfg(feature = "owner-preview")]
-            if self.owner_mode() {
-                return match self.owner_arm() {
-                    Ok(()) => {
-                        self.sequence += 1;
-                        self.snapshot(None)
-                    }
-                    Err(e) => error(2, &e),
-                };
-            }
-            return error(2, "Not an owner preview");
         }
         self.sequence += 1;
         let result = if self.muted.is_some() && (rack || msg.op == "activate") {
@@ -1486,10 +1552,6 @@ impl Manager {
             if !s.layout_only(&draft) || draft.revision != s.revision {
                 return Err("Stale layout · review changes".into());
             }
-            #[cfg(feature = "owner-preview")]
-            if self.owner_mode() {
-                muted::owner::check_layout(&self.remote, &draft)?;
-            }
             self.preflight(&draft)?;
             if let Err(e) = self.editor.save(&draft) {
                 self.fault = Some(e.clone());
@@ -1511,10 +1573,7 @@ impl Manager {
                 .iter()
                 .any(|row| row.member(review.leg.pair).is_some())
             {
-                return Err(
-                    "Saved route · forget its intent first. Required studio links stay pinned"
-                        .into(),
-                );
+                return Err("Saved route · forget its intent first".into());
             }
             return self.once(review.plan(), Some(review), ticket);
         }
@@ -1522,14 +1581,15 @@ impl Manager {
             if !self.active {
                 return Err("Activate first".into());
             }
-            let plan: Plan = serde_json::from_str(arg).map_err(|e| e.to_string())?;
+            let (plan, consent): (Plan, Option<session::Selector>) =
+                if msg.op == "patch" && arg.starts_with('[') {
+                    let (p, s): (Plan, session::Selector) =
+                        serde_json::from_str(arg).map_err(|e| e.to_string())?;
+                    (p, Some(s))
+                } else {
+                    (serde_json::from_str(arg).map_err(|e| e.to_string())?, None)
+                };
             plan.validate(g, &self.owned)?;
-            #[cfg(feature = "owner-preview")]
-            if self.owner_mode() {
-                for l in &plan.legs {
-                    canvas::application_pair(g, l.pair)?;
-                }
-            }
             if msg.op == "patch-once" {
                 if !msg.edit
                     || msg.release != plan.remove
@@ -1552,13 +1612,17 @@ impl Manager {
             }
             let claim = msg.op == "manage";
             let mut next = canvas::addition(&s, g, &plan, claim, &self.proofs().index(&s, g))?;
-            #[cfg(feature = "owner-preview")]
-            if self.owner_mode()
-                && next.routes[s.routes.len()..]
+            let start = next.routes.len()
+                - plan
+                    .legs
                     .iter()
-                    .any(|r| !canvas::application_route(&next, r))
+                    .filter(|l| l.existing.is_some() == claim)
+                    .count();
+            if next.routes[start..]
+                .iter()
+                .any(|r| r.include_target != consent)
             {
-                return Err("Require application to virtual bus".into());
+                return Err("Review this declared destination before saving".into());
             }
             let rows = self.planned(&next, g);
             let mut keys = vec![];
@@ -1566,7 +1630,7 @@ impl Manager {
                 .routes
                 .iter_mut()
                 .zip(rows)
-                .skip(s.routes.len())
+                .skip(start)
                 .zip(plan.legs.iter().filter(|l| l.existing.is_some() == claim))
             {
                 let row = row.member(leg.pair).ok_or("Changed endpoint")?;
@@ -1654,16 +1718,19 @@ impl Manager {
         let row = &self.rows[i];
         let mut routes = s.routes;
         match msg.op.as_str() {
+            "narrow" => {
+                if !self.active
+                    || routes[i].paused.is_some()
+                    || routes[i].include_target.take().is_none()
+                {
+                    return Err("Review an active scoped route first".into());
+                }
+                self.save(routes)?;
+                return Ok("Default playback only · inspect remaining links".into());
+            }
             "pause" => routes[i].paused = Some("Owner paused".into()),
             "resume" => {
-                #[cfg(not(feature = "owner-preview"))]
-                let offline_review = false;
-                #[cfg(feature = "owner-preview")]
-                let offline_review =
-                    self.owner_mode() && i < self.owner_required() && routes[i].paused.is_some();
-                if !(self.active || offline_review)
-                    || !matches!(row.state, "satisfied" | "ready" | "waiting")
-                {
+                if !(self.active) || !matches!(row.state, "satisfied" | "ready" | "waiting") {
                     return Err("Activate and resolve conflicts first".into());
                 }
                 if self.bindings.get(arg).is_some_and(|bs| {

@@ -44,6 +44,18 @@ class Preview(Fixture):
         self.original = self.links()
 
     def launch(self, negative=False, missing=False):
+        if os.environ.get("SHOAL_INSTALLED_TEST"):
+            self.env["SHOAL_D5_PRIVATE"] = f"{self.socket}:{self.server.pid}"
+            self.p = self.start(
+                *self.base,
+                "serve-live",
+                str(self.server.pid),
+                hashlib.sha256(self.session.read_bytes()).hexdigest(),
+            )
+            del self.env["SHOAL_D5_PRIVATE"]
+            s = self.wait(lambda s: not s["studio"]["scanning"], timeout=24)
+            assert "live_studio" in s and (missing or not s["studio"]["faults"])
+            return
         sha = hashlib.sha256(self.session.read_bytes()).hexdigest()
         args = [*self.base, "serve-owner", str(self.server.pid)]
         if negative:
@@ -71,6 +83,16 @@ class Preview(Fixture):
         print("loaded", sha, len(s["routes"]))
 
     def stage(self):
+        if os.environ.get("SHOAL_INSTALLED_TEST"):
+            self.edit("activate")
+            return self.wait(
+                lambda s: all(
+                    r["state"] == "satisfied" and r["links"][0]["state"] == "active"
+                    for r in s["routes"]
+                )
+                and all(w["render_permitted"] for w in s["muted_workers"]),
+                timeout=10,
+            )
         self.edit("owner-arm", allow=(2,))
         self.edit("activate")
         s = self.wait(

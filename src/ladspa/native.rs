@@ -1,4 +1,4 @@
-//! Private diagnostic only. The PipeWire data thread has exclusive access to
+//! Supervised native processing. The PipeWire data thread has exclusive access to
 //! Audio from publication to filter destruction. Control owns all destructors.
 mod timing;
 use super::*;
@@ -75,13 +75,18 @@ struct Stats {
     outputs: AtomicU64,
 }
 struct Swap {
+    // Empty destination capacity, new instances and a bounded move list are
+    // prepared together. Old handles travel back in the retired schedule.
+    units: Vec<Unit>,
+    prepared: Vec<Unit>,
+    moves: Vec<Option<usize>>,
+    renderer: Option<dsp::Renderer>,
     program: Option<shoal::network::Program>,
     processors: Vec<Instance>,
     sequence: u64,
 }
 struct Audio {
     renderer: dsp::Renderer,
-    units: Vec<Unit>,
     active: Swap,
     next: Consumer<Swap>,
     retired: Producer<Swap>,
@@ -112,6 +117,10 @@ impl Owner {
         let (back, collect) = RingBuffer::new(1);
         let stats = Arc::new(Stats::default());
         let schedule = Swap {
+            units: e.units,
+            prepared: vec![],
+            moves: vec![],
+            renderer: None,
             program: e.program,
             processors: e.processors,
             sequence: r.sequence,
@@ -120,7 +129,7 @@ impl Owner {
         let (reports, reader) = RingBuffer::new(128);
         let a = Audio {
             renderer: e.renderer,
-            units: e.units,
+
             active: schedule,
             next: rx,
             retired: back,
@@ -158,31 +167,65 @@ impl Owner {
         if q.generation != old.generation
             || r.sequence <= self.request.sequence
             || q.rate != RATE
-            || q.paths != old.paths
-            || !diagnostic::compatible(&old.processors, &q.processors)
-            || q.network.is_some() != old.network.is_some()
+            || q.paths.len() != q.processors.len()
+            || q.paths.len() > MAX_INSTANCES
+            || q.plan.id != old.plan.id
         {
-            return Err("Stale or incompatible diagnostic update".into());
+            return Err("Invalid native publication".into());
         }
-        if q.network != old.network || q.processors != old.processors {
-            if q.plan != old.plan {
-                return Err("Separate mixer and processor edits required".into());
-            }
-            for p in &q.processors {
-                p.validate_controls()?;
-            }
+        if q.network != old.network || q.processors != old.processors || q.paths != old.paths {
             let program = q
                 .network
                 .as_ref()
                 .map(|g| g.compile(&q.plan, &q.processors).map(|c| c.allocate()))
                 .transpose()?;
+            let mut remaining: Vec<_> = (0..old.processors.len()).collect();
+            let mut prepared = Vec::new();
+            let mut moves = Vec::new();
+            for (p, path) in q.processors.iter().zip(&q.paths) {
+                if program.is_none() {
+                    p.validate(&q.plan)?
+                } else {
+                    p.validate_controls()?
+                }
+                let reuse = remaining.iter().position(|&i| {
+                    let prev = &old.processors[i];
+                    prev.id == p.id
+                        && prev.plugin == p.plugin
+                        && prev.inputs == p.inputs
+                        && prev.outputs == p.outputs
+                        && prev.state == p.state
+                        && old.paths[i] == *path
+                        && !q.restart.contains(&p.id)
+                });
+                if let Some(i) = reuse {
+                    remaining.swap_remove(i);
+                } else {
+                    prepared.push(Unit::new(path, p, &q.plan)?)
+                }
+                moves.push(reuse);
+            }
+            prepared.reverse();
+            // When both change, publish both as one schedule, so no block
+            // sees a new mixer paired with the previous processor graph.
+            let replacement = (q.plan != old.plan)
+                .then(|| dsp_result(dsp::prepare(&q.plan, RATE)))
+                .transpose()?;
+            let (control, renderer) = replacement.unzip();
             self.next
                 .push(Swap {
                     program,
                     processors: q.processors.clone(),
                     sequence: r.sequence,
+                    units: Vec::with_capacity(moves.len()),
+                    prepared,
+                    moves,
+                    renderer,
                 })
                 .map_err(|_| "Schedule busy")?;
+            if let Some(control) = control {
+                self.control = control;
+            }
             self.target = r.sequence;
             self.mixer = false;
         } else if q.plan != old.plan {
@@ -246,10 +289,18 @@ impl Audio {
         if !self.retired.is_full()
             && let Ok(mut swap) = self.next.pop()
         {
-            std::mem::swap(&mut swap, &mut self.active);
-            for (u, p) in self.units.iter_mut().zip(&self.active.processors) {
-                u.set(p)
+            for (index, p) in swap.moves.iter().zip(&swap.processors) {
+                let mut unit = match index {
+                    Some(i) => self.active.units.swap_remove(*i),
+                    None => swap.prepared.pop().expect("validated move list"),
+                };
+                unit.set(p);
+                swap.units.push(unit);
             }
+            if let Some(renderer) = swap.renderer.as_mut() {
+                std::mem::swap(renderer, &mut self.renderer);
+            }
+            std::mem::swap(&mut swap, &mut self.active);
             // Single producer reserved a slot above. No RT drop even on violation.
             if let Err(e) = self.retired.push(swap) {
                 std::mem::forget(e);
@@ -264,7 +315,7 @@ impl Audio {
         }
         let Ok(cost) = render_block(
             &mut self.active.program,
-            &mut self.units,
+            &mut self.active.units,
             &mut self.renderer,
             &self.raw,
             0,
@@ -504,7 +555,7 @@ fn irregular_handover() {
     };
     let (mut plain, mut baseline) = Owner::prepare(request(1)).unwrap();
     let (mut changed, mut candidate) = Owner::prepare(request(1)).unwrap();
-    let addr = candidate.units.as_ptr();
+    let addr = candidate.active.units.as_ptr();
     let mut b = Block {
         inputs: [[0.; 2048]; 64],
         outputs: [[0.; 2048]; 64],
@@ -552,7 +603,7 @@ fn irregular_handover() {
         assert_eq!(audit.change(), stats_alloc::Stats::default());
         assert_eq!(b.outputs[0][..n], expected[..n]);
         nonzero |= expected[..n].iter().any(|v| v.abs() > 0.001);
-        assert_eq!(candidate.units.as_ptr(), addr);
+        assert_eq!(candidate.active.units.as_ptr(), addr);
         at += n as u64;
         plain.feedback().unwrap();
         // Exercise metadata backpressure independently of the audio.

@@ -90,8 +90,8 @@ impl Studio {
         }
         v
     }
-    #[cfg(feature = "owner-preview")]
-    pub(super) fn owner_ready(&self, c: &Chain) -> Result<()> {
+    #[cfg(feature = "private-d5")]
+    pub(in crate::service::manager) fn validate_native(&self, c: &Chain) -> Result<()> {
         if self.faults.contains_key(&c.rack) {
             return Err("Plugin unavailable".into());
         }
@@ -363,8 +363,8 @@ impl Manager {
                     return Err("Review the exact migration before editing".into());
                 }
                 *c = expected;
-                let upgrade = draft.schema != 5;
-                draft.schema = 5;
+                let upgrade = draft.schema < 5;
+                draft.schema = draft.schema.max(5);
                 self.validate_paths(&draft, id, false, true)?;
                 if upgrade {
                     if let Err(e) = self.editor.stage(&draft) {
@@ -566,7 +566,10 @@ impl Manager {
                 let i = index(key)?;
                 list[i].set(&port, value)?;
                 if temporary {
-                    if !st.jobs.contains_key(&id) || st.temporary.len() >= parameters::MAX_LEASES {
+                    let available = st.jobs.contains_key(&id);
+                    #[cfg(feature = "private-d5")]
+                    let available = available || self.muted.as_ref().is_some_and(|s| s.player(id));
+                    if !available || st.temporary.len() >= parameters::MAX_LEASES {
                         return Err("Offline target unavailable".into());
                     }
                     st.temporary.insert(
@@ -588,15 +591,16 @@ impl Manager {
                 }
             }
         }
-        let job = if let Some(p) = list
-            .iter()
-            .find(|p| Some(p.id) == prepare && p.plugin.lv2.is_some())
-        {
+        let job = if let Some(p) = list.iter().find(|p| {
+            Some(p.id) == prepare
+                && (p.plugin.lv2.is_some()
+                    || (structural && self.muted.as_ref().is_some_and(|s| s.production())))
+        }) {
             if st.scan.busy() {
                 return Err("Wait for discovery".into());
             }
             Some((
-                p.id,
+                p.plugin.lv2.as_ref().map(|_| p.id),
                 shoal::plugins::Job {
                     restart: vec![],
                     network: c.network.clone(),
@@ -628,7 +632,7 @@ impl Manager {
                 runner: Runner::prepare(job)?,
                 draft,
                 rack: id,
-                keys: vec![key],
+                keys: key.into_iter().collect(),
                 structural,
                 expected,
                 ticket: msg.expect.clone().unwrap(),
@@ -730,7 +734,9 @@ impl Manager {
         if changed && structural {
             st.jobs.remove(&id);
         }
-        Ok(if changed && structural {
+        Ok(if self.muted.as_ref().is_some_and(|s| s.production()) {
+            "Processor chain saved · check applied revision"
+        } else if changed && structural {
             "Processor chain saved · offline history restarted"
         } else {
             "Processor chain saved"

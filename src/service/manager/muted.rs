@@ -15,20 +15,20 @@ use std::{
     process::{Child, Command, Stdio},
 };
 
-#[cfg(feature = "owner-preview")]
+#[cfg(feature = "production")]
 mod desktop;
 #[cfg(feature = "private-d5")]
 mod diagnostic;
-#[cfg(feature = "owner-preview")]
-pub(super) mod owner;
+#[cfg(feature = "production")]
+pub(super) mod live;
 const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);
 
 pub(super) struct Supervisor {
-    #[cfg(feature = "owner-preview")]
-    owner: Option<owner::Gate>,
-    #[cfg(feature = "owner-preview")]
+    #[cfg(feature = "production")]
+    live_gate: Option<live::Gate>,
+    #[cfg(feature = "production")]
     server: Option<desktop::Server>,
     pub(super) routing: bool,
     pub(super) diagnostic: bool,
@@ -42,7 +42,7 @@ pub(super) struct Supervisor {
 }
 
 fn desktop(remote: &Path) -> bool {
-    cfg!(feature = "owner-preview")
+    cfg!(feature = "production")
         && remote
             == Path::new(&format!(
                 "/run/user/{}/pipewire-0",
@@ -67,7 +67,7 @@ fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
 impl Supervisor {
     fn verified_socket(&self, remote: &Path) -> Result<UnixStream> {
         let stream = socket(remote, self.pid)?;
-        #[cfg(feature = "owner-preview")]
+        #[cfg(feature = "production")]
         if let Some(server) = &self.server {
             server.verify(remote)?;
         }
@@ -91,6 +91,16 @@ impl Supervisor {
             editor.save_holds(&held)?;
         }
         Ok(())
+    }
+    pub fn production(&self) -> bool {
+        #[cfg(feature = "production")]
+        {
+            self.live_gate.is_some()
+        }
+        #[cfg(not(feature = "production"))]
+        {
+            false
+        }
     }
     pub fn replacement(&mut self, remote: &Path) -> bool {
         if self.diagnostic {
@@ -154,21 +164,21 @@ impl Supervisor {
                 }
             }
         }
-        #[cfg(feature = "owner-preview")]
+        #[cfg(feature = "production")]
         let endpoint = if owner && desktop(remote) {
             Some(desktop::endpoint(remote)?)
         } else {
             None
         };
         socket(remote, pid)?;
-        #[cfg(feature = "owner-preview")]
+        #[cfg(feature = "production")]
         let server = endpoint
             .map(|id| desktop::Server::discover(remote, pid, id))
             .transpose()?;
         Ok(Self {
-            #[cfg(feature = "owner-preview")]
-            owner: None,
-            #[cfg(feature = "owner-preview")]
+            #[cfg(feature = "production")]
+            live_gate: None,
+            #[cfg(feature = "production")]
             server,
             pid,
             routing,
@@ -217,13 +227,13 @@ impl Supervisor {
         #[cfg(feature = "private-d5")]
         if self.diagnostic {
             v["private_diagnostic"] = json!(true);
-            #[cfg(feature = "owner-preview")]
-            if let Some(gate) = &self.owner {
-                v["owner_preview"] = json!({"armed":gate.approved.is_some(),"required_routes":gate.required,"digest":gate.digest,"handover":gate.handover});
+            #[cfg(feature = "production")]
+            if self.live_gate.is_some() {
+                v["live_studio"] = json!({});
                 if let Some(server) = &self.server {
-                    v["owner_preview"]["server_pid"] = json!(server.pid);
-                    v["owner_preview"]["socket_peer_pid"] = json!(self.pid);
-                    v["owner_preview"]["socket_activated"] = json!(server.activated());
+                    v["live_studio"]["server_pid"] = json!(server.pid);
+                    v["live_studio"]["socket_peer_pid"] = json!(self.pid);
+                    v["live_studio"]["socket_activated"] = json!(server.activated());
                 }
                 v["private_diagnostic"] = json!(false);
             }
@@ -232,9 +242,9 @@ impl Supervisor {
                 if let Some(link) = self.workers.get(&id).and_then(|w| w.native.as_ref()) {
                     row["native"] = link.feedback.clone();
                     let allowed = link.sent != 0;
-                    #[cfg(feature = "owner-preview")]
+                    #[cfg(feature = "production")]
                     let allowed = allowed
-                        && self.owner.as_ref().is_none_or(|g| {
+                        && self.live_gate.as_ref().is_none_or(|g| {
                             g.generations.get(&id) == Some(&self.workers[&id].generation)
                         });
                     row["safety_mute"] = json!(!allowed);
@@ -370,7 +380,7 @@ impl Worker {
                 "Shoal · {} · {}",
                 d.name,
                 if desktop(&m.remote) {
-                    "owner preview"
+                    "live"
                 } else if diag {
                     "private diagnostic"
                 } else {
@@ -378,12 +388,12 @@ impl Worker {
                 }
             ))
             .arg(&launch);
-        #[cfg(feature = "owner-preview")]
-        if m.owner_mode() {
-            cmd.env("SHOAL_OWNER_WORKER", "1");
+        #[cfg(feature = "production")]
+        if m.muted.as_ref().is_some_and(|s| s.live_gate.is_some()) {
+            cmd.env("SHOAL_LIVE_WORKER", "1");
             if desktop(&m.remote) {
                 cmd.env_remove("PIPEWIRE_CONFIG_DIR")
-                    .env("SHOAL_OWNER_SOCKET", &m.remote);
+                    .env("SHOAL_LIVE_SOCKET", &m.remote);
             }
         }
         #[cfg(feature = "service-qa")]
@@ -495,7 +505,7 @@ impl Worker {
                     Some(27) => "renderer or plugin fault",
                     _ => "worker lost",
                 };
-                return Err(format!("Private diagnostic · {reason} · {status}"));
+                return Err(format!("Native worker · {reason} · {status}"));
             }
             return Err(format!("Worker terminated · {status}"));
         }
@@ -821,7 +831,12 @@ impl Manager {
         let (draft, disruptive) = session::racks::configure(base, id, d, msg.op == "rack-create")?;
         let g = self.view.graph.as_deref().ok_or("No snapshot")?;
         let named_now = !named(g, &name(&base.uuid, id)).is_empty();
-        if disruptive && (sup.workers.contains_key(&id) || named_now) {
+        let replacing = disruptive
+            && sup.production()
+            && msg.op == "rack-edit"
+            && msg.release
+            && sup.workers.get(&id).is_some_and(|w| w.binding.is_some());
+        if !replacing && disruptive && (sup.workers.contains_key(&id) || named_now) {
             return Err("Stop the rack and verify the old ports have disappeared first".into());
         }
         if !disruptive
@@ -839,6 +854,10 @@ impl Manager {
             self.active = false;
             self.fault = Some(e.clone());
             return Err(e);
+        }
+        if replacing {
+            self.muted.as_mut().unwrap().workers.remove(&id);
+            self.dirty = true;
         }
         if msg.op == "rack-remove" {
             let sup = self.muted.as_mut().unwrap();

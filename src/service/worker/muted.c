@@ -117,9 +117,9 @@ int main(int argc, char **argv) {
   struct sockaddr_un addr = {0};
   socklen_t length = sizeof addr;
   char path[sizeof addr.sun_path];
-#ifdef SHOAL_OWNER
-  owner = getenv("SHOAL_OWNER_WORKER") != NULL;
-  const char *owner_socket = getenv("SHOAL_OWNER_SOCKET");
+#ifdef SHOAL_LIVE
+  owner = getenv("SHOAL_LIVE_WORKER") != NULL;
+  const char *owner_socket = getenv("SHOAL_LIVE_SOCKET");
   if (owner_socket) {
     if (!owner || snprintf(path,sizeof path,"/run/user/%u/pipewire-0",geteuid()) >= (int)sizeof path ||
         strcmp(path,owner_socket)) return 2;
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
       recv(0, nonce, 36, MSG_WAITALL) != 36)
     return 2;
 #ifdef SHOAL_QA
-#ifdef SHOAL_OWNER
+#ifdef SHOAL_LIVE
   if (!owner)
 #endif
     signal(SIGUSR1, inject);

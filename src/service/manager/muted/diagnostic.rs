@@ -4,7 +4,7 @@ use super::super::studio::Studio;
 use super::*;
 use shoal::plugins::{
     Job, RATE,
-    diagnostic::{Channel, Request, compatible},
+    diagnostic::{Channel, Request},
 };
 
 impl Supervisor {
@@ -171,40 +171,37 @@ impl Manager {
         let Some(sup) = self.muted.as_ref().filter(|s| s.diagnostic) else {
             return Ok(());
         };
-        for id in sup.workers.keys() {
-            let old = self
+        for chain in draft
+            .chains
+            .iter()
+            .flatten()
+            .filter(|c| sup.workers.contains_key(&c.rack))
+        {
+            if self
                 .editor
                 .base
                 .chains
                 .iter()
                 .flatten()
-                .find(|c| c.rack == *id);
-            let new = draft.chains.iter().flatten().find(|c| c.rack == *id);
-            let supported = match (old, new) {
-                (None, None) => true,
-                (Some(a), Some(b)) => {
-                    a.network.is_some() == b.network.is_some()
-                        && compatible(&a.processors, &b.processors)
-                }
-                _ => false,
-            };
-            if !supported {
-                return Err("Stop this diagnostic rack before changing plugin instances, mappings or saved state".into());
+                .find(|c| c.rack == chain.rack)
+                != Some(chain)
+            {
+                self.studio.as_ref().unwrap().validate_native(chain)?;
             }
         }
         Ok(())
     }
     pub(in crate::service::manager) fn dispatch_native(&mut self) {
-        #[cfg(feature = "owner-preview")]
-        if self.owner_mode() && !self.owner_dispatch() {
-            return;
-        }
         if !self
             .muted
             .as_ref()
             .is_some_and(|s| s.diagnostic && s.has_workers())
         {
             return;
+        }
+        #[cfg(feature = "production")]
+        if self.muted.as_ref().unwrap().live_gate.is_some() {
+            self.authorize_generations();
         }
         let base = &self.editor.base;
         let graph = self.view.graph.as_deref();
@@ -223,13 +220,13 @@ impl Manager {
                 Err("Unsafe topology or lost authority".to_string())
             } else {
                 w.dispatch(*id, base, graph.unwrap(), st, self.sequence, {
-                    #[cfg(feature = "owner-preview")]
+                    #[cfg(feature = "production")]
                     {
-                        sup.owner
+                        sup.live_gate
                             .as_ref()
                             .is_some_and(|g| g.generations.get(id) != Some(&w.generation))
                     }
-                    #[cfg(not(feature = "owner-preview"))]
+                    #[cfg(not(feature = "production"))]
                     {
                         false
                     }
@@ -304,10 +301,9 @@ impl Worker {
         let previous = link.plan.as_ref();
         if let Some(old) = previous {
             let mixer = old.plan != job.plan;
-            let graph = old.network != job.network || old.processors != job.processors;
-            if old.paths != job.paths {
-                return Err("Plugin location changed · restart required".into());
-            }
+            let graph = old.paths != job.paths
+                || old.network != job.network
+                || old.processors != job.processors;
             if !mixer
                 && !graph
                 && link
@@ -316,12 +312,6 @@ impl Worker {
             {
                 link.last = Some(key);
                 return Ok(());
-            }
-            // Never combine two independent publications into one acknowledgement.
-            if mixer && graph {
-                return Err(
-                    "Concurrent mixer and graph changes · explicit restart required".into(),
-                );
             }
             if (mixer || graph) && link.feedback["applied"] != link.sent && self.running {
                 return Ok(());

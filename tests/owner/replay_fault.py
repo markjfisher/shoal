@@ -117,6 +117,7 @@ def obligations(m, driver, starts, base, end, late):
         "rearm request ms",
         (m["rearm"] - injection) / 1e6,
     )
+    return active
 
 
 def score_fault(folder):
@@ -172,7 +173,7 @@ def score_fault(folder):
             and not x[10]
             and x[5] & 6 == 6
         )
-    obligations(m, driver, starts, base, end, bad)
+    first_active = obligations(m, driver, starts, base, end, bad)
     if m["kind"] and "detected" in m:
         print("quarantine upper bound ms", (m["detected"] - starts[base + 25]) / 1e6)
     for lane, k in [(2, "healthy"), (1, "target")]:
@@ -188,7 +189,11 @@ def score_fault(folder):
             )
             if row[6] != driver:
                 assert (
-                    lane == 1 and m["kind"] and starts[base + 25] <= row[0] < m["rearm"]
+                    lane == 1
+                    and m["kind"]
+                    and starts[base + 25]
+                    <= row[0]
+                    < (first_active if "live_studio" in m["before"] else m["rearm"])
                 )
                 assert not any(data[i * n : (i + 1) * n])
                 continue
@@ -290,7 +295,14 @@ def check_authority(m, injection):
         ]
     )
     replacement = m["replacement"]["muted_workers"][0]
-    assert replacement["safety_mute"] and not replacement["fault"]
+    assert not replacement["fault"]
+    if "live_studio" not in m["replacement"]:
+        assert replacement["safety_mute"]
+    else:
+        assert all(
+            r["state"] == "satisfied" and r["links"][0]["state"] == "active"
+            for r in m["replacement"]["routes"]
+        )
     assert replacement["binding"]["node"] != victim["binding"]["node"]
     for phase in ("new", "after", "status"):
         restored = m[phase]["muted_workers"][0]
@@ -305,7 +317,8 @@ def check_authority(m, injection):
         for a, z in zip(m["replacement"]["routes"], m[phase]["routes"], strict=True):
             assert a["links"] == z["links"]
     assert m["new"]["muted_workers"][0]["pid"] != victim["pid"]
-    assert not m["replacement"]["muted_workers"][0]["render_permitted"]
+    if "live_studio" not in m["replacement"]:
+        assert not m["replacement"]["muted_workers"][0]["render_permitted"]
     assert m["new"]["muted_workers"][0]["generation"] > victim["generation"]
     assert m["new"]["muted_workers"][0]["render_permitted"]
     for a, z in zip(m["before"]["routes"][:2], m["new"]["routes"][:2], strict=True):

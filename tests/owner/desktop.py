@@ -140,7 +140,7 @@ def workflow(f, st, mode):
             d.button("tab_mixer")
             d.button("source0")
             d.send("frame")
-            assert "value" not in d.view["buttons"]
+            assert ("value" in d.view["buttons"]) == ("live_studio" in base)
             d.button("output0")
             d.send("frame")
             assert "value" in d.view["buttons"]
@@ -161,20 +161,31 @@ def workflow(f, st, mode):
         d.button("bookmark_name")
         d.send("text Mixing")
         d.button("bookmark")
+        if "live_studio" in base:
+            d.button("bookmark_name")
+            d.send("text Second")
+            d.button("bookmark")
         d.button("session_close")
         sp.run(["swaymsg", "kill"], env=screen, check=True)
         d.button("save_exit")
         assert d.proc.wait(5) == 0
         saved = json.loads(f.session.read_text())
-        assert saved["bookmarks"][-1]["name"] == "Mixing"
+        assert saved["bookmarks"][0]["name"] == "Mixing"
         assert saved["routes"] == f.doc["routes"]
         assert saved["racks"] == f.doc["racks"]
         assert saved["revision"] == base["revision"] + 1
         d = panel(f.wait())
         assert d.view["positions"][str(node)] == expected
+        if "live_studio" in base:
+            assert len(saved["bookmarks"]) == 2
+            d.button("views")
+            for i in [0, 1, 0, 1]:
+                d.button("recall" + str(i))
+            d.capture("views")
+            d.button("session_close")
         d.close()
         print(
-            "double-click, locked gain, editable trim, Save and close, layout restored"
+            "double-click, gain permissions, editable trim, Save and close, layout restored"
         )
         assert old_live == f.links()
         f.shutdown()
@@ -242,7 +253,7 @@ def workflow(f, st, mode):
         d.close()
         f.shutdown()
         return
-    f.cmd("b")
+    f.cmd("N" if mode == "target" else "b")
     default = ("browser:monitor_FL", "null_sink:playback_FL")
     f.link(*default)
     s = f.wait(lambda s: len(s["links"]) == 42)
@@ -260,6 +271,27 @@ def workflow(f, st, mode):
     def coords(name):
         return d.point(nodes["browser"], 362, 62), d.point(nodes[name], 0, 62)
 
+    if mode == "target":
+        a, b = coords("desktop_sink")
+        d.pointer("down", a)
+        d.pointer("move", b)
+        d.pointer("up", b)
+        d.send("frame")
+        d.capture("scope")
+        d.button("scope_save")
+        f.wait(lambda t: len(t["links"]) == 44)
+        doc = json.loads(f.session.read_bytes())
+        assert doc["schema"] == 6 and all(
+            r["include_target"]["virtual"]["name"] == "null_sink"
+            for r in doc["routes"][39:]
+        )
+        assert old.items() <= f.links().items()
+        d.close()
+        f.cmd("C")
+        f.wait(lambda t: len(t["links"]) == 41)
+        f.shutdown()
+        print("PASS declared consent, stereo and Null preserved")
+        return
     start = d.drag(*coords("chrome_sink"), "drag")
     print("saved", d.finish(start), d.view["result"])
     s = f.wait(lambda s: len(s["links"]) == 44)
@@ -351,7 +383,8 @@ def workflow(f, st, mode):
     f.launch()
     f.edit("activate")
     count(41)
-    assert f.edit("owner-arm", allow=(1,))["owner_preview"]["armed"]
+    if "live_studio" not in base:
+        assert f.edit("owner-arm", allow=(1,))["owner_preview"]["armed"]
     f.cmd("b")
     s = count(42)
     assert s["routes"][-1]["intent"]["paused"]
@@ -496,7 +529,16 @@ if __name__ == "__main__":
         "case",
         nargs="?",
         default="incident",
-        choices=["review", "daily", "incident", "workflow", "fault", "partial", *cases],
+        choices=[
+            "target",
+            "review",
+            "daily",
+            "incident",
+            "workflow",
+            "fault",
+            "partial",
+            *cases,
+        ],
     )
     parser.add_argument(
         "--legacy",

@@ -17,6 +17,37 @@ pub fn playback_target(c: &Card) -> Option<&str> {
     }
 }
 
+/// A numeric declaration may denote a node ID or a serial. Require
+/// independent evidence of the actual destination before widening a rule.
+#[cfg(feature = "service")]
+pub fn declared(g: &Graph, c: &Card) -> Result<Option<Selector>> {
+    let Some(raw) = playback_target(c) else {
+        return Ok(None);
+    };
+    let mut matches = g.cards.iter().filter(|peer| {
+        let named = matches!(&peer.node.record.facts,Facts::Node{name:Some(n),..} if n==raw);
+        let numeric = raw
+            .parse::<u64>()
+            .is_ok_and(|v| v == peer.node.key.id as u64 || Some(v) == peer.node.record.serial);
+        (named || numeric)
+            && g.wires
+                .iter()
+                .any(|w| w.from.0 == c.node.key && w.to.0 == peer.node.key)
+    });
+    let peer = matches
+        .next()
+        .ok_or("Unverified playback destination · turn Remember off to patch once")?;
+    let selector = candidate(g, peer)?;
+    if matches.next().is_some()
+        || !matches!(&selector,Selector::Virtual{class,..} if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual"))
+    {
+        return Err(
+            "Ambiguous or unsupported playback target · turn Remember off to patch once".into(),
+        );
+    }
+    Ok(Some(selector))
+}
+
 pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
     let Facts::Node {
         name,
@@ -286,6 +317,12 @@ pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Stri
     let mut proposed = vec![];
     let mut creates = vec![];
     for r in &session.routes {
+        if let Some(Selector::Virtual { name, .. }) = &r.include_target {
+            lines.push(format!(
+                "{} · default playback plus streams targeting {name}",
+                r.key
+            ));
+        }
         let mut describe = || -> Result<String> {
             if let Some(why) = &r.paused {
                 return Ok(format!("Paused · {why}"));

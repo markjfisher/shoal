@@ -617,7 +617,11 @@ impl Patchbay {
                 if create {
                     self.created = dialog.key;
                 }
-                self.managed.as_mut().unwrap().action = Some((dialog.op, arg, stop));
+                self.managed.as_mut().unwrap().action = Some((
+                    dialog.op,
+                    arg,
+                    stop || (dialog.op == "rack-edit" && s.data["live_studio"].is_object()),
+                ));
                 close = true;
             }
         });
@@ -639,7 +643,8 @@ impl Patchbay {
         let create = dialog.op == "rack-create";
         let remove = dialog.op == "rack-remove";
         if let Some(d) = &mut dialog.draft {
-            let locked = worker.is_some_and(|w| w.pid.is_some());
+            let locked =
+                !s.data["live_studio"].is_object() && worker.is_some_and(|w| w.pid.is_some());
             if let Err(e) = fields(ui, self, d, &mut dialog.form, create, locked) {
                 dialog.error = Some(e);
             }
@@ -651,7 +656,7 @@ impl Patchbay {
                 }
                 changes(ui, old, &next);
             } else {
-                ui.label("Starts stopped and muted. No connections or processing paths.");
+                ui.label("Starts silent. No connections or processing paths.");
             }
             proposed = Some(next);
         } else if let Some(d) = old {
@@ -665,7 +670,7 @@ impl Patchbay {
                         .on_hover_text(p.machine_name());
                 }
             } else if !stop {
-                ui.label(if s.diagnostic(){"Restart private processing and restore eligible routes. Pauses remain in force."}else{"Start a fresh muted worker and restore eligible saved routes. Pauses remain in force."});
+                ui.label(if s.diagnostic(){"Restart processing and restore eligible routes. Pauses remain in force."}else{"Start a fresh muted worker and restore eligible saved routes. Pauses remain in force."});
             }
         } else if dialog.op == "activate" {
             ui.label(
@@ -683,7 +688,15 @@ impl Patchbay {
         if !create {
             dependencies(ui, s, dialog.key, stop);
         }
-        if stop && let Some(b) = worker.and_then(|w| w.binding.as_ref()) {
+        let replace = s.data["live_studio"].is_object()
+            && dialog.op == "rack-edit"
+            && worker.is_some_and(|w| w.binding.is_some());
+        if replace {
+            ui.colored_label(Color32::LIGHT_YELLOW,"Changing port count, order or channels interrupts this rack. External and temporary links will be lost. Enabled saved routes will be restored.");
+        }
+        if (stop || replace)
+            && let Some(b) = worker.and_then(|w| w.binding.as_ref())
+        {
             self.incident(ui, g, b.node);
         }
 

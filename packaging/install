@@ -1,0 +1,46 @@
+#!/usr/bin/python3
+"""Select one immutable user-local payload. No desktop or service changes."""
+
+import argparse, hashlib, json, os, shutil
+from pathlib import Path
+
+
+def verify(base, manifest):
+    for name, digest in manifest.items():
+        if hashlib.sha256((base / name).read_bytes()).hexdigest() != digest:
+            raise SystemExit("Checksum mismatch " + name)
+
+
+a = argparse.ArgumentParser()
+a.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+a.add_argument("--uninstall", action="store_true")
+args = a.parse_args()
+source = Path(__file__).resolve().parent
+files = json.loads((source / "manifest.json").read_text())
+verify(source, files)
+version = hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest()[:16]
+dest = args.prefix.resolve() / "lib/shoal" / version
+entry = args.prefix.resolve() / "bin/shoal"
+if args.uninstall:
+    verify(dest, files)
+    if entry.resolve() == dest / "shoal":
+        entry.unlink()
+    for name in files:
+        (dest / name).unlink()
+    dest.rmdir()
+    print("Removed", dest, "user data retained")
+else:
+    entry.parent.mkdir(exist_ok=True, parents=True)
+    if entry.exists() or entry.is_symlink():
+        if not entry.is_symlink() or entry.resolve().parent.parent != dest.parent:
+            raise SystemExit("Refusing to replace " + str(entry))
+        print("Previous", entry.resolve())
+    if not dest.exists():
+        dest.mkdir(parents=True)
+        for name in files:
+            shutil.copy2(source / name, dest / name)
+    verify(dest, files)
+    tmp = entry.with_name(".shoal-" + str(os.getpid()))
+    tmp.symlink_to(dest / "shoal")
+    tmp.replace(entry)
+    print(entry, "→", dest, "· service unit available, disabled")

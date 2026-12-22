@@ -1,0 +1,622 @@
+#!/usr/bin/python3 -I
+"""Installed Shoal entry point. The Rust service owns every graph change."""
+
+import argparse, contextlib, fcntl, hashlib, json, os, re, signal, socket, struct, subprocess, sys, tempfile, time, tomllib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.umask(0o077)
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE / "shoal-engine"
+HOME = Path.home()
+
+
+def root(key, default):
+    p = Path(os.environ.get(key, ""))
+    return (p if p.is_absolute() else HOME / default) / "shoal"
+
+
+CONFIG = root("XDG_CONFIG_HOME", ".config")
+DATA = root("XDG_DATA_HOME", ".local/share")
+STATE = root("XDG_STATE_HOME", ".local/state")
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+PRIVATE = "SHOAL_D5_PRIVATE" in os.environ
+REMOTE = RUNTIME / ("shoal-m0" if PRIVATE else "pipewire-0")
+RUN = RUNTIME / "shoal"
+INFO = RUN / "studio.json"
+DEFAULT = CONFIG / "config.toml"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def atomic(path, data, replace=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            if replace:
+                os.replace(f.name, path)
+            else:
+                os.link(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def session(value, base=None):
+    require(type(value) == str and value, "Missing session name")
+    p = Path(value)
+    if "/" not in value:
+        p = DATA / "sessions" / p
+    elif not p.is_absolute():
+        require(base is not None, "Supply an absolute session path")
+        p = base / p
+    if not p.suffix:
+        p = p.with_suffix(".json")
+    require(
+        p.suffix == ".json" and re.fullmatch("[a-zA-Z0-9_-]{1,100}", p.stem),
+        "Expected a session name or absolute session JSON path",
+    )
+    require(not p.is_symlink(), "Select the actual session file")
+    return p.resolve()
+
+
+def settings(path, override):
+    cfg = {}
+    if path.exists():
+        cfg = tomllib.loads(path.read_text())
+    else:
+        require(
+            override and path == DEFAULT,
+            f"Missing {path}. Use shoal new NAME or select a session.",
+        )
+    fields = {
+        "session": {"default": str},
+        "logging": {"level": str},
+        "service": {"restore_routes": bool},
+    }
+    for table, values in cfg.items():
+        require(
+            table in fields and isinstance(values, dict),
+            f"Invalid configuration section {table}",
+        )
+        for k, v in values.items():
+            require(
+                type(v) is fields[table].get(k),
+                f"Invalid configuration key or value {table}.{k}",
+            )
+    level = cfg.get("logging", {}).get("level", "info")
+    require(
+        level in ("error", "info", "debug"),
+        "Expected logging.level error, info or debug",
+    )
+    p = (
+        session(override)
+        if override
+        else session(cfg.get("session", {}).get("default"), path.parent)
+    )
+    return dict(
+        file=str(p),
+        config=str(path),
+        restore=cfg.get("service", {}).get("restore_routes", True),
+        level=level,
+    )
+
+
+def validate(p):
+    subprocess.run([ENGINE, "--validate", p], stdout=subprocess.PIPE, check=True)
+    doc = load(p)
+    for r in doc.get("routes", []):
+        if target := r.get("include_target"):
+            print(
+                "Remembered playback",
+                r["key"],
+                "includes",
+                target,
+                "to",
+                r["input"]["node"],
+                file=sys.stderr,
+            )
+    return doc
+
+
+def identity(pid):
+    proc = Path("/proc") / str(pid)
+    try:
+        if proc.stat().st_uid != os.getuid():
+            return None
+        return [
+            str((proc / "exe").readlink()),
+            (proc / "stat").read_text().rsplit(")", 1)[1].split()[19],
+        ]
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def running():
+    if not INFO.exists():
+        return None
+    item = load(INFO)
+    pid = item["pid"]
+    if identity(pid) != item["identity"]:
+        return None
+    require(
+        item["identity"][0] == str(ENGINE) and item["remote"] == str(REMOTE),
+        "Different running service. Use its original installation and server.",
+    )
+    return item
+
+
+def base(item):
+    return [ENGINE, "--remote", REMOTE, "--session", Path(item["file"]).stem]
+
+
+def environment(item):
+    return dict(os.environ, SHOAL_SESSION_FILE=item["file"])
+
+
+def call(item, *args):
+    r = subprocess.run(
+        [*base(item), *args, "--json"],
+        env=environment(item),
+        capture_output=True,
+        timeout=7,
+    )
+    if not r.stdout:
+        raise RuntimeError(r.stderr.decode() or "Service unavailable")
+    v = json.loads(r.stdout)
+    if "instance" in item and "instance" in v:
+        require(v["instance"] == item["instance"], "Service changed")
+    return v
+
+
+def wait(item, condition, seconds=30):
+    end = time.monotonic() + seconds
+    while True:
+        require(
+            identity(item["pid"]) == item["identity"],
+            "Service exited. Check " + str(STATE / "logs"),
+        )
+        try:
+            s = call(item, "status")
+        except RuntimeError:
+            if "instance" in item or time.monotonic() >= end:
+                raise
+            s = {}
+        if s.get("fault"):
+            raise RuntimeError(s["fault"])
+        if condition(s):
+            return s
+        if time.monotonic() >= end:
+            raise RuntimeError("Readiness timeout. Inspect shoal status.")
+        time.sleep(0.05)
+
+
+def edit(item, op, *args):
+    preview = call(item, "rack-preview")
+    require("expect" in preview, preview.get("message", "Cannot validate operation"))
+    v = call(item, op, *args, "--edit", "--expect", preview["expect"])
+    require(
+        v.get("code") == 0 and (op == "stop" or v.get("id") or v.get("instance")),
+        v.get("message", "Operation rejected"),
+    )
+    return v
+
+
+def launch(conf, foreground=False):
+    p = Path(conf["file"])
+    data = p.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    doc = validate(p)
+    require(doc["schema"] >= 3, "Upgrade the studio document before starting")
+    require(
+        not p.with_suffix(".running").exists(),
+        "Interrupted session. Review, then use shoal recover.",
+    )
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(str(REMOTE))
+        peer, uid, _ = struct.unpack(
+            "3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
+        require(uid == os.getuid(), "Wrong socket owner")
+    log = STATE / "logs/service.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if log.exists() and log.stat().st_size > 1_000_000:
+        log.replace(log.with_suffix(".previous"))
+    with log.open("a") as output:
+        if conf["level"] != "error":
+            print(time.ctime(), "Starting", p, doc["uuid"], file=output, flush=True)
+        proc = subprocess.Popen(
+            [*base(conf), "serve-live", str(peer), digest],
+            env=environment(conf),
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=output,
+            start_new_session=True,
+        )
+    item = dict(
+        conf,
+        supervised=foreground,
+        pid=proc.pid,
+        identity=identity(proc.pid),
+        remote=str(REMOTE),
+    )
+    try:
+        require(
+            item["identity"] and item["identity"][0] == str(ENGINE),
+            "Cannot verify child",
+        )
+        s = wait(
+            item, lambda s: s.get("phase") == "Live" and not s["studio"]["scanning"], 60
+        )
+        require(
+            s["uuid"] == doc["uuid"] and "live_studio" in s and proc.poll() is None,
+            "Unexpected service",
+        )
+        item["instance"] = s["instance"]
+        atomic(INFO, json.dumps(item).encode(), True)
+        if conf["restore"]:
+            edit(item, "activate")
+            wait(
+                item,
+                lambda v: v.get("service") == "active"
+                and not v["pending"]
+                and all(
+                    w["state"] != "starting"
+                    and (
+                        not w["render_permitted"]
+                        or not w["callbacks"]
+                        or w["applied_sequence"] == w["requested_sequence"]
+                    )
+                    for w in v["muted_workers"]
+                )
+                and all(r["state"] != "ready" for r in v["routes"]),
+            )
+        return item, proc
+    except BaseException:
+        if proc.poll() is None:
+            if "instance" in item:
+                with contextlib.suppress(Exception):
+                    edit(item, "stop", "--release")
+                    proc.wait(3)
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        raise
+
+
+def stop(item, emergency):
+    pid = item["pid"]
+    with contextlib.ExitStack() as stack:
+        fd = os.pidfd_open(pid)
+        stack.callback(os.close, fd)
+        require(identity(pid) == item["identity"], "PID changed")
+        children = set()
+        proc = Path("/proc") / str(pid)
+        for f in (proc / "task").glob("*/children"):
+            with contextlib.suppress(FileNotFoundError):
+                for word in f.read_text().split():
+                    child = int(word)
+                    children.add((child, str(identity(child))))
+        if emergency:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        else:
+            edit(item, "stop", "--release")
+        end = time.monotonic() + 6
+        while identity(pid) or any(
+            str(identity(c)) == ident and ident != "None" for c, ident in children
+        ):
+            require(
+                time.monotonic() < end, "Cleanup uncertain. Keep the fallback stopped."
+            )
+            time.sleep(0.03)
+        INFO.unlink(missing_ok=True)
+        print(
+            "Service and observed children exited. Verify graph before changing managers."
+        )
+
+
+def status(item, machine):
+    s = call(item, "status")
+    require("instance" in s, s.get("message", "Status unavailable"))
+    s["runtime"] = item
+    if machine:
+        print(json.dumps(s))
+        return
+    print(item["file"], s["service"], s["phase"], s["uuid"], "revision", s["revision"])
+    if s["fault"]:
+        print("Fault", s["fault"])
+    for w in s["muted_workers"]:
+        quantum = (
+            w.get("native", {}).get("progress", {}).get("last", {}).get("duration")
+        )
+        print(
+            w["name"],
+            w["state"],
+            "render enabled" if w["render_permitted"] else "inhibited",
+            f"48000 Hz / {quantum} frames" if quantum else "no clock observation",
+            w["fault"] or "",
+            "review then restart rack" if w["restart_required"] else "",
+            "applied",
+            w["applied_sequence"],
+            "/",
+            w.get("requested_sequence", "-"),
+        )
+    pending = [r for r in s["routes"] if r["state"] != "satisfied"]
+    print(len(s["routes"]) - len(pending), "of", len(s["routes"]), "routes satisfied")
+    for r in pending:
+        print(r["intent"]["key"], r["state"], r["reason"])
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="shoal")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="gui",
+        choices="start stop restart status watch result explain gui foreground emergency-stop recover restore new select sessions validate dry-run migrate import export save-as".split(),
+    )
+    parser.add_argument("args", nargs="*")
+    parser.add_argument("--session")
+    parser.add_argument("--config", type=Path, default=DEFAULT)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--apply", action="store_true")
+    a = parser.parse_args()
+    op = a.command
+    require(
+        len(a.args)
+        == {
+            "migrate": 1,
+            "new": 1,
+            "import": 2,
+            "export": 1,
+            "select": 1,
+            "save-as": 1,
+            "result": 1,
+            "explain": 1,
+        }.get(op, 0),
+        "Wrong number of arguments. See shoal --help",
+    )
+    if op == "foreground":
+        terminating = False
+
+        def shutdown(*_):
+            nonlocal terminating
+            terminating = True
+
+        signal.signal(signal.SIGTERM, shutdown)
+        signal.signal(signal.SIGINT, shutdown)
+    require(a.config.is_absolute(), "Use an absolute configuration path")
+    if op == "migrate":
+        sys.path.insert(0, str(HERE))
+        import migration
+
+        return migration.run(a, CONFIG, DATA, STATE, ENGINE)
+    if op == "sessions":
+        for p in sorted((DATA / "sessions").glob("*.json")):
+            if not p.name.endswith(".previous.json"):
+                print(p.stem)
+        return
+    if op in {"new", "select", "save-as", "export", "import"}:
+        import uuid
+
+        if op == "import":
+            src, dest = a.args
+            p = session(dest)
+            doc = validate(Path(src))
+            if any(r.get("include_target") for r in doc["routes"]):
+                require(
+                    a.apply,
+                    "Review declared destinations and import again with --apply",
+                )
+        elif op == "export":
+            (dest,) = a.args
+            p = Path(settings(a.config, a.session)["file"])
+            print("Export saved revision", validate(p)["revision"])
+            return subprocess.run(
+                [ENGINE, "--export", p.stem, dest],
+                env=environment(dict(file=str(p))),
+                check=True,
+            )
+        else:
+            (dest,) = a.args
+            p = session(dest)
+            doc = (
+                validate(Path(settings(a.config, a.session)["file"]))
+                if op == "save-as"
+                else dict(
+                    schema=3, racks=[], chains=[], nodes=[], routes=[], bookmarks=[]
+                )
+            )
+        if op != "select":
+            doc.update(uuid=str(uuid.uuid4()), revision=0)
+            atomic(p, json.dumps(doc, ensure_ascii=False).encode())
+        validate(p)
+        if op == "select" or (op == "new" and not a.config.exists()):
+            require(
+                not a.config.exists() or a.apply, "Use --apply to change the default"
+            )
+            set_default(a.config, p)
+        print(p)
+        return
+    if op in ("validate", "dry-run"):
+        p = Path(settings(a.config, a.session)["file"])
+        args = (
+            ["--validate", p]
+            if op == "validate"
+            else ["--remote", REMOTE, "--dry-run", p]
+        )
+        os.execv(ENGINE, [ENGINE, *args])
+    require(RUNTIME.is_absolute() and RUNTIME.is_dir(), "Missing XDG_RUNTIME_DIR")
+    RUN.mkdir(mode=0o700, exist_ok=True)
+    for d in (RUNTIME, RUN):
+        require(
+            d.stat().st_uid == os.getuid()
+            and not d.is_symlink()
+            and not d.stat().st_mode & 0o077,
+            "Unsafe runtime directory",
+        )
+    with (RUN / "lifecycle.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = running()
+        if op == "gui":
+            if current:
+                os.execve(
+                    ENGINE,
+                    [
+                        ENGINE,
+                        "--remote",
+                        REMOTE,
+                        "--gui",
+                        "--session",
+                        Path(current["file"]).stem,
+                        "--attach",
+                    ],
+                    environment(current),
+                )
+            if (
+                sys.stdin.isatty()
+                and a.config.exists()
+                and input("Studio stopped. Start now? [y/N] ").lower() == "y"
+            ):
+                current, _ = launch(settings(a.config, a.session))
+                os.execve(
+                    ENGINE,
+                    [
+                        ENGINE,
+                        "--remote",
+                        REMOTE,
+                        "--gui",
+                        "--session",
+                        Path(current["file"]).stem,
+                        "--attach",
+                    ],
+                    environment(current),
+                )
+            os.execv(ENGINE, [ENGINE, "--remote", REMOTE, "--gui"])
+        if op == "recover":
+            require(not current, "Stop the running studio before recovery")
+            p = Path(settings(a.config, a.session)["file"])
+            doc = validate(p)
+            require(
+                a.apply,
+                "Review holds and interrupted routes, then add --apply to recover with all routes paused and racks held",
+            )
+            os.execve(
+                ENGINE,
+                [ENGINE, "--recover-live", p.stem, doc["uuid"], str(doc["revision"])],
+                environment(dict(file=str(p))),
+            )
+        if op in ("watch", "explain", "result"):
+            require(current, "Service stopped")
+            require(
+                len(a.args) == (0 if op == "watch" else 1),
+                "Expected route or result key",
+            )
+            os.execve(
+                ENGINE,
+                [*base(current), op, *a.args, *(["--json"] if a.json else [])],
+                environment(current),
+            )
+        if op == "restart" and current:
+            require(
+                not current.get("supervised"),
+                "Restart through the foreground supervisor",
+            )
+            conf = {k: current[k] for k in ["config", "file", "restore", "level"]}
+            if a.session or a.config != DEFAULT:
+                conf = settings(a.config, a.session)
+            doc = validate(Path(conf["file"]))
+            require(doc["schema"] >= 3, "Upgrade studio before switching")
+            if conf["file"] != current["file"]:
+                require(
+                    a.apply,
+                    "Check the session and expanded routes, then switch with --apply",
+                )
+                require(
+                    not Path(conf["file"]).with_suffix(".running").exists(),
+                    "Target needs recovery",
+                )
+            stop(current, False)
+            current = None
+        else:
+            conf = None
+        if op in ("start", "foreground", "restart"):
+            conf = conf or settings(a.config, a.session)
+            if current:
+                require(
+                    op != "foreground"
+                    and all(current[k] == v for k, v in conf.items()),
+                    "Already running with different settings or supervision",
+                )
+            else:
+                current, proc = launch(conf, op == "foreground")
+            status(current, a.json)
+            if op != "foreground":
+                return
+        elif op == "status" and not current:
+            print('{"service":"stopped"}' if a.json else "Stopped")
+            return
+        else:
+            require(current, "Service stopped")
+            if op == "status":
+                return status(current, a.json)
+            if op == "restore":
+                return edit(current, "activate")
+            return stop(current, op == "emergency-stop")
+    while proc.poll() is None:
+        if terminating:
+            with (RUN / "lifecycle.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if running() == current:
+                    stop(current, False)
+            break
+        try:
+            proc.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            continue
+    raise SystemExit(proc.wait())
+
+
+def set_default(path, p):
+    text = path.read_text() if path.exists() else '[session]\ndefault = ""\n'
+    desired = tomllib.loads(text)
+    desired.setdefault("session", {})["default"] = str(p)
+    new = re.sub(
+        r"(?m)^\s*default\s*=.*$",
+        lambda _: "default = " + json.dumps(str(p)),
+        text,
+        count=1,
+    )
+    require(
+        tomllib.loads(new) == desired, "Edit session.default directly in config.toml"
+    )
+    if path.exists():
+        atomic(path.with_suffix(".previous.toml"), path.read_bytes(), True)
+    atomic(path, new.encode(), True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        ValueError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        sys.exit(f"shoal: {exc}")

@@ -126,6 +126,8 @@ pub struct Endpoint {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_target: Option<Selector>,
     pub key: String,
     pub output: Endpoint,
     pub input: Endpoint,
@@ -175,7 +177,7 @@ impl Session {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             (self.schema, &self.racks, &self.chains),
-            (1, None, None) | (2, Some(_), None) | (3..=5, Some(_), Some(_))
+            (1, None, None) | (2, Some(_), None) | (3..=6, Some(_), Some(_))
         ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
@@ -226,6 +228,19 @@ impl Session {
         let mut keys = HashSet::new();
         for r in &self.routes {
             text(&r.key)?;
+            if let Some(target) = &r.include_target {
+                target.validate()?;
+                let sink = matches!(target,Selector::Virtual{class,..} if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual"));
+                let playback=self.nodes.iter().any(|n| {
+                    n.key==r.output.node && matches!(&n.selector,Selector::Application{class,..} if class=="Stream/Output/Audio")
+                });
+                if self.schema < 6 || !sink || !playback {
+                    return Err(
+                        "Declared destination requires schema 6 and playback to a virtual sink"
+                            .into(),
+                    );
+                }
+            }
             if let Some(s) = &r.paused {
                 text(s)?;
             }
@@ -263,7 +278,7 @@ impl Session {
                 return Err("Empty, duplicate or oversized chain".into());
             }
             if let Some(g) = &chain.network {
-                if self.schema != 5 {
+                if self.schema < 5 {
                     return Err("Modular graph requires schema 5".into());
                 }
                 g.compile(plan, &chain.processors)?;

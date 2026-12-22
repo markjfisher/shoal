@@ -254,7 +254,6 @@ impl Editor {
             );
             ui.colored_label(DIM, "Expires after 30 s or on client loss");
         }
-        let owner = state.data["owner_preview"].is_object();
         let editable = p.enabled
             && state.data["fixture_routing"] == true
             && !w.restart_required
@@ -271,7 +270,6 @@ impl Editor {
             return;
         }
         if editable
-            && !owner
             && w.transient.is_none()
             && !self.busy()
             && !p.status.pending
@@ -322,13 +320,6 @@ impl Editor {
             TEXT,
             format!("Saved {}    {}", entry.label, display(entry.saved, meta)),
         );
-        if owner && !matches!(entry.address.key, Parameter::Trim | Parameter::Mute) {
-            ui.colored_label(
-                GOLD,
-                "Locked in owner preview. Select an output for trim or mute.",
-            );
-            return;
-        }
         if self.pending.is_some() || p.status.pending {
             return;
         }
@@ -367,7 +358,6 @@ impl Editor {
         let old = text.clone();
         ui.push_id(entry.address, |ui| {
             if let Some((lo, hi)) = meta.range {
-                let hi = if owner { hi.min(0.) } else { hi };
                 let mut n = text
                     .parse::<f32>()
                     .ok()
@@ -422,9 +412,6 @@ impl Editor {
         }
         let Some(draft) = &mut self.draft else { return };
         let mut target = value(&draft.text, meta);
-        if owner && matches!(target,Some(Value::Number(n)) if n>0.) {
-            target = None;
-        }
         if target.is_none() {
             ui.colored_label(Color32::LIGHT_RED, "Enter a finite value in range.");
         }

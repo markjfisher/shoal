@@ -8,7 +8,8 @@ import runpy
 
 
 def ready(f):
-    f.edit("owner-arm")
+    if "live_studio" not in f.wait():
+        f.edit("owner-arm")
     return f.wait(
         lambda s: all(
             w["render_permitted"] and w["applied_sequence"] == w["requested_sequence"]

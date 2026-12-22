@@ -303,7 +303,7 @@ impl Attachment {
                         v["message"].as_str().unwrap_or("Parameter refused").into()
                     } else {
                         match msg.op.as_str() {
-                            "rack-map" => "Output map saved · audio application unavailable",
+                            "rack-map" => "Output map saved · check applied state",
                             "rack-plugin" => v["message"]
                                 .as_str()
                                 .unwrap_or("Saved")
@@ -312,7 +312,7 @@ impl Attachment {
                                 .unwrap(),
                             "rack-adjust" | "rack-plugin-adjust" => "Temporary target accepted",
                             "rack-cancel" => "Temporary target cancelled",
-                            _ => "Target saved · audio application unavailable",
+                            _ => "Target saved · check applied state",
                         }
                         .into()
                     };
@@ -579,7 +579,7 @@ impl Navigation {
             .map(|n| (n.key.as_str(), &n.selector))
             .collect();
         let mut action = None;
-        let owner = s.data["owner_preview"].is_object();
+        let owner = s.data["live_studio"].is_object();
         let groups = route_groups(&s);
         let healthy = groups.iter().filter(|(rank, _)| *rank == 2).count();
         let collapse = owner || s.doc.routes.len() > 6;
@@ -637,7 +637,7 @@ impl Navigation {
                         patch.enabled = true;
                     }
                     ui.label(if patch.enabled {
-                        "Editing application routes · studio links protected"
+                        "Editing routes · changes save immediately"
                     } else {
                         "View only · enable editing to resume"
                     });
@@ -715,10 +715,15 @@ impl Navigation {
                     .find(|n| matches!(n, crate::session::Selector::Application { .. }))
                     {
                         let streams = index.streams(selector);
-                        let count = streams
-                            .iter()
-                            .filter(|c| crate::session::resolve::playback_target(c).is_none())
-                            .count();
+                        let eligible = |c: &crate::graph::Card| {
+                            crate::session::resolve::playback_target(c).is_none()
+                                || first.include_target.as_ref().is_some_and(|t| {
+                                    index.unique(t).is_ok()
+                                        && crate::session::resolve::declared(g, c)
+                                            .is_ok_and(|s| s.as_ref() == Some(t))
+                                })
+                        };
+                        let count = streams.iter().filter(|c| eligible(c)).count();
                         ui.push_id(&first.key, |ui| {
                             ui.collapsing(
                                 format!(
@@ -753,7 +758,12 @@ impl Navigation {
                                             }
                                         }
                                         let mode = crate::session::resolve::playback_target(c)
-                                            .map(|t| format!("skipped · targets {t}"))
+                                            .map(|t| {
+                                                format!(
+                                                    "{} · targets {t}",
+                                                    if eligible(c) { "matched" } else { "skipped" }
+                                                )
+                                            })
                                             .unwrap_or_else(|| "matched".into());
                                         ui.label(format!(
                                             "#{} · {mode} · {}",
@@ -820,6 +830,11 @@ impl Navigation {
                                 },
                             );
                         }
+                        if let Some(crate::session::Selector::Virtual { name, .. }) =
+                            &r.include_target
+                        {
+                            ui.label(format!("Default playback + streams targeting {name}"));
+                        }
                         if let Some(line) = row["last"].as_str() {
                             ui.push_id(&r.key, |ui| {
                                 ui.collapsing("Last operation", |ui| {
@@ -827,10 +842,7 @@ impl Navigation {
                                 });
                             });
                         }
-                        let pinned = i < s.data["owner_preview"]["required_routes"]
-                            .as_u64()
-                            .unwrap_or(0) as usize;
-                        if patch.enabled && (!pinned || r.paused.is_some()) {
+                        if patch.enabled {
                             let owned = row["links"]
                                 .as_array()
                                 .into_iter()
@@ -871,8 +883,18 @@ impl Navigation {
                                     if patch.clicked(button, &format!("{op}{i}")) {
                                         action = Some((op, r.key.clone(), false))
                                     }
-                                    if pinned {
-                                        return;
+                                    if r.include_target.is_some()
+                                        && !paused
+                                        && ui
+                                            .add_enabled(
+                                                ready,
+                                                Button::new(
+                                                    "Default only · release extra owned links",
+                                                ),
+                                            )
+                                            .clicked()
+                                    {
+                                        action = Some(("narrow", r.key.clone(), false));
                                     }
                                     let forget = ui.add_enabled(ready, Button::new("Forget…"));
                                     if patch.clicked(forget, &format!("review{i}")) {

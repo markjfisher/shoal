@@ -12,6 +12,9 @@ if voice_profile:
         out = out.parent / ("streams" if os.environ.get("SHOAL_OWNER_STREAMS") == "1" else "routing")
 if os.environ.get("SHOAL_OWNER_DAILY") == "1":
     out = Path("target/owner/daily").resolve()
+if os.environ.get("SHOAL_INSTALLED_TEST"):
+    out = Path(os.environ["SHOAL_INSTALLED_TEST"]).resolve()
+    voice_profile=True
 home = Path.home()
 buses = "games music desktop discord slack chrome".split()
 sides = ("FL", "FR")
@@ -275,7 +278,7 @@ def studio(private, trims):
 
 if __name__ == "__main__":
     trims = settings()
-    for private in (True, False):
+    for private in ((True,) if os.environ.get("SHOAL_INSTALLED_TEST") else (True, False)):
         doc = studio(private, trims)
         f = out / ("fixture.json" if private else "studio.json")
         f.write_text(json.dumps(doc, indent=2) + "\n")

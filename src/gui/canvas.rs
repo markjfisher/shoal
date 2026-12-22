@@ -140,26 +140,7 @@ pub fn draw(
         14.,
         DIM,
     );
-    if let Some(state) = nav.patch.rack_state()
-        && !nav.patch.enabled
-    {
-        label(
-            &p,
-            pos2(bottom.left() + 206., y),
-            Align2::LEFT_CENTER,
-            format!(
-                "{}   /   {}",
-                state.data["session"].as_str().unwrap_or_default(),
-                if state.diagnostic() {
-                    state.native_label()
-                } else {
-                    "Safety mute"
-                }
-            ),
-            14.,
-            GOLD,
-        );
-    } else if nav.patch.managed.is_none()
+    if nav.patch.managed.is_none()
         || nav
             .patch
             .managed

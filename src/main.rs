@@ -34,6 +34,38 @@ fn run() -> Result<(), String> {
     }
     #[cfg(any(feature = "gui", feature = "service"))]
     match args.as_slice() {
+        #[cfg(feature = "production")]
+        [op, file] if op == "--validate-rack" => {
+            let t: shoal::network::Template =
+                serde_json::from_slice(&session::store::read(Path::new(file))?)
+                    .map_err(|e| e.to_string())?;
+            return t.validate();
+        }
+        #[cfg(feature = "production")]
+        [op, name, id, rev] if op == "--recover-live" => {
+            let path = session::store::session_path(name)?;
+            let doc = session::store::load(&path)?;
+            let mut writer = session::store::Editor::open(path.clone(), doc)?;
+            if !writer.interrupted()?
+                || *id != writer.base.uuid
+                || *rev != writer.base.revision.to_string()
+                || session::store::read(&path.with_extension("running"))? != id.as_bytes()
+            {
+                return Err("Stale or missing recovery marker".into());
+            }
+            let mut held = writer.holds()?;
+            held.extend(writer.base.racks.iter().flatten().map(|r| r.plan.id));
+            writer.save_holds(&held)?;
+            let mut routes = writer.base.routes.clone();
+            for r in &mut routes {
+                r.paused
+                    .get_or_insert_with(|| "Interrupted studio · review before resume".into());
+            }
+            writer.routing(routes)?;
+            writer.running(false)?;
+            println!("Recovered with all racks held and routes paused. Review before restarting.");
+            return Ok(());
+        }
         #[cfg(feature = "studio")]
         [op, name, rest @ ..]
             if op == "--preview-studio" && rest.is_empty()

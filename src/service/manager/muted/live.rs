@@ -1,0 +1,129 @@
+//! Native authority is tied to one verified service invocation and worker generation.
+use super::*;
+use sha2::{Digest, Sha256};
+#[derive(Default)]
+pub(super) struct Gate {
+    pub(super) generations: HashMap<Id, u64>,
+}
+impl Supervisor {
+    pub(in crate::service::manager) fn live_authorize(&mut self, remote: &Path) -> Result<()> {
+        if desktop(remote) {
+            if std::env::var_os("SHOAL_D5_PRIVATE").is_some() {
+                return Err("Cannot mix live and diagnostic grants".into());
+            }
+            self.diagnostic = true;
+        } else {
+            self.authorize(remote, true)?;
+            if !self.diagnostic {
+                return Err("Private rehearsal requires verified fixture grant".into());
+            }
+        }
+        Ok(())
+    }
+    pub(in crate::service::manager) fn pin(
+        &mut self,
+        _remote: &Path,
+        path: &Path,
+        digest: &str,
+        s: &Session,
+    ) -> Result<()> {
+        let data = store::read(path)?;
+        if format!("{:x}", Sha256::digest(&data)) != digest || Session::decode(&data)? != *s {
+            return Err("Review the current session digest".into());
+        }
+
+        self.live_gate = Some(Gate::default());
+        Ok(())
+    }
+}
+
+impl Manager {
+    // Only enabled definitions can auto-bind. A failed launch, explicit
+    // stop or lost authority cannot become a restart loop.
+    pub(in crate::service::manager) fn bind_new(&mut self) {
+        let Some(sup) = self.muted.as_ref().filter(|s| s.production()) else {
+            return;
+        };
+        if !self.active || !self.live() || self.fault.is_some() || self.pending.is_some() {
+            return;
+        }
+        let Some(g) = self.view.graph.as_deref() else {
+            return;
+        };
+        let s = &self.editor.base;
+        let Some(d) = s.racks.iter().flatten().find(|d| {
+            let id = d.plan.id;
+            !sup.held.contains(&id)
+                && !sup.workers.contains_key(&id)
+                && !sup.failures.contains_key(&id)
+                && named(g, &name(&s.uuid, id)).is_empty()
+        }) else {
+            return;
+        };
+        let id = d.plan.id;
+        let generation = sup.next + 1;
+        let result = Worker::spawn(self, d, generation, sup.pid);
+        let sup = self.muted.as_mut().unwrap();
+        sup.next = generation;
+        match result {
+            Ok(w) => {
+                sup.workers.insert(id, w);
+            }
+            Err(e) => {
+                sup.failures.insert(id, e);
+            }
+        }
+        self.dirty = true;
+    }
+    pub(super) fn authorize_generations(&mut self) {
+        let sup = self.muted.as_mut().unwrap();
+        let gate = sup.live_gate.as_mut().unwrap();
+        gate.generations.retain(|id, generation| {
+            sup.workers
+                .get(id)
+                .is_some_and(|w| w.generation == *generation)
+        });
+        // A wire may be visible before the create acknowledgement. Never
+        // release an unconfirmed generation on that intermediate snapshot.
+        if self.pending.is_some()
+            || self.history_gap
+            || self.rows.len() != self.editor.base.routes.len()
+        {
+            return;
+        }
+        for (&id, w) in &sup.workers {
+            if w.binding.is_none()
+                || w.server != self.view.generation
+                || gate.generations.contains_key(&id)
+            {
+                continue;
+            }
+            let key = id.to_string();
+            let ready = self
+                .editor
+                .base
+                .routes
+                .iter()
+                .zip(&self.rows)
+                .all(|(r, row)| {
+                    if r.output.node != key && r.input.node != key {
+                        return true;
+                    }
+                    if r.paused.is_some()
+                        || plan::application_selector(&self.editor.base, r).is_some()
+                    {
+                        return true;
+                    }
+                    row.state == "satisfied"
+                        && !row.feedback
+                        && row.links.len() == 1
+                        && row.links[0]["state"] == "active"
+                        && row.link.is_some_and(|t| self.owned.contains(&t))
+                });
+            if ready {
+                gate.generations.insert(id, w.generation);
+                self.sequence += 1;
+            }
+        }
+    }
+}

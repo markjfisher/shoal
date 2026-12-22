@@ -46,7 +46,7 @@ impl Racks {
             return Ok(None);
         };
         let private = data["private_diagnostic"] == true
-            || (cfg!(feature = "owner-preview") && data["owner_preview"].is_object());
+            || (cfg!(feature = "production") && data["live_studio"].is_object());
         if private
             && (!cfg!(feature = "private-d5") || data["fixture_routing"] != true || doc.schema < 3)
         {
@@ -159,30 +159,24 @@ impl Patchbay {
 
 impl State {
     pub fn native_label(&self) -> &'static str {
-        let desktop = self.data["owner_preview"]["server_pid"].is_number();
-        match self.data["owner_preview"]["armed"].as_bool() {
-            Some(true)
-                if self
-                    .racks
-                    .as_ref()
-                    .is_some_and(|r| r.workers.iter().any(|w| !w.render_permitted)) =>
-            {
-                if desktop {
-                    "Owner preview · partial · inspect racks"
-                } else {
-                    "Private fixture · partial · inspect racks"
-                }
-            }
-            Some(true) if desktop => "Owner preview · live",
-            Some(true) => "Private fixture · live",
-            Some(false) if !desktop => "Private fixture · inhibited",
-            Some(false) => "Owner preview · inhibited",
-            None => "Private diagnostic",
+        if !self.data["live_studio"].is_object() {
+            return "Private diagnostic";
         }
+        if !self.active() {
+            return "Studio inactive";
+        }
+        if self
+            .racks
+            .as_ref()
+            .is_some_and(|r| r.workers.iter().any(|w| !w.render_permitted))
+        {
+            return "Live · inspect inactive racks";
+        }
+        "Live"
     }
     pub fn diagnostic(&self) -> bool {
         self.data["private_diagnostic"] == true
-            || (cfg!(feature = "owner-preview") && self.data["owner_preview"].is_object())
+            || (cfg!(feature = "production") && self.data["live_studio"].is_object())
     }
     pub fn rack_endpoint(&self, e: &session::Endpoint) -> Option<(String, Option<Target>)> {
         let (i, d) = self

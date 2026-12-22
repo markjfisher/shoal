@@ -7,7 +7,7 @@ struct handles {
   void *control, *audio;
 };
 static struct handles *handles;
-#ifdef SHOAL_OWNER
+#ifdef SHOAL_LIVE
 static bool owner;
 #endif
 static atomic_uint reason;
@@ -59,9 +59,6 @@ static void process(void *data, struct spa_io_position *pos) {
   unsigned bytes = n * sizeof(float);
   bool ok = n && pos->clock.rate.num == 1 && pos->clock.rate.denom == 48000 &&
             !atomic_load(&fault);
-#ifdef SHOAL_OWNER
-  if (owner && n != 1024) ok = false;
-#endif
   unsigned error = !n ? 20 : !ok ? 21 : 0;
   uint64_t ins = 0, outs = 0;
   struct pw_buffer *out[64];
@@ -100,7 +97,7 @@ static void process(void *data, struct spa_io_position *pos) {
                                 pos->clock.id, n, pos->clock.flags,
                                 atomic_load(&stream)};
     error = d5_render(rt, &planes, &clock, ins, outs);
-#ifdef SHOAL_OWNER
+#ifdef SHOAL_LIVE
     if (owner && !error)
       for (unsigned i=0;i<count[1];++i)
         for(unsigned j=0;j<n;++j)

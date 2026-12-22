@@ -1,18 +1,6 @@
 // Only the disposable host links against the native LV2 stack.
 fn main() {
     println!("cargo:rerun-if-changed=src/ladspa/lv2");
-    if std::env::var_os("CARGO_FEATURE_OWNER_PREVIEW").is_some() {
-        println!("cargo:rerun-if-env-changed=SHOAL_OWNER_PROFILE");
-        let out =
-            std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("studio.json");
-        let bytes = std::env::var_os("SHOAL_OWNER_PROFILE")
-            .map(|path| {
-                println!("cargo:rerun-if-changed={}", path.display());
-                std::fs::read(path).expect("owner profile")
-            })
-            .unwrap_or_default();
-        std::fs::write(out, bytes).unwrap();
-    }
     if std::env::var_os("CARGO_FEATURE_LV2").is_none() {
         return;
     }
@@ -52,8 +40,8 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
     ])
     .arg(&obj);
     if name == "native.o" {
-        if std::env::var_os("CARGO_FEATURE_OWNER_PREVIEW").is_some() {
-            cc.arg("-DSHOAL_OWNER");
+        if std::env::var_os("CARGO_FEATURE_PRODUCTION").is_some() {
+            cc.arg("-DSHOAL_LIVE");
         }
         println!("cargo:rerun-if-env-changed=SHOAL_D5_TRACE");
         println!("cargo:rerun-if-env-changed=SHOAL_D5_TIMINGS");

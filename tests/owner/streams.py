@@ -54,6 +54,8 @@ def setup(f, stale, existing=False):
         and all(r["state"] == "satisfied" for r in s["routes"][:39]),
         timeout=30,
     )
+    if "live_studio" in s:
+        return f.wait(lambda s: all(w["render_permitted"] for w in s["muted_workers"]))
     assert all(
         w["safety_mute"] and not w["render_permitted"] for w in s["muted_workers"]
     )

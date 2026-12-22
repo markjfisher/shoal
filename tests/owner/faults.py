@@ -97,7 +97,8 @@ def trial(f, kind, folder):
             for w in s["muted_workers"]
         )
 
-    f.edit("owner-arm")
+    if "live_studio" not in f.wait():
+        f.edit("owner-arm")
     old = f.wait(ready)
     victim, peer = old["muted_workers"]
     m = dict(before=old, kind=kind)
@@ -136,6 +137,9 @@ def trial(f, kind, folder):
             m["detached"] = f.wait()
             assert len(m["detached"]["links"]) == 8
             m["restart"] = time.monotonic_ns()
+            if "live_studio" in old:
+                f.edit("rack-restart", victim["id"], expect=old["expect"], allow=(3,))
+                m["rearm"] = time.monotonic_ns()
             f.edit("rack-restart", victim["id"])
             stage = f.wait(
                 lambda s: all(
@@ -145,16 +149,20 @@ def trial(f, kind, folder):
                 timeout=5,
             )
             m["replacement"] = stage
-            assert (
-                stage["muted_workers"][0]["safety_mute"]
-                and stage["muted_workers"][0]["pid"] != victim["pid"]
-            )
-            print("replacement inhibited", stage["owner_preview"])
-            assert all(r["links"][0]["owner"] == "service" for r in stage["routes"])
-            f.edit("owner-arm", expect=old["expect"], allow=(3,))
-            assert not f.wait()["muted_workers"][0]["render_permitted"]
-            m["rearm"] = time.monotonic_ns()
-            f.edit("owner-arm")
+            if "live_studio" in old:
+                assert stage["muted_workers"][0]["pid"] != victim["pid"]
+                assert all(r["links"][0]["owner"] == "service" for r in stage["routes"])
+            else:
+                assert (
+                    stage["muted_workers"][0]["safety_mute"]
+                    and stage["muted_workers"][0]["pid"] != victim["pid"]
+                )
+                print("replacement inhibited", stage["owner_preview"])
+                assert all(r["links"][0]["owner"] == "service" for r in stage["routes"])
+                f.edit("owner-arm", expect=old["expect"], allow=(3,))
+                assert not f.wait()["muted_workers"][0]["render_permitted"]
+                m["rearm"] = time.monotonic_ns()
+                f.edit("owner-arm")
             m["new"] = f.wait(ready)
             waitfor(counter(f.root / "source")[0] + 10)
         else:

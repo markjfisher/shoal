@@ -15,6 +15,7 @@ static int mark_physical(void *data, struct pw_impl_port *port)
                : 0;
 }
 static uint32_t device_id;
+static struct pw_impl_node *silent_sink;
 static const char *playback_target;
 
 static struct pw_impl_node *adapter(const char *name, const char *class, bool capture)
@@ -47,6 +48,8 @@ static struct pw_impl_node *adapter(const char *name, const char *class, bool ca
         perror("adapter");
         exit(1);
     }
+    if (!strcmp(name, "null_sink"))
+        silent_sink = node;
     return node;
 }
 
@@ -173,6 +176,14 @@ static void command(void *data, int fd, uint32_t mask)
             exit(1);
         break;
     }
+    case 'V':
+        pw_impl_node_destroy(capture);
+        capture = NULL;
+        break;
+    case 'W':
+        temporary = adapter("occupy", "Audio/Sink", false);
+        capture = adapter("capture", "Audio/Source/Virtual", true);
+        break;
     case '?':
         pw_impl_node_update_properties(capture,
                                        &SPA_DICT_ITEMS(SPA_DICT_ITEM("device.id", "999999")));
@@ -194,6 +205,24 @@ static void command(void *data, int fd, uint32_t mask)
     }
     case 'b':
         partner = adapter("browser", "Stream/Output/Audio", false);
+        break;
+    case 'K': {
+        char id[16];
+        snprintf(id, sizeof id, "%u", pw_global_get_id(pw_impl_node_get_global(silent_sink)));
+        playback_target = id;
+        collision = adapter("browser", "Stream/Output/Audio", false);
+        playback_target = NULL;
+        break;
+    }
+    case 'U':
+        pw_impl_node_destroy(silent_sink);
+        temporary = adapter("another_sink", "Audio/Sink", false);
+        adapter("null_sink", "Audio/Sink", false);
+        break;
+    case 'N':
+        playback_target = "null_sink";
+        collision = adapter("browser", "Stream/Output/Audio", false);
+        playback_target = NULL;
         break;
     case 'J':
         playback_target = "discord_sink";

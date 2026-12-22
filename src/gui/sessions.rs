@@ -292,7 +292,6 @@ impl Library {
         }
         if nav.patch.rack_state().is_some() && !nav.patch.enabled {
             doc.edit = nav.ws.edit;
-            return;
         }
         if doc.edit != nav.ws.edit {
             doc.edit = nav.ws.edit;
@@ -796,6 +795,23 @@ impl Library {
             return Ok(());
         };
         let current = CameraView::capture(nav.ws.camera, nav.size);
+        if self.attached && !nav.patch.enabled {
+            for (i, b) in doc.layout.draft.bookmarks.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(&b.name);
+                    if nav
+                        .patch
+                        .clicked(ui.button("Recall"), &format!("recall{i}"))
+                    {
+                        nav.ws.camera = b.view.restore(nav.size);
+                        nav.manual_camera = true;
+                    }
+                });
+            }
+            ui.label("Enable editing to change named views.");
+            return Ok(());
+        }
+        ui.label("Save layout stores positions and named views together.");
         let name = self.bookmark.trim();
         let valid =
             text(name).is_ok() && !doc.layout.draft.bookmarks.iter().any(|b| b.name == name);
@@ -868,7 +884,6 @@ impl Library {
                 Some(Edit::Recall) => {
                     nav.ws.camera = b.view.restore(nav.size);
                     nav.manual_camera = true;
-                    self.dismiss();
                     return Ok(());
                 }
                 Some(Edit::Rename) => {

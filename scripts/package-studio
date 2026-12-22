@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/.."
+cargo build --locked --release --features production
+kit=${1:-target/studio-kit}
+mkdir -p "$kit"
+install -m755 target/release/shoal "$kit/shoal-engine"
+install -m755 target/release/shoal-ladspa packaging/{install,shoal} "$kit/"
+install -m644 packaging/{migration.py,shoal.service} "$kit/"
+cd "$kit"
+python3 - <<'PY'
+import hashlib,json,pathlib
+pathlib.Path("manifest.json").write_text(json.dumps({name:hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in ["shoal","shoal-engine","shoal-ladspa","migration.py","shoal.service"]},indent=2))
+PY
