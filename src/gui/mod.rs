@@ -135,6 +135,7 @@ impl eframe::App for App {
             self.nav.patch.boundary_dialog(ui.ctx(), g);
         }
         self.library.show(ui.ctx(), &mut self.nav, &self.view);
+        self.nav.flush_volume(ui.ctx());
         self.nav
             .patch
             .finish_frame(ui.ctx(), &self.view, self.feed.as_ref().map(|f| &f.1));

@@ -973,12 +973,13 @@ impl Manager {
         )?;
         self.validate_paths(&draft, id, temporary, false)?;
         if temporary {
-            if sup
-                .workers
-                .values()
-                .filter(|w| w.adjustment.is_some())
-                .count()
-                >= MAX_LEASES
+            if change.continuation.is_none()
+                && sup
+                    .workers
+                    .values()
+                    .filter(|w| w.adjustment.is_some())
+                    .count()
+                    >= MAX_LEASES
             {
                 return Err("Temporary target limit reached".into());
             }
@@ -1021,7 +1022,8 @@ impl Manager {
             index
                 .unique(&session::Selector::Rack { id })
                 .map_err(|_| "Wait for a verified binding")?;
-            if (temporary || map) && w.adjustment.is_some() {
+            // Change::apply checks the ticket and addresses before a trim refresh.
+            if map && w.adjustment.is_some() {
                 return Err("Temporary target already held".into());
             }
         } else if temporary

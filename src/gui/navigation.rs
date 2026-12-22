@@ -18,11 +18,13 @@ mod inspector;
 use inspector::details;
 mod menu;
 mod racks;
+mod volume;
 use gestures::Press;
 use menu::Menu;
 
 #[derive(Default)]
 pub struct Navigation {
+    volume: volume::Volume,
     pub(super) defs: definitions::Definitions,
     pub mixer: Option<super::mixer::Page>,
     last_click: Option<Token>,
@@ -58,6 +60,7 @@ impl Navigation {
     }
     pub fn reset_session(&mut self, restore: bool) {
         self.cancel_press();
+        self.volume = Default::default();
         self.clear();
         self.search = false;
         self.pending_center = None;

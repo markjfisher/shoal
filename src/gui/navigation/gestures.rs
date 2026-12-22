@@ -459,6 +459,13 @@ impl Navigation {
                     pressed: true,
                     modifiers,
                 } if self.press.is_none() => {
+                    if button == PointerButton::Primary
+                        && self.patch.enabled
+                        && self.volume.cards.iter().any(|(_, r)| r.contains(pos))
+                    {
+                        self.canvas_focus = false;
+                        continue;
+                    }
                     self.canvas_focus = clip.contains(pos);
                     if self.canvas_focus
                         && matches!(

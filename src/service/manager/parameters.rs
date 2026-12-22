@@ -11,6 +11,9 @@ pub(super) struct Change {
     pub values: Vec<Target>,
     #[serde(default)]
     pub peer: Option<Address>,
+    // An in-flight fader may only replace its own last accepted preview.
+    #[serde(default)]
+    pub continuation: Option<String>,
 }
 impl Change {
     pub fn parse(arg: &str) -> Result<Self> {
@@ -20,6 +23,12 @@ impl Change {
     pub fn apply(&self, rack: &mut Rack, transient: bool, held: Option<&Lease>) -> Result<()> {
         if self.peer.is_some() && session::racks::stereo_peer(rack, self.address) != self.peer {
             return Err("Stereo pair changed".into());
+        }
+        if (self.continuation.is_some() || transient && held.is_some())
+            && (self.continuation.as_deref() != held.map(|l| l.ticket.as_str())
+                || self.address.key != shoal::dsp::Key::Trim)
+        {
+            return Err("Output preview changed · review the current trim".into());
         }
         if held.is_some_and(|l| l.address != self.address || l.peer != self.peer) {
             return Err("Commit the adjusted address or cancel first".into());
@@ -150,6 +159,49 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
         let mut draft = rack.clone();
         change.apply(&mut draft, true, None).unwrap();
         assert_ne!(rack, draft);
+        if key == Key::Trim {
+            let lease = Lease {
+                client: Default::default(),
+                _hold: std::sync::mpsc::sync_channel(1).0,
+                address,
+                peer,
+                target: Target::Number(-6.),
+                started: Instant::now(),
+                ticket: "previous".into(),
+            };
+            let mut refresh = Change::parse(&arg).unwrap();
+            refresh.values = vec![Target::Number(3.)];
+            let mut preview = rack.clone();
+            assert!(refresh.apply(&mut preview, true, Some(&lease)).is_err());
+            refresh.continuation = Some("wrong".into());
+            assert!(refresh.apply(&mut preview, true, Some(&lease)).is_err());
+            refresh.continuation = Some(lease.ticket.clone());
+            assert!(refresh.apply(&mut preview, false, None).is_err());
+            assert_eq!(preview, rack);
+            refresh.apply(&mut preview, true, Some(&lease)).unwrap();
+            let mut saved = rack.clone();
+            refresh.apply(&mut saved, false, Some(&lease)).unwrap();
+            assert_eq!(saved, preview);
+            assert_eq!(
+                saved.outputs.iter().map(|o| o.trim_db).collect::<Vec<_>>(),
+                [3., 3., 0.]
+            );
+            let mute = |a: Address| Address {
+                key: Key::Mute,
+                ..a
+            };
+            Change::parse(
+                &json!({"address":mute(address),"peer":peer.map(mute),"values":[false]})
+                    .to_string(),
+            )
+            .unwrap()
+            .apply(&mut saved, false, None)
+            .unwrap();
+            assert_eq!(
+                saved.outputs.iter().map(|o| o.mute).collect::<Vec<_>>(),
+                [false, false, true]
+            );
+        }
         change.apply(&mut rack, false, None).unwrap();
         assert_eq!(rack, draft);
         change.peer = Some(Address {

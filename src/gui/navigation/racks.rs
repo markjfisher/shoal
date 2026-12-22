@@ -215,6 +215,7 @@ impl Navigation {
             .and_then(|t| t.port);
         let (state, color) = status(w);
         ui.heading(&d.name);
+        self.level_inspector(ui, s, w, &d.plan);
         CollapsingHeader::new("Rack and port identifiers")
             .id_salt(("identifiers", w.id))
             .show_unindented(ui, |ui| {

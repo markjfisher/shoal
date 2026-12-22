@@ -193,6 +193,9 @@ pub fn draw(
                 nav.input(ui, body, graph);
             }
             lib.track(ui.ctx(), nav);
+            nav.prepare_levels(graph, body.shrink2(vec2(22., 4.)));
+        } else {
+            nav.clear_levels();
         }
         nav.patch.feedback(ui, bottom, next, graph);
         if live
@@ -223,6 +226,9 @@ pub fn draw(
         }
         let mut scene = Scene::default();
         scene.paint(ui, body, graph, nav);
+        if live && !lib.blocks_input(ui) {
+            nav.card_levels(ui);
+        }
         nav.paint_definitions(ui, body, live);
         if let Some(r) = nav.marquee {
             p.rect(
@@ -651,7 +657,10 @@ impl<'a> Scene<'a> {
             kind.to_owned()
         };
         let id = card.node.key.id;
-        let left = header.with_max_x(r.right() - 100. * s);
+        let left = header.with_max_x(
+            nav.level_rect(card.node.key)
+                .map_or(r.right() - 100. * s, |rect| rect.left() - 3.),
+        );
         label(
             &p.with_clip_rect(left),
             r.min + vec2(24., 15.) * s,
