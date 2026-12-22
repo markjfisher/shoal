@@ -1,6 +1,33 @@
 # UI refinement backlog
 
-Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a consolidated UI milestone separately from routing service delivery.
+## Production priorities · 22 December 2026
+
+The [owner transition](productionizing/README.md) sets delivery order. Keep the original verification cases below as regression criteria. [Desktop evidence](reports/owner-transition-baseline.md) distinguishes demonstrated fixes from unfinished work.
+
+### Accepted and retained
+
+- Stationary rack double-click, stable graph under the first click and clear live status. Preserve friendly display labels and full diagnostic IDs.
+- Layout Save and close, position restoration, bookmark persistence and recall, GUI reattachment without interruption. Save layout includes positions and all named views. The camera restores independently.
+- Immediate stereo restoration for overlapping default browser streams, additive Null links, explicit one-time patching, and temporary trim cancellation. Clear locked-control feedback was demonstrated in the preview. Retire the restrictions themselves.
+- Keep the private demonstration of two paused channels immediately accessible above 39 healthy routes. The latest desktop run had no such pause to test. Retain desktop recovery verification.
+
+### P0 · Required for everyday operation
+
+- Replace owner terminology and gates with normal start, attach, editing and recovery. Create from name/preset, open directly and expose advanced ports on demand. Preserve full live editing safeguards and distinguish applied, pending and failed edits.
+- In view mode open any rack, inspect processors and wires, pan, zoom, expand nested racks and recall saved views. Keep Views accessible in both modes and open through successive recalls until Escape or Close. Verify two views with unchanged document revision, worker identities and links.
+- Offer explicit remembered scope for declared destinations, one-time patching and visible match counts. Show live, waiting, paused, divergent and faulted paths with ownership and direct recovery actions. Recheck partial stereo, resume versus forget and targeted player recreation.
+
+### P1 · Configuration and document workflow
+
+Deliver default session selection, overrides, trustworthy backups, recovery, accessible session operations and clear layout persistence with the candidate. New and Save As create independent documents with distinct session UUIDs. Open or Import validates and previews before changing the running studio. Export identifies the saved revision. Save, Discard and Cancel affect draft layout and views independently of already committed routing and processing.
+
+Complete the desktop Open/Save dialogs, direct absolute paths, presentation, shortcuts and focus checks in the consolidated refinement delivery alongside initial evaluation. Keep a usable, tested local file workflow in the candidate. Data loss, inaccessible recovery or an inability to select a studio blocks owner use.
+
+### P2 · Consolidated graph and presentation refinement
+
+Deliver with the remaining P1 dialog work during evaluation. Verify stacking and hit testing, inspector copy, friendly editable display names with immutable IDs, ownership indicators, text scaling, toolbar and inspector consistency, and the accelerated meter/redraw workload below. Include the reported missing direction/reorder glyphs and vertical alignment in Sends and rack boundaries. Do not gate initial owner use on polish.
+
+## Original verification cases · M2 Slice B
 
 | Defect | Review and verification |
 | --- | --- |
@@ -11,7 +38,7 @@ Deferred at M2 Slice B functional acceptance, 18 December 2026. Schedule a conso
 
 ## Deferred at M2 acceptance
 
-19 December 2026 · The owner accepted M2. Keep these six items in the consolidated UI review, outside M3.
+19 December 2026 · Original M2 acceptance cases. Apply the priorities above.
 
 | Item | Review and verification |
 | --- | --- |
@@ -35,7 +62,7 @@ Compare idle graph, visible and hidden meters, and 30 seconds of edits with a st
 
 ## Controlled desktop trial · 21 December 2026
 
-[Trial findings and recovery evidence](reports/owner-desktop.md). All six items have [candidate changes and private checks](reports/owner-daily.md). Keep these verification steps open for the authorised desktop retrial. The service still limits processing edits to output attenuation and mute.
+[Trial findings and recovery evidence](reports/owner-desktop.md). All six items have [candidate changes and private checks](reports/owner-daily.md). The table preserves the original trial checks. See the accepted results and remaining work above.
 
 | Item | Review and verification |
 | --- | --- |

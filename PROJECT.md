@@ -5,6 +5,13 @@
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
 
+### Owner production transition · 22 December 2026
+
+- Bring forward M8 as one installed owner delivery ahead of M7. See the [proposed plan](docs/productionizing/README.md), [desktop evidence](docs/reports/owner-transition-baseline.md) and [UI priorities](docs/UI-backlog.md). The agreed direction supersedes preview-specific restrictions for the next candidate. Implementation details and desktop activation require separate review.
+- R03, R08, R12–R13. One production service automatically validates and activates the configured studio on intentional start. Use XDG storage, human-editable TOML and the existing JSON session model. Preserve offline inspection, explicit recovery, emergency shutdown, pauses and external ownership. Login startup remains opt-in.
+- R01–R07, R09–R10. Permit supported editing in a running studio. Retire the personal build, fixed routes, preview control limits and separate stage/arm workflow. Inspection and navigation are always available. Remembered default playback excludes declared targets unless the user explicitly includes them. Preserve additive routing and reviewed external removal.
+- Keep historical preview and public D5 results intact. Requalify the installed candidate privately before a separately authorised desktop trial, verified rollback and daily-use decision. No cutover, startup change or general release is approved here.
+
 ### Routing scope · 21 December 2026
 
 - Apply the [routing responsibility decision](docs/milestones/routing-scope.md). Shoal manages its own edits, saved routing intent and safe processing. It does not classify capture signals or control access by other clients. Independent raw and processed fan-out is normal.

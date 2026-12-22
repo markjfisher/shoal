@@ -1,5 +1,7 @@
 # Archy owner candidate · private handover sheet
 
+**Historical handover only.** The [latest trial and rollback](reports/owner-transition-baseline.md) are complete. The [proposed installed workflow](productionizing/README.md) supersedes this procedure for the next candidate.
+
 **[Controlled desktop trial](reports/owner-desktop.md) complete. Rollback verified. Two-day evaluation on hold for review.** The [readiness correction](reports/owner-daily.md) is staged for review. The [previous candidate](reports/owner-streams.md) is archived. The [Voice build](reports/owner-voice.md) initially failed socket verification. After the [socket correction](reports/owner-socket.md), an independent topology change interrupted the desktop trial. The owner restored Carla and qpwgraph. See the [routing decision](milestones/routing-scope.md) and [private qualification](reports/owner-routing.md). No desktop activation or daily cutover is authorised by this document. Obtain separate owner confirmation for handover, staging and arming. Public D5 remains failed.
 
 ## Next desktop check

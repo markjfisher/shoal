@@ -1,5 +1,7 @@
 # M8 · Carla replacement inventory
 
+See the [installed owner delivery plan](productionizing/README.md) for the current sequence and acceptance criteria.
+
 **Historical worksheet · [updated owner inventory and evidence](reports/owner-preview.md)** · Preparation only. [Owner requirements](../PROJECT.md#replacement-acceptance-scenario-cross-milestone) and the [17 December discovery snapshot](discovery.md#observed-edge-inventory) have different evidential weight. No new desktop inventory, routing, hardware test or cutover. This is not an importable routing plan.
 
 | Path | What to reproduce privately | Before authorising migration |
