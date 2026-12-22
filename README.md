@@ -1,5 +1,7 @@
 # Shoal
 
+**Installed owner candidate** · [Qualification and limitations](docs/reports/installed.md) · [Installation, migration and rollback](docs/productionizing/owner.md). The older milestone and preview commands below describe development builds. Use the handover for the new service.
+
 A PipeWire-native modular audio patchbay, plugin host and effects rack manager for Linux.
 
 **The inventory CLI is read-only. The Wayland patchbay starts read-only and supports opt-in temporary or service-managed audio links.** See the [charter](PROJECT.md), [discovery](docs/discovery.md), [M0 specification](docs/milestones/M0.md) and [acceptance report](docs/reports/M0.md).

@@ -13,6 +13,8 @@ The [owner transition](productionizing/README.md) sets delivery order. Keep the 
 
 ### P0 · Required for everyday operation
 
+[Installed candidate evidence](reports/installed.md) includes live input editing, repeated view-only recall without dismissal, saved scope and paused-channel recovery. Retain the cases below for owner verification. P1 session selection and transfer are available from the installed CLI. Desktop file dialogs and accelerated verification remain open.
+
 - Replace owner terminology and gates with normal start, attach, editing and recovery. Create from name/preset, open directly and expose advanced ports on demand. Preserve full live editing safeguards and distinguish applied, pending and failed edits.
 - In view mode open any rack, inspect processors and wires, pan, zoom, expand nested racks and recall saved views. Keep Views accessible in both modes and open through successive recalls until Escape or Close. Verify two views with unchanged document revision, worker identities and links.
 - Offer explicit remembered scope for declared destinations, one-time patching and visible match counts. Show live, waiting, paused, divergent and faulted paths with ownership and direct recovery actions. Recheck partial stereo, resume versus forget and targeted player recreation.

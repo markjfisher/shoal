@@ -1,0 +1,60 @@
+# Installed studio · desktop handover
+
+**For review. Wait for separate authorisation before installation, migration or starting desktop audio.** [Private results](../reports/installed.md) · [Approved scope](README.md). The desktop still uses Carla and qpwgraph. No login activation is required.
+
+## Install once after approval
+
+Use your regular user, with the normal XDG environment and no test variables. Keep Carla running for the baseline. Close all Shoal writers. This kit needs Python 3.11+, PipeWire, Wayland/OpenGL, Lilv and the local plugin set. No Cargo at runtime. Keep the extracted installer and original archive.
+
+```bash
+cd ~/dev/rust/shoal
+backup=$HOME/shoal-backup-348-BJTgtc5L
+(cd "$backup" && sha256sum --quiet -c SHA256SUMS)
+cmp target/owner/voice/local/data/shoal/sessions/studio.json "$backup/profile/data/shoal/sessions/studio.json"
+cd target
+echo 'eaa0d9ea18a192cb75f71a829c4e0ec870333cb48bc28e1d47efcbc110a23799  shoal-5e948485e84ed1fd.tar.gz' | sha256sum -c -
+kit=$HOME/shoal-kit-5e948485e84ed1fd
+mkdir -m700 "$kit" && tar -xzf shoal-5e948485e84ed1fd.tar.gz -C "$kit"
+"$kit/studio-kit/install"
+export PATH="$HOME/.local/bin:$PATH"
+shoal migrate "$backup"
+```
+
+Stop on any failure, unexpected override, conflict or drift. Expect session 296bb101-746b-553e-bda1-ae1f07b7b125, revision 348, 41 routes, 23 positions and two bookmarks. Expect Blend in the old configuration library and its backup, with identical hashes. Check both trusted plugin directories. Neither a session nor a library document grants plugin trust. Copy the current XDG trees again first if anything changed since the backup.
+
+```bash
+shoal migrate "$backup" --apply
+shoal validate
+cmp "$backup/profile/data/shoal/sessions/studio.json" ~/.local/share/shoal/sessions/studio.json
+shoal dry-run
+shoal status
+```
+
+The dry run observes the current graph. Unbound rack endpoints are expected before startup. Migration publishes the default last. Its journal under `~/.local/state/shoal/backups/migration-*/` lists new files and the original paths for numbered archive copies. A clean retry before first use completes partial publication without replacing differing files. Keep the backup and journal. Never migrate over an edited studio.
+
+## One manager at a time
+
+1. Save Carla, its patchbay profile and current configuration. Confirm your usual restore scripts work. Record `wpctl status`, `pw-link -l`, defaults, volumes and mute states. Use `pw-top -b -n 60` in matched 48 kHz / 1,024 ordinary playback windows for Carla and Shoal. Compare Clarett ERR **deltas**, separating setup, active use and stop. Include the Discord settings transition on both. Record any audible change even with unchanged counters.
+2. Silence monitoring and capture physically. Close audio clients. Stop Carla and qpwgraph with your scripts. Check their absence and retain the intentional external links, virtual devices, silent default and external master gain. Resolve any competing paths first. Shoal does not disable another manager.
+3. Start once. This authorises immediate processing. No staged handover or timer.
+
+```bash
+shoal start
+shoal status
+shoal
+```
+
+Expect five bound racks, matching applied/request sequence numbers, two waiting Chromium channels until playback, no unexpected holds, duplicates, loops or faults. Inspect the actual bindings and quiet output before raising monitoring. Stop on wrong routing, unsafe output, unexpected profile changes, missing processing, dropouts or unexplained errors.
+
+4. Test ordinary browser playback and overlapping streams. For Omaview targeting Null, enable editing and Remember, pair stereo and drag to Desktop Audio. Review **Also connect when targeting null_sink**. Seek several times. Confirm both pairs survive recreation. Leave the Chromium rule default-only. Confirm real Discord conversation with a consenting peer, no duplicate return, both wet mics, Line, mixed recording on both channels and actual transcription with separate and overlapping phrases. Recheck the view controls, live edits, saved layout, GUI closure and reconnection.
+5. At trial end or on a material fault, physically silence first and close clients. Exit the GUI. Run `shoal stop`. If IPC fails use `shoal emergency-stop`. Verify `shoal status`, `pgrep -a -x shoal-engine`, `pgrep -a -x shoal-ladspa`, `pw-link -l` and `wpctl status`. Expect stopped, no studio workers or owned connections, and the original external graph. Resolve any uncertainty before restarting any manager. Restore Carla and qpwgraph manually, then verify each intended pair once, default devices, levels, playback and wet microphone. Never reset PipeWire to clean up.
+
+Review results before extended use. An emergency exit blocks the affected session. With Shoal stopped, inspect the saved document, holds and logs. After review, `shoal recover --apply` pauses all routes and holds racks. Restart and explicitly recover intended racks and routes. No automatic relaunch.
+
+## Normal operation and reversal
+
+- `shoal` attaches to the running session. Each window starts in view mode. Close all windows to leave audio running. Use Routes for ownership, scope and recovery. Save layout stores positions and bookmarks. The camera is local. Committed processing and routing save independently.
+- `~/.config/shoal/config.toml` selects `[session]` / `default = "studio.json"`. Relative paths containing directories resolve beside the TOML file. `[service]` / `restore_routes = false` keeps the service inactive until `shoal restore`. Status, stop and GUI follow the actual instance. `shoal status --json`, `shoal watch`, `shoal explain ROUTE` and `shoal result TOKEN` support diagnosis. Log location is `~/.local/state/shoal/logs/service.log`.
+- `shoal sessions`, `shoal new NAME`, `shoal save-as NAME`, `shoal export /absolute/file.json`, `shoal import /absolute/file.json NAME`, `shoal select NAME --apply`. Export uses saved state. Review scoped imports before adding `--apply`. Validate and dry-run with `--session NAME` first. Switching with `shoal restart --session NAME --apply` interrupts audio. Keep monitoring down and use `shoal start --session PREVIOUS` after verifying stop if the new studio fails. `shoal restart` alone retains the running selection. `--config /absolute/file.toml` changes settings for this invocation only.
+- Stop before changing installed versions. Preserve edited config, data and state together in a fresh private directory. Run the previous kit's installer to select that version or `"$kit/studio-kit/install" --uninstall` to remove this one. Neither removes user data. For a data rollback move current Shoal directories aside, restore the matched backup's config, data and state to their respective XDG shoal directories, and restore any separately archived override entries from the journal by index. Keep incompatible newer documents separate. The original preview profile remains in the backup under profile. Carla restoration does not require a Shoal downgrade.
+- The optional user unit ships beside the installed engine. Leave it disabled. It assumes the default prefix, supervises `shoal foreground`, handles SIGTERM and has no automatic restart. Never combine supervised and direct ownership. Login startup requires a separate decision.
