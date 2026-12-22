@@ -331,13 +331,15 @@ impl Navigation {
     }
 }
 
-fn drag_level(response: &Response, saved: f32, current: f32) -> Option<f32> {
-    if response.drag_stopped() {
-        Some(current)
+fn card_adjustment(response: &Response, saved: f32, current: f32) -> Option<(f32, bool)> {
+    if response.double_clicked() {
+        Some((0., true))
+    } else if response.drag_stopped() {
+        Some((current, true))
     } else {
         response
             .total_drag_delta()
-            .map(|delta| saved + delta.x * 0.1)
+            .map(|delta| (saved + delta.x * 0.1, false))
     }
 }
 
@@ -431,18 +433,21 @@ impl Navigation {
                 level,
                 id,
                 if enabled && !s.bypass {
-                    Sense::drag()
+                    Sense::click_and_drag()
                 } else {
                     Sense::hover()
                 },
             );
             if enabled && !s.bypass {
-                if let Some(db) = drag_level(&response, s.db, self.volume.current(s)) {
-                    self.volume.set(s, db, response.drag_stopped());
+                if let Some((db, commit)) = card_adjustment(&response, s.db, self.volume.current(s))
+                {
+                    self.volume.set(s, db, commit);
                 }
                 response
                     .on_hover_cursor(CursorIcon::ResizeHorizontal)
-                    .on_hover_text("Drag horizontally to adjust output trim in dB");
+                    .on_hover_text(
+                        "Drag horizontally to adjust output trim. Double-click to reset to 0.0 dB.",
+                    );
             }
             let can_mute = enabled && self.volume.drag.is_none();
             let button = ui.interact(
@@ -511,10 +516,11 @@ fn card_drag_tracks_total_motion_and_keeps_the_preview_on_release() {
             },
             |ui| {
                 let rect = card_rect(Pos2::ZERO, 1.).unwrap();
-                let response = ui.interact(rect, ui.scope_id().with("volume"), Sense::drag());
-                if let Some(level) = drag_level(&response, -8., db) {
+                let response =
+                    ui.interact(rect, ui.scope_id().with("volume"), Sense::click_and_drag());
+                if let Some((level, commit)) = card_adjustment(&response, -8., db) {
                     db = level;
-                    released += usize::from(response.drag_stopped());
+                    released += usize::from(commit);
                 }
             },
         );
@@ -527,4 +533,9 @@ fn card_drag_tracks_total_motion_and_keeps_the_preview_on_release() {
     assert_eq!(frame(220., None), (-4., 0));
     assert_eq!(frame(220., Some(false)), (-4., 1));
     assert_eq!(frame(230., None), (-4., 1));
+    frame(230., Some(true));
+    assert_eq!(frame(230., Some(false)), (-4., 1));
+    frame(230., Some(true));
+    assert_eq!(frame(230., Some(false)), (0., 2));
+    assert_eq!(frame(230., None), (0., 2));
 }
