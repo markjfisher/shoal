@@ -50,7 +50,7 @@ The [upstream settings reference](https://pipewire.pages.freedesktop.org/wireplu
 | R01–R03 · graph and routing | Live graph, graphical stereo and individual wiring, mixed-owner Delete, saved matching and independent stream restoration. | Check the revised inspector during ordinary use. Observe real device return when it occurs. MIDI is visible. MIDI routing remains later work. |
 | R04 · DSP | Five live racks, stereo mapping, gain, mute, mixing, bypass and meters. Floating-point headroom correction demonstrated. | Follow up actual level or continuity problems. Keep overload telemetry and fault containment. |
 | R05–R07 · hosting and racks | LADSPA and LV2, generic controls, reusable nested racks and live edits within supported plugin capabilities. Mixed editing has private evidence. | Record gaps with actual presets, state and nested editing. Floating native editors precede any embedding work. No blanket format compatibility claim. |
-| R08, R12 · service and recovery | GUI-independent operation, scanning, validation, isolation, selective holds and transparent restart. Normal restart confirmed by owner. Interruption recovery demonstrated privately. | Observe real recovery and hardware changes as they occur. Shared scheduling under a stalled worker remains unresolved. |
+| R08, R12 · service and recovery | GUI-independent operation, scanning, validation, isolation, selective holds and transparent restart. Normal restart confirmed by owner. Interruption recovery demonstrated privately. | Fix [recovery after a PipeWire restart](#recovery-after-a-pipewire-restart). Observe hardware changes as they occur. Shared scheduling under a stalled worker remains unresolved. |
 | R09 · workspace | View-mode layouts, named views, canvas and inspector refinements, file selection, Settings and footer correction installed. | Check desktop clipboard, dialogs, focus, scaling and redraw during use. Keep [UI cases](UI-backlog.md) for regressions. |
 | R10 · monitoring | Meters, rate, quantum, worker health and logs. Some continuity and latency evidence remains external. | Verify accelerated meter responsiveness and review Clarett ERR deltas against comparable Carla use. Separate end-to-end latency from plugin reports. Revisit the Discord settings glitch or shimmer if observed. |
 | R13 · documents | Native JSON transfer, independent copies, configuration and migration delivered. | Keep session data backed up separately from binaries. Carla import remains optional. |
@@ -61,3 +61,16 @@ The [upstream settings reference](https://pipewire.pages.freedesktop.org/wireplu
 **Alongside daily use**, check actual transcription of both speakers and exclusion of unrelated playback. Two-way Discord, both virtual microphones and mixed recording already have desktop evidence. A connected Transcribe Source alone cannot demonstrate transcript quality. Keep the [setup-cycle anomaly](reports/installed-headroom.md) and public acceptance limits on record. No extra pressure runs, upstream polling, plugin expansion or release decision follows from this review.
 
 **Packaging** is standardised. Build with `scripts/package-studio`. The only current upgrade entry point is `target/studio-kit/install`. The [handover](productionizing/owner.md) describes intentional upgrades. Historical kit names identify old evidence only.
+
+## Recovery after a PipeWire restart
+
+**Open defect · R08, R12 · 22 December 2026.** With Shoal running, the owner restarted PipeWire, pipewire-pulse and WirePlumber to reload `99-custom-sinks.conf` after removing three unused Master nodes. Shoal did not recover. **Retry (R)** reattaches the GUI to the service and did not restore audio. The logs do not establish which service or worker operation failed.
+
+**Verified workaround.** Once PipeWire was back, the owner ran `shoal stop` then `shoal start`. All five racks resumed rendering. The live graph had 35 active links and four saved routes waiting for absent Chromium and Omaview streams. Revision 564 was unchanged. For planned configuration reloads, stop Shoal before restarting the audio services and start it again afterwards.
+
+**Acceptance criteria**
+
+- Detect loss of the PipeWire server with or without the GUI attached. Show the disconnected state, discard stale object identities and reconnect when the configured server returns.
+- Rebind devices by stable identity, recreate healthy workers and restore saved routes once. Preserve deliberate stops, pauses, fault holds, external ownership and layout. Leave absent endpoints waiting. Avoid duplicate workers, duplicate links and session revision changes.
+- Verify recovery without restarting Shoal or pressing **R**. If recovery cannot complete, identify the affected path and provide an actionable recovery step. Confirm that normal shutdown still works.
+- Retain this incident as a regression case. Record the trigger, observed failure and verified recovery for future interruption reports. Update the owner guide with the supported behaviour and any remaining limits once verified.
