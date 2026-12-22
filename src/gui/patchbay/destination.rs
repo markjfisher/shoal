@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    gui::copyable,
     patch::destination::{Move, Origin, current},
     workspace::friendly,
 };
@@ -11,6 +10,13 @@ fn name(g: &Graph, id: Token) -> String {
         .find(|c| c.node.key == id)
         .map(|c| friendly(g, c))
         .unwrap_or_else(|| format!("#{}", id.id))
+}
+
+fn destination_row(ui: &mut Ui, action: &str, destination: &str) {
+    ui.horizontal_top(|ui| {
+        ui.add_sized([124., 0.], Label::new(action).halign(Align::Min));
+        ui.add(Label::new(destination).wrap());
+    });
 }
 
 fn scope_text(key: &str) -> String {
@@ -190,23 +196,9 @@ impl Patchbay {
                 "Use system default",
             )
         } else {
-            (
-                format!("Make {sink} the primary destination?"),
-                "Make primary",
-            )
+            (format!("Make {sink} primary for {app}?"), "Make primary")
         };
         ui.heading(title);
-        if r.direct && r.reset {
-            ui.label(format!("Use {sink} again and keep the added output connected. Future streams will play through both."));
-        } else if r.reset {
-            ui.label(format!(
-                "{app} will follow the system default, currently {sink}. This clears the remembered destination."
-            ));
-        } else {
-            ui.label(format!(
-                "Remember {sink} as the usual output for {app}. Leave the system default unchanged."
-            ));
-        }
         Frame::new()
             .fill(Color32::from_white_alpha(10))
             .inner_margin(12.)
@@ -217,53 +209,34 @@ impl Patchbay {
                     if r.members.len() > 1 {
                         ui.strong(format!("{} #{}", name(g, m.stream), m.stream.id));
                     }
-                    let channels = if m.plan.stereo {
-                        "both stereo channels"
+                    let action = if m.plan.legs.iter().all(|l| l.existing.is_some()) {
+                        "Keep connected"
                     } else {
-                        "the mono channel"
+                        "Connect"
                     };
-                    let effect = if m.plan.legs.iter().all(|l| l.existing.is_some()) {
-                        format!("Keep {channels} connected to {sink}")
-                    } else {
-                        format!("Connect {channels} to {sink}")
-                    };
-                    ui.colored_label(MINT, effect);
+                    destination_row(ui, action, &sink);
                     if m.previous != r.sink {
-                        ui.label(format!("Disconnect from {}", name(g, m.previous)));
+                        destination_row(ui, "Disconnect", &name(g, m.previous));
                     }
                 }
-                if r.members.iter().any(|m| !m.keep.is_empty()) {
-                    ui.label("Keep all other sends connected.");
-                }
             });
-        if !r.release.is_empty() {
-            ui.label(format!(
-                "WirePlumber will manage the connection to {sink}. Shoal will stop adding a separate copy."
-            ));
-        }
-        if r.direct {
-            if !r.reset {
-                let old = name(g, r.members[0].previous);
-                ui.label(format!("When {app} opens on {old}, connect to {sink} first, then disconnect {old}. Other chosen outputs stay connected."));
-            }
+        if r.direct && r.reset {
+            ui.label(format!("Restore {sink} and keep the added output connected. Future matching streams will play through both."));
+        } else if r.direct {
+            ui.label(format!("Shoal will remember this choice when {app} opens on {}. Other connections will be preserved.", name(g,r.members[0].previous)));
         } else {
-            ui.label(scope_text(&r.scope));
-            ui.small("This changes playback now. If an application chooses its own output on launch, that choice takes priority.");
-        }
-        ui.collapsing("Advanced details", |ui| {
-            if !r.direct { copyable(ui, &r.scope); }
-            if !r.release.is_empty() {
+            if r.reset {
                 ui.label(format!(
-                    "Shoal will release {} wires and remove their saved Add rules after confirming the move.",
-                    r.release.len()
+                    "This clears the remembered destination. {app} will follow the system default."
                 ));
+            } else {
+                ui.label(format!("Remember this choice for {app}. If the application selects another output on launch, that choice takes priority."));
             }
-            for m in &r.members {
-                for leg in &m.plan.legs {
-                    copyable(ui, &leg.label);
-                }
+            if r.members.iter().any(|m| !m.keep.is_empty()) {
+                ui.label("Other connections will be preserved.");
             }
-        });
+            ui.label(scope_text(&r.scope));
+        }
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Cancel").clicked() || escape {

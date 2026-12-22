@@ -12,7 +12,7 @@ The owner installed `ea6f6a3228ea9f59` from `036ac102`. WoW now uses Games Audio
 
 ## Choose a destination or add a send
 
-Keep dragging from an application to a sink. Place **Add | Replace** beside **Remember** in the edit toolbar. Choose before dragging and show the effect in the drag preview. Default to **Add**. No new prompt on ordinary Add. In the review build, choose **Make primary destination** on an additional Games wire or **Make Games Audio primary** on the current Null wire. Once Games is primary the inspector shows its status and **Use system default**. The confirmation lists the audible routing changes and shared identity. Technical keys and port labels are under **Advanced details**.
+Keep dragging from an application to a sink. Place **Add | Replace** beside **Remember** in the edit toolbar. Choose before dragging and show the effect in the drag preview. Default to **Add**. No new prompt on ordinary Add. In the review build, choose **Make primary destination** on an additional Games wire or **Make Games Audio primary** on the current Null wire. Once Games is primary the inspector shows its status and **Use system default**. The confirmation names the application and primary destination, lists the outputs to keep, connect or disconnect, and explains any shared scope.
 
 | Choice | Example preview | Effect |
 | --- | --- | --- |
