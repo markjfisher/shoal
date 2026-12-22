@@ -25,7 +25,30 @@ def check(stack):
     folder.mkdir()
     source = folder / "mix desk.json"
     source.write_bytes(SOURCE.read_bytes())
+    # Stand in only for the native picker process on disposable Wayland.
+    # Exercise its argv contract, cancellation, polling and spaces in stdout.
+    picker = home / "zenity"
+    picker.write_text(r"""#!/bin/sh
+case "$*" in
+    *--file-selection*--file-filter=*"*.json"*) ;;
+    *) exit 2 ;;
+esac
+case "$*" in *--save*) test -e "$HOME/save" || exit 2 ;; esac
+test -e "$HOME/cancel" && exit 1
+printf '%s\n' "$HOME/files/mix desk.json"
+""")
+    picker.chmod(0o700)
+    env["PATH"] = f"{home}:/usr/bin"
     d = Panel(start, screen, env, root / f.REMOTE)
+
+    def choose():
+        d.button("browse")
+        limit = time.monotonic() + 4
+        while True:
+            d.send("frame")
+            if "browse" in d.view["buttons"]:
+                break
+            assert time.monotonic() < limit
 
     def state(dirty=False, name="studio", visible=False):
         d.send("frame")
@@ -57,11 +80,12 @@ def check(stack):
 
     d.send("import")
     fill("path", folder)
-    d.button("browse")
-    d.send("frame")
-    d.capture("chooser")
     anchor = d.view["buttons"]["session_close"]
-    d.button("entry0")
+    (home / "cancel").touch()
+    choose()
+    assert d.view["session"]["file"] == str(folder)
+    (home / "cancel").unlink()
+    choose()
     state(name=None, visible=True)
     assert d.view["buttons"]["session_close"] == anchor
     assert d.view["session"]["candidate"] == "mix_desk", d.view["session"]
@@ -73,8 +97,10 @@ def check(stack):
     bad = home / "invalid.json"
     bad.write_text('{"schema":999}')
     fill("path", bad)
+    d.button("preview_file")
     assert "import_open" not in d.view["buttons"]
     fill("path", source)
+    d.send("enter")
     fill("session_name", "invalid/name")
     assert "import_open" in d.view["disabled"], d.view["session"]
     fill("session_name", "studio")
@@ -100,8 +126,8 @@ def check(stack):
     state(True)
     d.send("export")
     fill("path", folder)
-    d.button("browse")
-    d.button("entry0")
+    (home / "save").touch()
+    choose()
     d.send("frame")
     assert "export_saved" in d.view["disabled"]
     d.send("escape")
@@ -112,7 +138,7 @@ def check(stack):
     fill("path", output)
     assert d.view["buttons"]["session_close"] == anchor
     d.capture("export")
-    d.button("export_saved")
+    d.send("enter")
     state(True, visible=True)
     assert json.loads(output.read_text()) == original
     d.button("session_close")
@@ -205,6 +231,17 @@ def check(stack):
     )
     assert owned == d.view["owned"] and d.view["submitted"] == 1
     assert not [k for _, _, k in cmd("a") if k != "Client"]
+    d.button("sessions")
+    d.button("save_as")
+    fill("session_name", "independent")
+    d.button("save_copy")
+    state(False, "independent")
+    copy = json.loads((sessions / "independent.json").read_text())
+    recovered = json.loads((sessions / "studio-recovered.json").read_text())
+    assert copy["uuid"] != recovered["uuid"] and copy["revision"] == 0
+    assert (
+        dict(copy, uuid=recovered["uuid"], revision=recovered["revision"]) == recovered
+    )
     d.close()
     time.sleep(0.25)
     assert len([r for r in f.verify(run, dump, None) if r["type"] == "Link"]) == 16

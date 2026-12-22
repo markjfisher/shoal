@@ -81,7 +81,8 @@ impl Draft {
         let n = row.sends.len();
         for (i, x) in row.sends.iter_mut().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{}.", i + 1));
+                ui.spacing_mut().interact_size.y = 28.;
+                ui.add_sized([28., 28.], Label::new(format!("{}.", i + 1)));
                 if p.clicked(ui.add_enabled(i > 0, Button::new("Up")), &format!("up{i}")) {
                     swap = Some((i, i - 1))
                 }
@@ -118,7 +119,7 @@ impl Draft {
         }
         ui.colored_label(
             DIM,
-            "New levels −1 to +1 · edit existing levels in the inspector",
+            "New levels -1 to +1 · edit existing levels in the inspector",
         );
         ui.separator();
         ui.colored_label(

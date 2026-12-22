@@ -27,28 +27,45 @@ fn destination(name: &str) -> Result<PathBuf> {
 
 impl Library {
     fn choose_file(&mut self, ui: &mut Ui, nav: &mut Navigation, export: bool) -> Result<bool> {
+        let mut submit = false;
         let mut changed = false;
+        let mut selected = false;
+        if let Some(browser) = &mut self.browser {
+            let result = browser.poll(ui.ctx());
+            if matches!(result, Ok(None)) {
+                ui.label("Waiting for the desktop file chooser…");
+                return Ok(false);
+            }
+            self.browser = None;
+            self.focus_field = true;
+            ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+            if let Some(file) = result?
+                && !file.is_empty()
+            {
+                self.file = file;
+                selected = true;
+                changed = true;
+            }
+        }
         ui.horizontal(|ui| {
             let field = ui.add(
                 TextEdit::singleline(&mut self.file)
-                    .desired_width(ui.available_width() - 106.)
+                    .desired_width((ui.available_width() - 106.).max(100.))
                     .hint_text("Absolute file path"),
             );
-            changed = field.changed();
+            if std::mem::take(&mut self.focus_field) {
+                field.request_focus();
+            }
+            submit = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            changed |= field.changed();
             nav.patch.clicked(field, "path");
             if action(ui, nav, "Browse…", "browse", true) {
-                self.browser = Some(files::Browser::new(&self.file)?);
+                self.browser = Some(files::Browser::new(&self.file, export)?);
+                ui.ctx().request_repaint();
             }
             Ok::<_, String>(())
         })
         .inner?;
-        if let Some(browser) = &mut self.browser {
-            let prior = self.file.clone();
-            if browser.show(ui, nav, export, &mut self.file)? {
-                self.browser = None;
-                changed |= prior != self.file;
-            }
-        }
         if changed {
             self.message.clear();
             self.preview = None;
@@ -56,12 +73,25 @@ impl Library {
                 self.name = suggested(Path::new(&self.file));
             }
         }
-        Ok(self.browser.is_none())
+        if !export {
+            submit |= selected;
+            submit |= action(
+                ui,
+                nav,
+                "Preview file",
+                "preview_file",
+                !self.file.is_empty(),
+            );
+        }
+        Ok(submit && self.browser.is_none())
     }
     fn name_field(&mut self, ui: &mut Ui, nav: &mut Navigation) {
         ui.horizontal(|ui| {
             ui.label("Session name");
             let field = ui.text_edit_singleline(&mut self.name);
+            if std::mem::take(&mut self.focus_field) {
+                field.request_focus();
+            }
             if field.changed() {
                 self.message.clear();
             }
@@ -75,7 +105,8 @@ impl Library {
                 "Unsaved changes will be excluded. Save layout first to include them.",
             );
         }
-        if !self.choose_file(ui, nav, true)? {
+        let submit = self.choose_file(ui, nav, true)?;
+        if self.browser.is_some() {
             return Ok(());
         }
         let doc = self.active.as_ref().ok_or("Open a session first")?;
@@ -88,8 +119,8 @@ impl Library {
             None
         };
         ui.label(format!(
-            "Export the saved copy of {}. Existing files are protected.",
-            doc.name
+            "Export {} · saved revision {}. Existing files are protected.",
+            doc.name, doc.editor.base.revision
         ));
         if let Some(msg) = problem {
             ui.colored_label(Color32::LIGHT_YELLOW, msg);
@@ -100,13 +131,15 @@ impl Library {
             "Export saved copy",
             "export_saved",
             problem.is_none(),
-        ) {
+        ) || submit && problem.is_none()
+        {
             if store::load(&store::session_path(&doc.name)?)? != doc.editor.base {
                 return Err("Session changed on disk · reopen to verify".into());
             }
             store::export(&doc.editor.base, path)?;
+            let revision = doc.editor.base.revision;
             self.sessions();
-            self.message = "Saved copy exported".into();
+            self.message = format!("Exported saved revision {revision}");
         }
         Ok(())
     }
@@ -129,15 +162,21 @@ impl Library {
         let import = page == Page::Import || recovery;
         let mut source = None;
         match page {
-            Page::New => {
-                ui.label(
-                    "Keep the current arrangement in a new session. Connections stay temporary.",
-                );
+            Page::New | Page::SaveAs => {
+                if page == Page::SaveAs {
+                    let d = self.active.as_ref().ok_or("Open a session first")?;
+                    ui.label(format!("Copy {} revision {} with a new session ID. Runtime holds stay with the original.", d.name,d.editor.base.revision));
+                } else if self.attached {
+                    ui.label("Create an empty studio. Your running session stays open.");
+                } else {
+                    ui.label("Keep the current arrangement in a new session. Connections stay temporary.");
+                }
                 self.name_field(ui, nav);
             }
             Page::Import => {
                 ui.label("Choose a session file to validate and preview. Import creates a separate copy.");
-                if !self.choose_file(ui, nav, false)? {
+                let submit = self.choose_file(ui, nav, false)?;
+                if self.browser.is_some() || !submit && self.preview.is_none() {
                     return Ok(());
                 }
                 if !self.file.is_empty() {
@@ -220,7 +259,7 @@ impl Library {
                 }
             }
         }
-        if page != Page::New {
+        if !matches!(page, Page::New | Page::SaveAs) {
             let Some(p) = &self.preview else {
                 return Ok(());
             };
@@ -233,6 +272,28 @@ impl Library {
                 MINT,
                 "Valid session   /   Restore preview   ·   No link changes",
             );
+            ui.label(format!(
+                "Revision {} · {} racks · {} routes · {} views",
+                p.data.revision,
+                p.data.racks.as_ref().map_or(0, Vec::len),
+                p.data.routes.len(),
+                p.data.bookmarks.len()
+            ));
+            for r in &p.data.routes {
+                if let Some(target) = &r.include_target {
+                    ui.colored_label(
+                        Color32::LIGHT_YELLOW,
+                        format!(
+                            "Also connects streams targeting {} to {}",
+                            serde_json::to_string(target).unwrap(),
+                            r.input.node
+                        ),
+                    );
+                }
+            }
+            if self.attached && p.data.schema < 3 {
+                return Err("Upgrade this document to a studio before using it live".into());
+            }
             ScrollArea::vertical()
                 .id_salt("preview lines")
                 .max_height(210.)
@@ -254,7 +315,17 @@ impl Library {
         if let Err(e) = &target {
             ui.colored_label(Color32::LIGHT_YELLOW, e);
         }
+        if self.attached && page == Page::Open {
+            ui.label(
+                "Switching interrupts audio. Close this window and run the following after review.",
+            );
+            ui.code(format!("shoal restart --session={name} --apply"));
+            return Ok(());
+        }
         let (label, key) = match page {
+            Page::SaveAs => ("Save independent copy", "save_copy"),
+            Page::Import if self.attached => ("Import copy", "import_open"),
+            Page::Recovery if self.attached => ("Recover copy", "recover_open"),
             Page::Open => ("Open layout", "open_layout"),
             Page::Import => ("Import and open", "import_open"),
             Page::Recovery => ("Recover and open", "recover_open"),
@@ -264,8 +335,17 @@ impl Library {
             if let Some(doc) = &mut self.active {
                 doc.flush()?;
             }
-            let editor = if page == Page::New {
-                Editor::create(target?, Session::new()?)?
+            let editor = if page == Page::SaveAs {
+                let d = self.active.as_ref().ok_or("Open a session first")?;
+                store::import_open(&store::session_path(&d.name)?, &name, &d.editor.base)?
+            } else if page == Page::New {
+                let mut session = Session::new()?;
+                if self.attached {
+                    session.schema = 3;
+                    session.racks = Some(vec![]);
+                    session.chains = Some(vec![]);
+                }
+                Editor::create(target?, session)?
             } else {
                 let p = self.preview.as_ref().unwrap();
                 if import {
@@ -274,7 +354,12 @@ impl Library {
                     Editor::open(target?, p.data.clone())?
                 }
             };
-            self.activate(nav, name, editor, page != Page::New);
+            if self.attached {
+                self.sessions();
+                self.message = format!("Created {name}. Running studio unchanged.");
+            } else {
+                self.activate(nav, name, editor, page != Page::New);
+            }
             ui.ctx().request_repaint();
         }
         Ok(())

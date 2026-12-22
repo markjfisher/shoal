@@ -20,6 +20,7 @@ enum Page {
     Views,
     Diagnostics,
     New,
+    SaveAs,
     Open,
     Import,
     Export,
@@ -121,6 +122,7 @@ pub struct Library {
     name: String,
     bookmark: String,
     file: String,
+    focus_field: bool,
     preview: Option<Preview>,
     remap: Option<(String, Option<Selector>, u64)>,
     message: String,
@@ -231,6 +233,7 @@ impl Library {
                 return true;
             }
             if doc.dirty() {
+                self.browser = None;
                 self.page = Some(Page::Session);
                 self.closing = true;
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -429,7 +432,14 @@ impl Library {
         self.closing
             || matches!(
                 self.page,
-                Some(Page::New | Page::Open | Page::Import | Page::Export | Page::Recovery)
+                Some(
+                    Page::New
+                        | Page::SaveAs
+                        | Page::Open
+                        | Page::Import
+                        | Page::Export
+                        | Page::Recovery
+                )
             )
     }
     fn dismiss(&mut self) {
@@ -444,6 +454,7 @@ impl Library {
     fn begin(&mut self, page: Page) {
         self.dismiss();
         self.page = Some(page);
+        self.focus_field = true;
         self.file.clear();
         self.name.clear();
         if page == Page::Export
@@ -501,8 +512,7 @@ impl Library {
             let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
             if key(Key::S) {
                 self.save(nav);
-            } else if (self.attached || self.dirty()) && (key(Key::N) || key(Key::O) || key(Key::I))
-            {
+            } else if self.dirty() && (key(Key::N) || key(Key::O) || key(Key::I)) {
                 self.sessions();
             } else if key(Key::N) {
                 self.begin(Page::New);
@@ -565,6 +575,10 @@ impl Library {
     }
     pub fn show(&mut self, ctx: &Context, nav: &mut Navigation, v: &View) {
         let Some(page) = self.page else { return };
+        if self.closing && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.dismiss();
+            return;
+        }
         if nav.patch.busy() && !self.closing {
             return;
         }
@@ -577,9 +591,10 @@ impl Library {
                 Page::Diagnostics => "Session diagnostics",
                 Page::Open => "Open session",
                 Page::New => "New session",
-                Page::Import => "Import layout",
-                Page::Export => "Export saved layout",
-                Page::Recovery => "Recover previous layout",
+                Page::SaveAs => "Save session as",
+                Page::Import => "Import session",
+                Page::Export => "Export saved session",
+                Page::Recovery => "Recover previous session",
             }
         };
         let exclusive = self.exclusive();
@@ -594,7 +609,7 @@ impl Library {
         let height = (ctx.content_rect().height() - 190.).clamp(150., 480.);
         // Give the workflow a stable frame even when a validation message or
         // file list appears. Keep the body painted through the cancel frame.
-        let fixed = exclusive && !self.closing && page != Page::New;
+        let fixed = exclusive && !self.closing && !matches!(page, Page::New | Page::SaveAs);
         let mut cancel = false;
         let mut body = |ui: &mut Ui| {
             ui.set_width(width);
@@ -607,10 +622,12 @@ impl Library {
             ui.horizontal(|ui| {
                 ui.heading(title);
                 ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
-                    if nav.patch.clicked(
-                        ui.button(if exclusive { "Cancel" } else { "Close" }),
-                        "session_close",
-                    ) {
+                    if !self.closing
+                        && nav.patch.clicked(
+                            ui.button(if exclusive { "Cancel" } else { "Close" }),
+                            "session_close",
+                        )
+                    {
                         cancel = true;
                     }
                 });
@@ -660,13 +677,28 @@ impl Library {
                     "Camera save failed. Closing now will lose this camera change.",
                 );
             }
-            ui.label(if self.attached{"Save layout before closing? Managed audio continues."}else{"Save node positions and bookmarks before closing? Temporary links are handled separately."});
-            if nav.patch.clicked(ui.button("Save and close"), "save_exit") {
+            ui.label("Save node positions and named views before closing?");
+            ui.label(if self.attached {
+                "Audio continues. Routing and processing changes are already saved."
+            } else {
+                "Temporary connections are handled separately."
+            });
+            let (save, discard, cancel) = ui
+                .with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
+                    let save = nav.patch.clicked(ui.button("Save and close"), "save_exit");
+                    let cancel = nav.patch.clicked(ui.button("Cancel"), "session_close");
+                    let discard = nav
+                        .patch
+                        .clicked(ui.button("Discard and close"), "discard_exit");
+                    (save, discard, cancel)
+                })
+                .inner;
+            if cancel {
+                self.dismiss();
+                return Ok(());
+            } else if save {
                 doc.save(nav)?;
-            } else if nav
-                .patch
-                .clicked(ui.button("Discard and close"), "discard_exit")
-            {
+            } else if discard {
                 doc.layout.discard(&doc.editor.base, &mut nav.ws);
                 if let Some(g) = v.graph.as_deref() {
                     doc.layout
@@ -697,6 +729,21 @@ impl Library {
     }
     fn menu(&mut self, ui: &mut Ui, nav: &mut Navigation, g: &Graph) -> Result<()> {
         let dirty = self.dirty();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Interface scale");
+            let zoom = ui.ctx().zoom_factor();
+            for (label, next) in [
+                ("Smaller", zoom - 0.1),
+                ("100%", 1.),
+                ("Larger", zoom + 0.1),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.ctx().set_zoom_factor(next.clamp(0.75, 2.));
+                }
+            }
+            ui.label(format!("{:.0}%", 100. * zoom));
+        });
+        ui.separator();
         if let Some(doc) = &self.active {
             ui.colored_label(
                 MINT,
@@ -738,7 +785,16 @@ impl Library {
         ui.horizontal_wrapped(|ui| {
             for (page, label, id) in [
                 (Page::New, "New   Ctrl+N", "new"),
-                (Page::Open, "Open   Ctrl+O", "open"),
+                (
+                    Page::Open,
+                    if self.attached {
+                        "Preview   Ctrl+O"
+                    } else {
+                        "Open   Ctrl+O"
+                    },
+                    "open",
+                ),
+                (Page::SaveAs, "Save as…", "save_as"),
                 (Page::Import, "Import   Ctrl+I", "import"),
                 (Page::Export, "Export   Ctrl+E", "export"),
                 (Page::Recovery, "Recovery", "recovery"),
@@ -747,13 +803,17 @@ impl Library {
                 let enabled = match page {
                     Page::Export => self.active.is_some(),
                     Page::Diagnostics => true,
-                    _ => !dirty && !self.attached,
+                    Page::SaveAs => !dirty && self.active.is_some(),
+                    _ => !dirty,
                 };
                 if action(ui, nav, label, id, enabled) {
                     self.begin(page);
                 }
             }
         });
+        if self.attached {
+            ui.label("New, Save as and Import create independent sessions. The current studio keeps running. Preview before switching.");
+        }
         if dirty {
             ui.colored_label(
                 DIM,
@@ -767,7 +827,14 @@ impl Library {
             return Ok(());
         };
         let current = CameraView::capture(nav.ws.camera, nav.size);
-        ui.label("Save layout stores positions and named views together.");
+        if doc.dirty() {
+            ui.colored_label(
+                Color32::LIGHT_YELLOW,
+                "Unsaved draft · Ctrl+S saves positions and named views together.",
+            );
+        } else {
+            ui.label("Recall changes only your camera. Ctrl+S saves positions and named views.");
+        }
         let name = self.bookmark.trim();
         let valid =
             text(name).is_ok() && !doc.layout.draft.bookmarks.iter().any(|b| b.name == name);
@@ -804,6 +871,9 @@ impl Library {
             let action = ui
                 .horizontal_wrapped(|ui| {
                     ui.label(&b.name);
+                    if !doc.editor.base.bookmarks.contains(&b) {
+                        ui.colored_label(Color32::LIGHT_YELLOW, "Draft");
+                    }
                     if nav
                         .patch
                         .clicked(ui.button("Recall"), &format!("recall{i}"))

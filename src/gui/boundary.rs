@@ -279,7 +279,7 @@ fn pins<T>(
                 rows.len()
             ),
         );
-        ui.add_space(244.);
+        ui.add_space((318. - (ui.cursor().left() - ui.min_rect().left())).max(0.));
         ui.colored_label(DIM, "Channel");
     });
     let len = rows.len();
@@ -289,7 +289,8 @@ fn pins<T>(
         let port = get(row);
         ui.push_id(port.id, |ui| {
             ui.horizontal(|ui| {
-                ui.add_sized([22., 20.], Label::new((i + 1).to_string()));
+                ui.spacing_mut().interact_size.y = 28.;
+                ui.add_sized([22., 28.], Label::new((i + 1).to_string()));
                 edit(
                     ui,
                     p,
@@ -366,9 +367,9 @@ fn fields(
         ui.selectable_label(
             form.advanced,
             if form.advanced {
-                "−   Advanced port configuration"
+                "Hide port labels and channels"
             } else {
-                "+   Advanced port configuration"
+                "Edit port labels and channels"
             },
         ),
         "advanced",

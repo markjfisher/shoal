@@ -44,6 +44,32 @@ impl Navigation {
             self.inspector = false;
         }
     }
+    pub(in crate::gui) fn front_wire(&self, w: &crate::graph::Wire) -> bool {
+        // A marquee previews a new selection without changing its own hit surface.
+        let (selection, port) = self
+            .press
+            .as_ref()
+            .filter(|p| p.scene.is_some())
+            .map_or((&self.ws.selected, self.ws.port), |p| (&p.before, p.port));
+        selection.contains(Member::Link(w.link.key))
+            || [w.from, w.to].iter().any(|end| {
+                self.ws.foreground.contains(&end.0)
+                    && selection.contains(Member::Node(end.0))
+                    && port.is_none_or(|p| p.matches(*end))
+            })
+    }
+    pub(in crate::gui) fn target_at(&self, g: &Graph, pos: Pos2) -> Option<Target> {
+        let t = self.ws.hit(g, (pos - self.origin).into())?;
+        if self.ws.foreground.contains(&t.node)
+            || self.ws.selected.is_empty()
+            || self.ws.foreground.is_empty() && self.ws.selected.links().next().is_none()
+            || self.wires_at(g, pos).is_empty()
+        {
+            Some(t)
+        } else {
+            None
+        }
+    }
     pub(super) fn geometry(&self, g: &Graph) -> SceneGeometry {
         let s = self.ws.camera.scale;
         let nodes = self
@@ -72,6 +98,8 @@ impl Navigation {
                     |t| t.matches(w.from) || t.matches(w.to),
                 )
         });
+        sorted.sort_by_key(|w| self.front_wire(w));
+        let front_wires = sorted.iter().filter(|w| self.front_wire(w)).count();
         let wires = sorted
             .into_iter()
             .map(|w| {
@@ -95,6 +123,8 @@ impl Navigation {
         SceneGeometry {
             nodes,
             wires,
+            front_nodes: self.ws.foreground.len(),
+            front_wires,
             radius: s.max(0.4),
         }
     }
@@ -169,7 +199,7 @@ impl Navigation {
         space: bool,
     ) {
         let at = (pos - self.origin).into();
-        let target = self.ws.hit(g, at);
+        let target = self.target_at(g, pos);
         let pan = button == PointerButton::Middle || (space && button == PointerButton::Primary);
         let wires = if !pan && target.is_none() {
             self.wires_at(g, pos)
@@ -230,6 +260,7 @@ impl Navigation {
                         },
                     );
                 }
+                self.ws.raise(node);
                 self.ws.move_start((p.start - self.origin).into());
             }
         }
@@ -263,8 +294,7 @@ impl Navigation {
             }
             return;
         }
-        let at = (pos - self.origin).into();
-        let hit = self.ws.hit(g, at);
+        let hit = self.target_at(g, pos);
         if let Some((start, rev, _)) = self.patch.drag.take()
             && p.moved
         {

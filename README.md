@@ -66,6 +66,10 @@ See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/repor
 
 Open **Sessions** in the footer or from the canvas context menu. The footer shows the session name and **Saved** or **Unsaved changes** when a document is open. Click that name to return to the session controls.
 
+When attached to a live studio, **New**, **Save As**, **Import** and **Recovery** create independent sessions. Save the layout first to include recent moves in a saved copy. **Open** previews the session and shows how to switch explicitly. Switching interrupts audio. For import and export, choose a file with Zenity or enter an absolute path and press Enter.
+
+The standalone layout workflow uses these controls.
+
 | Action | Shortcut | Behaviour |
 | --- | --- | --- |
 | New | Ctrl+N | Enter a name, then **Create session**. This reserves an empty document and takes the current arrangement as a draft. |

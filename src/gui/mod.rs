@@ -12,6 +12,19 @@ use crate::feed::{Feed, Phase, View};
 use eframe::egui::{self, Key};
 use std::path::PathBuf;
 
+// Explicitly selectable even in compact inspector rows. The menu copies
+// the full value, including text that wraps outside the viewport.
+fn copyable(ui: &mut egui::Ui, text: impl Into<String>) {
+    let text = text.into();
+    ui.add(egui::Label::new(&text).wrap().selectable(true))
+        .context_menu(|ui| {
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(text);
+                ui.close();
+            }
+        });
+}
+
 pub fn run(path: PathBuf, name: Option<String>, attach: bool) -> Result<(), String> {
     let authority = if attach {
         Some(managed::Authority {

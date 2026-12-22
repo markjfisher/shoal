@@ -71,6 +71,7 @@ pub struct Workspace {
     pub stale_history: bool,
     pub edit: u64,
     raised: Vec<Token>,
+    pub foreground: Vec<Token>,
     pub headings: Vec<(f32, String)>,
     gesture: Option<Gesture>,
     undo: VecDeque<Move>,
@@ -112,6 +113,7 @@ impl Workspace {
             self.cancel();
         }
         self.raised.retain(|k| live.contains(k));
+        self.foreground.retain(|k| live.contains(k));
         self.selected.retain(|m| match m {
             Member::Node(k) => live.contains(&k),
             Member::Link(k) => graph.wires.iter().any(|w| w.link.key == k),
@@ -546,6 +548,7 @@ mod tests {
                     (Link(c), vec![pt(0., 50.), pt(50., 0.)]),
                 ],
                 radius: scale,
+                ..Default::default()
             };
             assert!(scene.hits(rect(3., 34., 5., 36.)).is_empty());
             assert_eq!(scene.hits(rect(45., 45., 55., 55.)), [Node(e)]);
@@ -554,6 +557,11 @@ mod tests {
                 [Link(a), Link(b), Link(c)]
             );
             assert_eq!(scene.hits(rect(10., 10., 13., 13.)), [Link(a), Link(b)]);
+            let mut layered = scene.clone();
+            layered.front_wires = 2;
+            assert_eq!(layered.hits(rect(45., 45., 55., 55.)), [Node(e), Link(b)]);
+            layered.front_nodes = 1;
+            assert_eq!(layered.hits(rect(45., 45., 55., 55.)), [Node(e)]);
             let all = scene.hits(rect(-1., -1., 101., 101.));
             let mut set = Selection::default();
             set.combine(all.clone(), Combine::Replace);

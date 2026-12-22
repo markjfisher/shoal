@@ -525,11 +525,10 @@ impl Navigation {
     pub fn routes_button(&mut self, ui: &mut Ui) {
         let Some(a) = &self.patch.managed else { return };
         let Some(s) = &a.state else { return };
-        let count = s.data["routes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|r| r["state"] != "satisfied")
+        let routes = s.data["routes"].as_array().into_iter().flatten();
+        let waiting = routes.clone().filter(|r| r["state"] == "waiting").count();
+        let count = routes
+            .filter(|r| !matches!(r["state"].as_str(), Some("satisfied" | "waiting" | "ready")))
             .count();
         let title = if s.data["fault"].is_string() {
             "Routes · fault".to_string()
@@ -537,6 +536,8 @@ impl Navigation {
             "Routes · preview".to_string()
         } else if count > 0 {
             format!("Routes · {count} to review")
+        } else if waiting > 0 {
+            format!("Routes · {waiting} waiting")
         } else {
             "Routes · active".to_string()
         };
@@ -611,7 +612,7 @@ impl Navigation {
             .default_width(510.)
             .resizable(false);
         let body = |ui: &mut Ui| {
-            ui.set_width(510.);
+            ui.set_width((ctx.content_rect().width() - 64.).clamp(300., 510.));
             ui.spacing_mut().item_spacing = vec2(9., 8.);
             ui.spacing_mut().button_padding = vec2(10., 5.);
             ui.visuals_mut().override_text_color = Some(TEXT);
@@ -649,7 +650,7 @@ impl Navigation {
                 ui.colored_label(Color32::LIGHT_RED, reason);
                 ui.label("Service connected · edits frozen. Inspect the affected routes. Stop the service and review the session before explicit restart.");
             }
-            ui.label("Managed links stay live when this window closes. Stopping the service releases them.");
+            ui.label("Pause keeps live links. Resume restores missing matches. Forget removes saved intent. External links stay connected.");
             ui.push_id(v.revision,|ui|{
                 if s.racks.is_some(){
                     ui.colored_label(MINT,if s.diagnostic(){s.native_label()}else if patch.enabled {"Safety mute · routing changes save immediately"}else{"View only · use Racks to enable editing"});
@@ -693,9 +694,21 @@ impl Navigation {
                         "No saved routes. Enable managed edits and drag between audio ports."
                     });
                 }
+                let mut section = None;
                 for (rank, ids) in &groups {
                     if *rank == 2 && collapse && !show_healthy {
                         continue;
+                    }
+                    if section != Some(*rank) {
+                        section = Some(*rank);
+                        ui.colored_label(
+                            DIM,
+                            match rank {
+                                0 => "REVIEW",
+                                1 => "WAITING OR READY",
+                                _ => "CONNECTED",
+                            },
+                        );
                     }
                     let first = &s.doc.routes[ids[0]];
                     ui.label(
@@ -927,9 +940,9 @@ fn route_groups(s: &State) -> Vec<(u8, Vec<usize>)> {
     let mut groups = std::collections::BTreeMap::new();
     for (i, r) in s.doc.routes.iter().enumerate() {
         let rank = match s.data["routes"][i]["state"].as_str() {
-            Some("paused" | "blocked" | "conflict") => 0,
+            Some("waiting" | "ready") => 1,
             Some("satisfied") => 2,
-            _ => 1,
+            _ => 0,
         };
         let (priority, rows) = groups
             .entry((&r.output.node, &r.input.node))
@@ -956,7 +969,7 @@ fn route_status(ui: &mut Ui, row: &Value) {
     let reason = row["reason"].as_str().unwrap_or_default();
     let status = match row["state"].as_str() {
         Some("satisfied") => "Live match",
-        Some("waiting") => "Missing",
+        Some("waiting") => "Waiting",
         Some("ready") => "Ready",
         Some("paused") if reason.starts_with("Diverged") => "Diverged",
         Some("paused") => "Paused",
@@ -973,10 +986,15 @@ fn route_status(ui: &mut Ui, row: &Value) {
             "Could not confirm the link. Check the destinations, then resume to restore missing connections."
         } else if reason.starts_with("Diverged") {
             "A link changed outside Shoal. Resume only if you want it restored."
-        } else if status == "Missing" && reason.contains("Waiting ·") {
+        } else if status == "Waiting" && reason.contains("Waiting ·") {
             "Waiting for the saved endpoint to return"
         } else { reason };
         ui.label(why).on_hover_text(reason);
+        if let Some(links) = row["links"].as_array() {
+            let owned = links.iter().filter(|l| l["owner"] == "service").count();
+            if owned != 0 { ui.colored_label(DIM,format!("Shoal × {owned}")); }
+            if links.len() > owned { ui.colored_label(DIM,format!("External × {}", links.len()-owned)); }
+        }
     });
 }
 

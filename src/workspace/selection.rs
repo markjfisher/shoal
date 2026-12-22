@@ -85,8 +85,10 @@ impl Workspace {
         cards
     }
     pub fn raise(&mut self, k: Token) {
-        self.raised.retain(|x| *x != k);
-        self.raised.push(k);
+        self.foreground = self.selected.nodes().filter(|n| *n != k).collect();
+        self.foreground.push(k);
+        self.raised.retain(|x| !self.foreground.contains(x));
+        self.raised.extend_from_slice(&self.foreground);
     }
     pub fn layout_edit(&self, g: &Graph, action: Arrange) -> Result<Positions, &'static str> {
         let mut keys: Vec<_> = self.selected.nodes().collect();

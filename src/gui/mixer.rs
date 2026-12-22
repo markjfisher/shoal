@@ -322,7 +322,7 @@ impl Navigation {
                     },
                 );
                 ui.collapsing("Rack identity", |ui| {
-                    ui.label(id.to_string());
+                    super::copyable(ui, id.to_string());
                 });
             });
         back = page.controls.leave(ui.ctx(), patch, back);
@@ -476,7 +476,7 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
                 ui.colored_label(DIM, "No send");
             }
             ui.label("Source identity");
-            ui.small(src.to_string());
+            super::copyable(ui, src.to_string());
             id
         }
         Focus::Output(id) => {
@@ -503,7 +503,7 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
         }
     };
     ui.collapsing("Processor identity", |ui| {
-        ui.label(key.to_string());
+        super::copyable(ui, key.to_string());
     });
 }
 

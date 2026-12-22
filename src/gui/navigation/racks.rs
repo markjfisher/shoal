@@ -214,7 +214,18 @@ impl Navigation {
             .filter(|t| live.is_some_and(|b| b.node == t.node))
             .and_then(|t| t.port);
         let (state, color) = status(w);
-        ui.label(RichText::new(&d.name).size(22.).strong());
+        ui.heading(&d.name);
+        ui.collapsing("Rack and port identifiers", |ui| {
+            crate::gui::copyable(ui, w.id.to_string());
+            crate::gui::copyable(ui, format!("shoal-{}-{}", s.doc.uuid, w.id));
+            for (out, port) in session::racks::ports(&d.plan) {
+                crate::gui::copyable(
+                    ui,
+                    format!("{} · {}", if out { "Output" } else { "Input" }, port.label),
+                );
+                crate::gui::copyable(ui, port.machine_name());
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(color, state);
             ui.label(shape(d));
@@ -252,9 +263,9 @@ impl Navigation {
             let ready = !self.patch.status.pending && !self.patch.busy() && w.state != "starting";
             ui.horizontal_wrapped(|ui| {
                 let buttons = if live.is_some() {
-                    [("rack-edit", "Configure ports"), ("rack-stop", "Stop…")]
+                    [("rack-edit", "Name and ports…"), ("rack-stop", "Stop…")]
                 } else {
-                    [("rack-edit", "Configure ports"), ("rack-remove", "Remove…")]
+                    [("rack-edit", "Name and ports…"), ("rack-remove", "Remove…")]
                 };
                 for (op, title) in buttons {
                     if self
@@ -287,12 +298,12 @@ impl Navigation {
             ui.colored_label(Color32::LIGHT_RED, f);
         }
         if live.is_none() {
-            ui.label(if s.doc.schema >= 3 {
-                "Open rack to add processors and inspect synthetic levels."
+            ui.label(if w.restart_required {
+                "Restoration is on hold. Check this rack, then enable editing and choose Restart to restore its eligible connections."
             } else if w.state == "starting" {
                 "Waiting for a verified boundary."
-            } else if w.restart_required {
-                "Review the cause before an explicit restart."
+            } else if !s.active() {
+                "Routing is inactive. Review the session before restoring."
             } else {
                 "Review activation or start this rack in edit mode."
             });
@@ -364,16 +375,12 @@ impl Navigation {
                 .patch
                 .rack_name(other.1)
                 .unwrap_or_else(|| port_name(peer, other.1));
-            let owner = if self.patch.status.owned.contains(&wire.link.key) {
-                "Managed"
-            } else {
-                "External"
-            };
+            let owner = self.patch.ownership(wire.link.key);
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(MINT, self.patch.rack_name(local.1).unwrap_or_default());
                 ui.label(format!("{arrow}  {name} / {label}"));
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let inspect = ui
                     .button(format!("{owner}   #{}", wire.link.key.id))
                     .on_hover_text("Inspect connection");

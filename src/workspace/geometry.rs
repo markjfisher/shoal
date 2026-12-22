@@ -66,37 +66,44 @@ impl Bounds {
     }
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct SceneGeometry {
     pub nodes: Vec<(Member, Bounds)>,
     pub wires: Vec<(Member, Vec<Point>)>,
+    // Both lists are back to front. Raised cables pass over background
+    // cards, but are covered by the moved cards themselves.
+    pub front_nodes: usize,
+    pub front_wires: usize,
     pub radius: f32,
 }
 
 impl SceneGeometry {
     pub fn hits(&self, query: Bounds) -> Vec<Member> {
         let mut open = vec![query];
-        let mut nodes = Vec::new();
-        for &(key, body) in self.nodes.iter().rev() {
-            if open.iter().any(|b| b.intersection(body).is_some()) {
-                nodes.push(key);
-                let mut next = vec![];
-                for part in open {
-                    part.subtract(body, &mut next);
+        let mut hits = Vec::new();
+        let (back, front) = self.nodes.split_at(self.nodes.len() - self.front_nodes);
+        let (lower, upper) = self.wires.split_at(self.wires.len() - self.front_wires);
+        for (cards, wires) in [(front, upper), (back, lower)] {
+            for &(key, body) in cards.iter().rev() {
+                if open.iter().any(|b| b.intersection(body).is_some()) {
+                    hits.push(key);
+                    let mut next = vec![];
+                    for part in open {
+                        part.subtract(body, &mut next);
+                    }
+                    open = next;
                 }
-                open = next;
+            }
+            for (key, path) in wires.iter().rev() {
+                if path
+                    .windows(2)
+                    .any(|p| open.iter().any(|b| b.stroke(p[0], p[1], self.radius)))
+                {
+                    hits.push(*key);
+                }
             }
         }
-        let mut hits = vec![];
-        for (key, path) in &self.wires {
-            if path
-                .windows(2)
-                .any(|p| open.iter().any(|b| b.stroke(p[0], p[1], self.radius)))
-            {
-                hits.push(*key);
-            }
-        }
-        hits.extend(nodes.into_iter().rev());
+        hits.reverse();
         hits
     }
 }

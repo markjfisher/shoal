@@ -114,6 +114,7 @@ def check(stack):
     d.send("frame")
     equal(camera(d), (790, 300, 1.15))
     d.capture("recall")
+    d.button("session_close")
     # Explicit group move and two more bookmarks.
     for name in ["games_sink", "recorder_sink"]:
         pt = d.point(ids[name])
@@ -179,12 +180,13 @@ def check(stack):
     )
     d.resize(2560, 1440)
     equal(camera(d), last)
+    d.button("views")
     for i, b in enumerate(saved["bookmarks"]):
-        d.button("views")
         d.button("recall" + str(i))
         d.send("frame")
         equal(camera(d), (*b["view"]["center"], b["view"]["zoom"]))
     d.capture("restored")
+    d.send("escape")
     for scale in (2, 1):
         sp.run(
             ["swaymsg", f"output HEADLESS-1 scale {scale}"],

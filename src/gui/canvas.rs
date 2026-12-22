@@ -264,6 +264,7 @@ struct Scene<'a> {
     active: Vec<Target>,
     cables: Vec<Token>,
     frozen: Option<Vec<Token>>,
+    front: Vec<Shape>,
     picked: std::collections::HashSet<Token>,
     lit: std::collections::HashSet<(Token, Token)>,
     selected: std::collections::HashSet<Token>,
@@ -409,7 +410,13 @@ impl<'a> Scene<'a> {
                 dashed(start, pos, GOLD);
             }
         }
+        let split = cards.partition_point(|(card, _)| !nav.ws.foreground.contains(&card.node.key));
+        let front = cards.split_off(split);
         for (card, r) in cards {
+            self.card(ui, card, r, s, &connected, nav);
+        }
+        p.extend(std::mem::take(&mut self.front));
+        for (card, r) in front {
             self.card(ui, card, r, s, &connected, nav);
         }
         if let Some((end, _)) = &nav.patch.invalid {
@@ -529,6 +536,7 @@ impl<'a> Scene<'a> {
         } else {
             wires.sort_by_key(|(lit, _)| *lit);
         }
+        wires.sort_by_key(|(_, w)| nav.front_wire(w));
         for (highlight, wire) in wires {
             if highlight {
                 self.lit.extend([wire.from, wire.to]);
@@ -577,23 +585,29 @@ impl<'a> Scene<'a> {
             } else {
                 2.
             };
+            let front = nav.front_wire(wire);
+            let mut draw = |shape: Shape| {
+                if front {
+                    self.front.push(shape);
+                } else {
+                    p.add(shape);
+                }
+            };
             for (weight, ink) in [(if selected { 7.5 } else { 6. }, BG), (width, color)] {
-                p.add(epaint::CubicBezierShape::from_points_stroke(
-                    points,
-                    false,
-                    Color32::TRANSPARENT,
-                    Stroke::new((weight * s).max(if highlight { 2. } else { 0.8 }), ink),
-                ));
+                draw(
+                    epaint::CubicBezierShape::from_points_stroke(
+                        points,
+                        false,
+                        Color32::TRANSPARENT,
+                        Stroke::new((weight * s).max(if highlight { 2. } else { 0.8 }), ink),
+                    )
+                    .into(),
+                );
             }
             if state != "active" {
-                label(
-                    p,
-                    a.lerp(b, 0.5),
-                    Align2::CENTER_BOTTOM,
-                    state,
-                    13. * s,
-                    color,
-                );
+                let galley = p.layout_no_wrap(state.into(), FontId::proportional(13. * s), color);
+                let rect = Align2::CENTER_BOTTOM.anchor_size(a.lerp(b, 0.5), galley.size());
+                draw(Shape::galley(rect.min, galley, color));
             }
         }
         connected
@@ -984,6 +998,57 @@ mod tests {
             assert!(!output.shapes.is_empty());
             output.textures_delta.clear();
         }
+    }
+    #[test]
+    fn raised_wire_crosses_background_card_but_not_its_own_or_a_raised_pin() {
+        use crate::workspace::{Camera, Member};
+        let mut inv = Inventory::new(9);
+        for id in 1..=3 {
+            add(&mut inv, id, node());
+        }
+        add(&mut inv, 4, port(1, Direction::Output, 0));
+        add(&mut inv, 5, port(2, Direction::Input, 0));
+        add(&mut inv, 6, port(3, Direction::Input, 0));
+        add(
+            &mut inv,
+            7,
+            Facts::Link {
+                output_node: 1,
+                output_port: 4,
+                input_node: 2,
+                input_port: 5,
+                state: Some("active".into()),
+                error: None,
+            },
+        );
+        let g = project(&inv);
+        let mut nav = Navigation::default();
+        nav.sync(
+            &g,
+            1,
+            Rect::from_min_size(Pos2::ZERO, vec2(1600., 960.)),
+            true,
+        );
+        nav.ws.camera = Camera::default();
+        for (id, x) in [(1, 0.), (2, 1050.), (3, 500.)] {
+            nav.ws.positions.insert(inv.token(id), [x, 0.]);
+        }
+        let point = nav.origin + vec2(500., FIRST_PIN);
+        assert_eq!(nav.target_at(&g, point).unwrap().port, Some(inv.token(6)));
+        nav.ws.select(Target::node(inv.token(1)), false);
+        nav.ws.raise(inv.token(1));
+        assert_eq!(nav.target_at(&g, point), None);
+        assert_eq!(nav.wires_at(&g, point), vec![inv.token(7)]);
+        assert_eq!(
+            nav.target_at(&g, nav.origin + vec2(CARD_WIDTH, FIRST_PIN))
+                .unwrap()
+                .port,
+            Some(inv.token(4))
+        );
+        assert!(nav.ws.selected.contains(Member::Node(inv.token(1))));
+        nav.ws.raise(inv.token(3));
+        assert_eq!(nav.target_at(&g, point).unwrap().port, Some(inv.token(6)));
+        assert!(nav.wires_at(&g, point).is_empty());
     }
     #[test]
     fn selection_snapshot_survives_additions_but_never_retargets_reused_ids() {

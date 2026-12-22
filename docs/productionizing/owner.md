@@ -4,6 +4,26 @@
 
 The instructions below cover initial installation and future handovers. Obtain separate approval before replacing the active build or enabling login startup. [Private results](../reports/installed.md) · [Approved scope](README.md).
 
+## Upgrade the existing daily installation after approval
+
+Use the [transparent recovery candidate](../reports/transparent-recovery.md) from the checkout. Keep the previous installer available. Save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
+
+```bash
+shoal stop
+shoal status
+```
+
+Confirm the service and workers exited. The installer checks its payload and selects the new version under the existing user prefix. Keep the same XDG files. Skip migration and manual recovery.
+
+```bash
+target/daily-kit/install
+shoal start
+shoal status
+shoal
+```
+
+Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
+
 ## Install once after approval
 
 Use your regular user, with the normal XDG environment and no test variables. Keep Carla running for the baseline. Close all Shoal writers. This kit needs Python 3.11+, PipeWire, Wayland/OpenGL, Lilv and the local plugin set. No Cargo at runtime. Keep the extracted installer and original archive.

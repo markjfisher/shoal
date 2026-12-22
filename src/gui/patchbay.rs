@@ -565,6 +565,18 @@ impl Patchbay {
     pub fn saved_index(&self, key: Token) -> Option<usize> {
         self.managed.as_ref()?.state.as_ref()?.saved_index(key)
     }
+    pub fn ownership(&self, key: Token) -> &'static str {
+        match (
+            self.status.owned.contains(&key),
+            self.saved_index(key).is_some(),
+        ) {
+            (true, true) => "Shoal · saved route",
+            (true, false) => "Shoal · temporary",
+            (false, true) => "External · saved match",
+            (false, false) if self.managed.is_some() => "External · no saved route",
+            _ => "External",
+        }
+    }
     pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token, single: bool) {
         let Some(w) = g.wires.iter().find(|w| w.link.key == key) else {
             return;
@@ -573,6 +585,17 @@ impl Patchbay {
             return;
         };
         ui.heading(format!("Link #{}", key.id));
+        ui.colored_label(MINT, self.ownership(key));
+        if let Some(i) = self.saved_index(key)
+            && let Some(s) = self.managed.as_ref().and_then(|a| a.state.as_ref())
+        {
+            if let Some(route) = s.doc.routes.get(i) {
+                super::copyable(ui, &route.key);
+            }
+            if !self.status.owned.contains(&key) {
+                ui.label("Protected match. Forgetting the route leaves this link connected.");
+            }
+        }
         ui.label(format!(
             "{}   ·   Serial {}",
             state.as_deref().unwrap_or("Unknown"),
@@ -587,17 +610,9 @@ impl Patchbay {
                     (Some(rack), Some(port)) => format!("{rack} / {port}   #{}", end.1.id),
                     _ => patch::describe(g, end, out),
                 };
-                ui.label(format!("{label}   {title}"));
+                super::copyable(ui, format!("{label}   {title}"));
             }
             if !self.enabled {
-                ui.colored_label(
-                    MINT,
-                    if self.status.owned.contains(&key) {
-                        "Managed by Shoal"
-                    } else {
-                        "External connection"
-                    },
-                );
                 return;
             }
         } else {
@@ -649,7 +664,6 @@ impl Patchbay {
                 }
             }
         } else {
-            ui.label("External connection");
             if single
                 && self.enabled
                 && self
@@ -675,7 +689,7 @@ impl Patchbay {
                 if self.saved_index(key).is_some() {
                     return;
                 }
-                ui.label("If this external link disappears with both endpoints present, its saved route pauses.");
+                ui.label("If remembered, removing this link while both endpoints remain pauses restoration.");
                 if let Ok(plan) =
                     patch::plan(g, Pair(w.from, w.to), false, None, &self.status.owned)
                 {
@@ -731,7 +745,17 @@ impl Navigation {
     }
     pub fn wires_at(&self, g: &Graph, pos: Pos2) -> Vec<Token> {
         let mut hits = vec![];
+        let cover = self.ws.hit(g, (pos - self.origin).into());
+        if cover.is_some_and(|t| self.ws.foreground.contains(&t.node)) {
+            return vec![];
+        }
         for w in &g.wires {
+            let front = self.front_wire(w);
+            if let Some(t) = cover
+                && (!front || t.port.is_some() && (t.matches(w.from) || t.matches(w.to)))
+            {
+                continue;
+            }
             let (Some(a), Some(b)) = (self.pin(g, w.from, true), self.pin(g, w.to, false)) else {
                 continue;
             };
@@ -754,9 +778,18 @@ impl Navigation {
                     )
                 })
                 .fold(f32::INFINITY, f32::min);
-            if distance <= 6. {
-                hits.push((distance, w.link.key))
+            if distance
+                <= if cover.is_some() {
+                    (2.4 * self.ws.camera.scale).max(1.)
+                } else {
+                    6.
+                }
+            {
+                hits.push((distance, w.link.key, front))
             }
+        }
+        if hits.iter().any(|h| h.2) {
+            hits.retain(|h| h.2);
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         let best = hits.first().map_or(0., |h| h.0);

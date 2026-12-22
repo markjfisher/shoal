@@ -346,7 +346,7 @@ impl Navigation {
             && let Some(card) = graph.cards.iter().find(|c| c.node.key == target.node)
         {
             ScrollArea::vertical().id_salt(target.node).show(ui, |ui| {
-                ui.label(RichText::new(friendly(graph, card)).size(19.).color(TEXT));
+                super::copyable(ui, friendly(graph, card));
                 if ui.button("Centre node").clicked() {
                     jump = Some(target);
                 }
@@ -387,6 +387,7 @@ impl Navigation {
                         wire.from.1.id,
                         wire.to.1.id
                     ));
+                    ui.colored_label(DIM, self.patch.ownership(wire.link.key));
                     if let Some(err) = error {
                         ui.colored_label(Color32::LIGHT_RED, err);
                     }
@@ -461,7 +462,7 @@ impl Navigation {
         self.hover = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|p| clip.contains(*p))
-            .and_then(|p| self.ws.hit(graph, (p - self.origin).into()));
+            .and_then(|p| self.target_at(graph, p));
         if let Some((start, rev, origin)) = self.patch.drag
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
             && origin.distance(pos) > 5.
@@ -530,8 +531,8 @@ fn details(ui: &mut Ui, item: &Item) {
         .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".into());
     let field = |ui: &mut Ui, key: &str, value: &Option<String>| {
-        ui.label(RichText::new(key).small().color(DIM));
-        ui.label(value.as_deref().unwrap_or("Unknown"));
+        super::copyable(ui, key);
+        super::copyable(ui, value.as_deref().unwrap_or("Unknown"));
     };
     match &item.record.facts {
         Facts::Node {
@@ -547,10 +548,13 @@ fn details(ui: &mut Ui, item: &Item) {
             ..
         } => {
             let node = matches!(item.record.facts, Facts::Node { .. });
-            ui.label(format!(
-                "{} #{id}    ·    Serial {serial}",
-                if node { "Node" } else { "Device" }
-            ));
+            super::copyable(
+                ui,
+                format!(
+                    "{} #{id}    ·    Serial {serial}",
+                    if node { "Node" } else { "Device" }
+                ),
+            );
             field(ui, "Raw name", name);
             field(ui, "Description", description);
             field(ui, "Media class", class);
@@ -566,11 +570,14 @@ fn details(ui: &mut Ui, item: &Item) {
             channel,
             ..
         } => {
-            ui.label(format!("{direction:?} #{id}    ·    Serial {serial}"));
-            ui.label(format!(
-                "Local ID {}",
-                local_id.map_or("Unknown".into(), |id| id.to_string())
-            ));
+            super::copyable(ui, format!("{direction:?} #{id}    ·    Serial {serial}"));
+            super::copyable(
+                ui,
+                format!(
+                    "Local ID {}",
+                    local_id.map_or("Unknown".into(), |id| id.to_string())
+                ),
+            );
             field(ui, "Port name", name);
             field(ui, "Channel", channel);
             field(ui, "Format", format);

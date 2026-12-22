@@ -1,6 +1,10 @@
-//! In-window file chooser on the same Wayland surface as the canvas.
+//! Desktop file selection. The chooser returns a path, never an open writer.
 use super::*;
-use std::{env, fs, path::Path};
+use std::{
+    env,
+    path::Path,
+    process::{Child, Command, Stdio},
+};
 
 pub(super) fn home() -> PathBuf {
     env::var_os("HOME")
@@ -9,104 +13,69 @@ pub(super) fn home() -> PathBuf {
         .or_else(|| env::current_dir().ok())
         .unwrap_or_else(|| "/".into())
 }
-pub(super) struct Browser {
-    directory: PathBuf,
-    entries: Vec<(bool, String)>,
-}
+
+pub(super) struct Browser(Option<Child>);
 impl Browser {
-    pub(super) fn new(file: &str) -> Result<Self> {
-        let path = Path::new(file);
-        let dir = if path.is_dir() {
-            Some(path)
+    pub(super) fn new(file: &str, export: bool) -> Result<Self> {
+        let mut cmd = Command::new("zenity");
+        cmd.args([
+            "--file-selection",
+            "--file-filter=Shoal sessions | *.json",
+            "--file-filter=All files | *",
+        ]);
+        if export {
+            cmd.args(["--save", "--title=Export saved session"]);
         } else {
-            path.parent()
-        };
-        Self::read(
-            dir.filter(|p| p.is_dir())
-                .map(Path::to_owned)
-                .unwrap_or_else(home),
-        )
-    }
-    fn read(directory: PathBuf) -> Result<Self> {
-        let mut entries = vec![];
-        for entry in fs::read_dir(&directory)
-            .map_err(|e| e.to_string())?
-            .flatten()
-        {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let p = entry.path();
-            if p.is_dir() {
-                entries.push((false, name))
-            } else if p.is_file() {
-                entries.push((true, name))
-            }
+            cmd.arg("--title=Open a Shoal session");
         }
-        entries.sort();
-        Ok(Self { directory, entries })
+        if Path::new(file).is_absolute() {
+            cmd.arg(format!("--filename={file}"));
+        }
+        // Do not inherit the engine's session override or terminal.
+        cmd.env_remove("SHOAL_SESSION_FILE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map(|child| Self(Some(child)))
+            .map_err(|e| format!("Cannot open Zenity ({e}). Enter an absolute path instead."))
     }
-    pub(super) fn show(
-        &mut self,
-        ui: &mut Ui,
-        nav: &mut Navigation,
-        export: bool,
-        file: &mut String,
-    ) -> Result<bool> {
-        let mut next = None;
-        let mut done = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Home").clicked() {
-                next = Some(home());
+
+    pub(super) fn poll(&mut self, ctx: &Context) -> Result<Option<String>> {
+        let child = self.0.as_mut().unwrap();
+        match child.try_wait().map_err(|e| e.to_string())? {
+            None => {
+                ctx.request_repaint_after(Duration::from_millis(80));
+                Ok(None)
             }
-            if ui
-                .add_enabled(self.directory.parent().is_some(), Button::new("Up"))
-                .clicked()
-            {
-                next = self.directory.parent().map(Path::to_owned);
-            }
-            if export && action(ui, nav, "Use folder", "choose_folder", true) {
-                let filename = Path::new(file)
-                    .file_name()
-                    .unwrap_or_else(|| std::ffi::OsStr::new("layout.json"));
-                *file = self.directory.join(filename).display().to_string();
-                done = true;
-            }
-            if action(ui, nav, "Back", "browser_back", true) {
-                done = true;
-            }
-        });
-        ui.label(self.directory.display().to_string());
-        ScrollArea::vertical()
-            .id_salt(&self.directory)
-            .max_height(230.)
-            .show_rows(ui, 30., self.entries.len(), |ui, range| {
-                for i in range {
-                    let (is_file, name) = &self.entries[i];
-                    let response = ui.add_sized(
-                        [ui.available_width(), 30.],
-                        Button::new(if *is_file {
-                            name.clone()
-                        } else {
-                            format!("{name}   /")
-                        })
-                        .truncate()
-                        .frame(false),
-                    );
-                    if nav.patch.clicked(response, &format!("entry{i}")) {
-                        let path = self.directory.join(name);
-                        if *is_file {
-                            *file = path.display().to_string();
-                            done = true;
-                        } else {
-                            next = Some(path);
-                        }
-                    }
+            Some(status) if status.code() == Some(1) => Ok(Some(String::new())),
+            Some(status) if !status.success() => Err(format!(
+                "Desktop chooser exited ({status}). Enter a path instead."
+            )),
+            Some(_) => {
+                let output = self
+                    .0
+                    .take()
+                    .unwrap()
+                    .wait_with_output()
+                    .map_err(|e| e.to_string())?;
+                let mut path =
+                    String::from_utf8(output.stdout).map_err(|_| "Path must be UTF-8")?;
+                if path.ends_with('\n') {
+                    path.pop();
                 }
-            });
-        if let Some(path) = next {
-            *self = Self::read(path)?;
+                if !Path::new(&path).is_absolute() || path.contains(['\n', '\r']) {
+                    return Err("Select one absolute filename without line breaks".into());
+                }
+                Ok(Some(path))
+            }
         }
-        Ok(done)
+    }
+}
+impl Drop for Browser {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
