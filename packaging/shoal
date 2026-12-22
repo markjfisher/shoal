@@ -206,7 +206,8 @@ def wait(item, condition, seconds=30):
 
 
 def edit(item, op, *args):
-    preview = call(item, "rack-preview")
+    release = ("--release",) if op == "stop" else ()
+    preview = call(item, "rack-preview", *release)
     require("expect" in preview, preview.get("message", "Cannot validate operation"))
     v = call(item, op, *args, "--edit", "--expect", preview["expect"])
     require(
@@ -324,6 +325,8 @@ def stop(item, emergency):
             )
             time.sleep(0.03)
         INFO.unlink(missing_ok=True)
+        if Path(item["file"]).with_suffix(".running").exists():
+            print("Session interrupted. Review shoal recover before restarting.")
         print(
             "Service and observed children exited. Verify graph before changing managers."
         )

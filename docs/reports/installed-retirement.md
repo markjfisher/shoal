@@ -1,0 +1,27 @@
+# Registry retirement and recovery · 22 December 2026
+
+**Private candidate for review.** Carla and qpwgraph remain in service. No desktop installation or automatic startup. [Previous candidate and historical gates](installed-headroom.md).
+
+## Desktop evidence on cb13689b
+
+Master recovery succeeded. The GUI lost synchronization during recovery and Retry showed an automatic arrangement as dirty. Discard restored all 23 positions and both saved views. Revision 427 subsequently added Chromium's position. Omaview restored stereo Desktop and Null after seeking, alongside Chromium on Chrome and Null. All 43 routes were satisfied. The owner reported no quarantine at 150% playback.
+
+During Audacity use the GUI showed a stale graph and shimmer. The service reported `PipeWire error on proxy 240 (-2): no global 229`, inhibited all five racks and lost its links. PipeWire PID 1782 had remained up for over nine days. Audacity reported audio loss. The recording failed. The precise identity of global 229 and the mechanism behind Audacity's dropout warning remain unknown.
+
+Ctrl+C on the attached GUI occurred after the warning. It can skip the window's unsaved-change prompt. The service runs independently. Normal stop failed at its live preview requirement. Emergency stop succeeded and all 16 original external links matched before restoring Carla and qpwgraph. Verified both processed microphone paths and stereo playback after rollback. The owner confirmed YouTube and microphone activity. Local evidence lives in `~/shoal-handover-426-0rIw06WK/`, including the interrupted session, links, observations and service status.
+
+## Corrections and private checks
+
+* **Registry retirement.** On the old kit, suspending only the private supervisor while three short-lived clients came and went reproduced `proxy 118 (-2): no global 130` without a GUI or Audacity. Handling only that response exposed a second reply on core 0, `unknown resource 118 op:7` for the queued destroy. The observer now matches a previously removed global and its local proxy, then permits only the corresponding destroy failure once. Evidence expires at the first completed sync issued after removal, or on rebinding the proxy. The checks depend on the observed PipeWire 1.6.12 message forms. Unknown forms still fail closed. No scheduling changes.
+* **Stop.** A disconnected production service can issue a release-only review for the current ticket. The ordinary launcher requests it for stop. Existing instance, edit, pending-operation, hold and release checks remain. A real private server exit inhibited all five workers. Ordinary preview, stale release and release without confirmation were rejected. Normal stop then exited with the interrupted marker retained. No forced termination fallback.
+* **GUI.** Native generation approvals previously advanced the sequence multiple times per published frame. Changes in one publication now share a sequence and pending plugin preparation publishes its revision. The observer still rejects genuine gaps. Retry now reapplies saved or drafted positions when the workspace is rebuilt with unchanged node tokens. Unit coverage checks clean and edited layouts and bookmarks. A private canvas subscription stayed consecutive through activation and Master replacement. Only Master's PID changed on replacement. A separate headless GUI test sent SIGINT to one client and killed the other. Workers advanced and link serials stayed unchanged. Desktop shimmer has not been independently reproduced.
+* **Regression checks.** The new `tests/production/retirement.py` passed before activation and during live private processing. All five workers advanced with unchanged PIDs and link serials through client retirement. This checks survival, not sample continuity during SIGSTOP. Installed status, attachment, lifecycle, degraded operation and routing checks passed, including 100 parameter commits and ten player recreations. Production Cargo tests passed 70 with four ignored. Production binary Clippy with warnings denied and service QA compilation passed. Public D5, the accepted setup risk and previous failures remain unchanged.
+
+## Next handover after separate approval
+
+Archive `target/shoal-787f1fb2110fc797.tar.gz` contains `incident-kit/install`. SHA-256 `dd7884732a47ee41321075eba92c0d13069bcacb847f63adb5ee8816054f8d7f`.
+
+1. Keep Shoal stopped. Verify the archive and back up current XDG data, configuration and state before upgrading. Skip migration. Preserve the running marker and holds.
+2. Review `shoal recover` before `shoal recover --apply`. An offline rehearsal on an isolated copy produced revision 428 with all 43 routes paused and five racks held. Apart from revision and pause state, the session matched 427 exactly, including both named views, processing settings and Omaview scope.
+3. Use the [single-manager handover](../productionizing/owner.md#one-manager-at-a-time). With monitoring down and clients closed, start Shoal, review the held racks and routes, and explicitly restore them. Verify both Master channels, wet microphones and application routes before ordinary use.
+4. Open Audacity, record and listen back through each virtual microphone, then check graph freshness, link continuity and the layout across GUI attachment. Stop on renewed disconnection or audio loss. Use normal stop and verify cleanup before restoring Carla. Keep real Discord communication, mixed recording, transcription and comparative driver continuity open.

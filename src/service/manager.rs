@@ -207,7 +207,7 @@ pub fn run(
         #[cfg(feature = "studio")]
         {
             m.studio_poll(before);
-            m.finish_capture();
+            m.finish_capture(sent);
         }
         #[cfg(feature = "service-qa")]
         m.lab_poll();
@@ -218,7 +218,7 @@ pub fn run(
             return Err("Fixture lost · children retired · restart with a verified server".into());
         }
         #[cfg(feature = "private-d5")]
-        m.dispatch_native();
+        m.dispatch_native(sent);
         m.publish(&mut sent);
 
         // Handle at most one edit per iteration. A linearization point for
@@ -250,6 +250,7 @@ pub fn run(
             let watch = matches!(msg.op.as_str(), "watch" | "canvas");
             let response = m.command(msg, &reply);
             if response.is_null() {
+                m.publish(&mut sent);
                 continue;
             }
             let valid = response["code"].as_u64().is_some_and(|c| c <= 1)
@@ -265,7 +266,7 @@ pub fn run(
             }
         }
         #[cfg(feature = "private-d5")]
-        m.dispatch_native();
+        m.dispatch_native(sent);
         m.publish(&mut sent);
         if m.stopping {
             std::thread::sleep(Duration::from_millis(40));
@@ -1342,6 +1343,22 @@ impl Manager {
             sup.map_review = Some((token, edit));
             return v;
         }
+        // A lost registry cannot supply a topology preview. Permit only
+        // explicit shutdown of this instance, with no graph edits or replay.
+        if msg.op == "rack-preview"
+            && msg.release
+            && arg.is_none()
+            && matches!(self.view.phase, Phase::Disconnected(_))
+            && self.muted.as_ref().is_some_and(|s| s.production())
+        {
+            let ticket = self.expect();
+            self.muted
+                .as_mut()
+                .unwrap()
+                .review(&format!("stop:{ticket}"));
+            return json!({"version":1,"code":0,"instance":self.instance,"expect":ticket,
+                "plan":["Disconnected · stop only · keep interrupted session for recovery"]});
+        }
         if msg.op == "rack-preview" {
             if self.muted.is_some() && (arg.is_some() || !self.live()) {
                 return error(2, "Require synchronized read-only rack preview");
@@ -1444,6 +1461,10 @@ impl Manager {
         if let Some(s) = &self.muted
             && (rack || matches!(msg.op.as_str(), "activate" | "stop"))
             && !s.reviewed(&ticket)
+            && !(msg.op == "stop"
+                && msg.release
+                && matches!(self.view.phase, Phase::Disconnected(_))
+                && s.reviewed(&format!("stop:{ticket}")))
         {
             return error(3, "Run rack-preview before authorising");
         }

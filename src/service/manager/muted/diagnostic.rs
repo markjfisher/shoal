@@ -191,7 +191,7 @@ impl Manager {
         }
         Ok(())
     }
-    pub(in crate::service::manager) fn dispatch_native(&mut self) {
+    pub(in crate::service::manager) fn dispatch_native(&mut self, _published: u64) {
         if !self
             .muted
             .as_ref()
@@ -201,7 +201,7 @@ impl Manager {
         }
         #[cfg(feature = "production")]
         if self.muted.as_ref().unwrap().live_gate.is_some() {
-            self.authorize_generations();
+            self.authorize_generations(_published);
         }
         let base = &self.editor.base;
         let graph = self.view.graph.as_deref();

@@ -75,7 +75,7 @@ impl Manager {
         }
         self.dirty = true;
     }
-    pub(super) fn authorize_generations(&mut self) {
+    pub(super) fn authorize_generations(&mut self, published: u64) {
         let sup = self.muted.as_mut().unwrap();
         let gate = sup.live_gate.as_mut().unwrap();
         gate.generations.retain(|id, generation| {
@@ -122,7 +122,8 @@ impl Manager {
                 });
             if ready {
                 gate.generations.insert(id, w.generation);
-                self.sequence += 1;
+                // Poll and all authorizations in this pass share one snapshot.
+                self.sequence = published + 1;
             }
         }
     }

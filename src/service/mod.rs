@@ -264,6 +264,7 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
                 if matches!(
                     op.as_str(),
                     "forget"
+                        | "rack-preview"
                         | "rack-edit"
                         | "rack-stop"
                         | "stop"

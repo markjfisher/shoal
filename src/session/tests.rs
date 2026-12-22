@@ -130,6 +130,29 @@ fn graph(inv: &Inventory) -> Graph {
 }
 
 #[test]
+fn retry_reapplies_positions_for_unchanged_tokens_in_a_fresh_workspace() {
+    let base = example();
+    let mut layout = Layout::new(base.clone());
+    let mut inv = Inventory::new(7);
+    insert(&mut inv, 1, node("games_sink"));
+    let g = graph(&inv);
+    let k = inv.token(1);
+    let mut ws = Workspace::default();
+    let size = [1720., 900.];
+    layout.reconcile(&g, &mut ws, size);
+    for expected in [[790., 252.], [23., 45.]] {
+        ws.positions.insert(k, expected);
+        layout.capture(&ws).unwrap();
+        ws = Workspace::default();
+        layout.reconcile(&g, &mut ws, size);
+        assert_eq!(ws.positions[&k], expected);
+        layout.capture(&ws).unwrap();
+        assert_eq!(layout.changed(&base), expected != [790., 252.]);
+        assert_eq!(layout.draft.bookmarks, base.bookmarks);
+    }
+}
+
+#[test]
 fn order_collisions_port_evidence_and_reused_ids() {
     let s = example();
     for reverse in [true, false] {

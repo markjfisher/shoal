@@ -113,7 +113,7 @@ impl Layout {
                 self.blocked.push(format!("#{} · {e}", k.id));
                 continue;
             }
-            if self.bound.get(&k) != Some(&s)
+            if (self.bound.get(&k) != Some(&s) || !ws.positions.contains_key(&k))
                 && let Some(&at) = saved.get(&s)
             {
                 ws.positions.insert(k, at);

@@ -646,7 +646,7 @@ impl Manager {
         }
         self.save_chain(draft, id, structural)
     }
-    pub(super) fn finish_capture(&mut self) {
+    pub(super) fn finish_capture(&mut self, published: u64) {
         let Some(s) = self.studio.as_mut() else {
             return;
         };
@@ -689,7 +689,7 @@ impl Manager {
             self.validate_paths(&draft, rack, false, true)?;
             self.save_chain(draft, rack, structural)
         })();
-        self.sequence += 1;
+        self.sequence = published + 1;
         self.refresh();
         let v = match result {
             Ok(text) => {

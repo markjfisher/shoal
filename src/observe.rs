@@ -24,8 +24,71 @@ type Shared = Rc<RefCell<Inventory>>;
 
 // Drop the hook before its proxy. Both stay on the dispatch thread.
 struct Binding {
+    local: u32,
     _listener: Box<dyn Listener>,
     _proxy: Box<dyn ProxyT>,
+}
+
+// Registry removal can precede the server's reply to our bind. Keep only
+// local proxy/global pairs retired on this connection, through the first
+// sync sent after removal. A subsequent allocation supersedes the pair.
+#[derive(Default)]
+struct RetiredBinds(HashMap<u32, RetiredBind>);
+
+struct RetiredBind {
+    global: u32,
+    missing: bool,
+    until: Option<i32>,
+}
+
+impl RetiredBinds {
+    fn retire(&mut self, local: u32, global: u32) {
+        self.0.insert(
+            local,
+            RetiredBind {
+                global,
+                missing: false,
+                until: None,
+            },
+        );
+    }
+    fn sync(&mut self, seq: i32) {
+        for bind in self.0.values_mut() {
+            bind.until.get_or_insert(seq);
+        }
+    }
+    fn done(&mut self, seq: i32) {
+        self.0.retain(|_, bind| bind.until != Some(seq));
+    }
+    fn consume(&mut self, local: u32, code: i32, msg: &str) -> bool {
+        if code != -2 {
+            return false;
+        }
+        if local == pw::core::PW_ID_CORE {
+            // Dropping the removed proxy also queued PW_CORE_METHOD_DESTROY
+            // (7). Accept exactly its matching failed cleanup, once.
+            let Some(id) = msg
+                .strip_prefix("unknown resource ")
+                .and_then(|s| s.strip_suffix(" op:7"))
+                .and_then(|s| s.parse::<u32>().ok())
+            else {
+                return false;
+            };
+            if self.0.get(&id).is_some_and(|b| b.missing) {
+                self.0.remove(&id);
+                return true;
+            }
+            return false;
+        }
+        if let Some(bind) = self.0.get_mut(&local)
+            && !bind.missing
+            && msg == format!("no global {}", bind.global)
+        {
+            bind.missing = true;
+            return true;
+        }
+        false
+    }
 }
 
 struct Properties<'a>(Option<&'a DictRef>);
@@ -173,6 +236,7 @@ fn bind(
                 })
                 .register();
             Ok(Binding {
+                local: proxy.upcast_ref().id(),
                 _listener: Box::new(listener),
                 _proxy: Box::new(proxy),
             })
@@ -391,12 +455,20 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     let removal = Rc::new(Cell::new(None));
     #[cfg(feature = "service")]
     let rejection = Rc::new(RefCell::new(None));
+    let retired = Rc::new(RefCell::new(RetiredBinds::default()));
+    let sync = || {
+        let seq = core.sync(0)?;
+        retired.borrow_mut().sync(seq.raw());
+        Ok::<_, pw::Error>(seq)
+    };
     let _core_listener = core
         .add_listener_local()
         .done({
             let done = done.clone();
+            let retired = retired.clone();
             move |id, seq| {
                 if id == pw::core::PW_ID_CORE {
+                    retired.borrow_mut().done(seq.raw());
                     done.set(Some(seq))
                 }
             }
@@ -407,6 +479,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let errors = errors.clone();
             #[cfg(feature = "service")]
             let (removal, rejection) = (removal.clone(), rejection.clone());
+            let retired = retired.clone();
             move |id, _seq, code, msg| {
                 // A request-local registry refusal is an edit failure. Other
                 // errors still invalidate the observation connection.
@@ -419,6 +492,9 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                 }
                 #[cfg(any(feature = "gui", feature = "service"))]
                 if crate::patch::native::error(&errors, id, msg) {
+                    return;
+                }
+                if retired.borrow_mut().consume(id, code, msg) {
                     return;
                 }
                 health.fail(format!("PipeWire error on proxy {id} ({code}): {msg}"))
@@ -438,6 +514,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let model = model.clone();
             let health = health.clone();
             let bindings = bindings.clone();
+            let retired = retired.clone();
             move |obj| {
                 if clients && obj.type_ == ObjectType::Client {
                     // Missing metadata leaves the stream temporary-only.
@@ -462,9 +539,11 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                             }
                         })
                         .register();
+                    retired.borrow_mut().0.remove(&proxy.upcast_ref().id());
                     bindings.borrow_mut().insert(
                         id,
                         Binding {
+                            local: proxy.upcast_ref().id(),
                             _listener: Box::new(listener),
                             _proxy: Box::new(proxy),
                         },
@@ -483,6 +562,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                 let token = model.borrow_mut().announce(obj.id);
                 match bind(&registry, obj, model.clone(), token) {
                     Ok(binding) => {
+                        retired.borrow_mut().0.remove(&binding.local);
                         bindings.borrow_mut().insert(obj.id, binding);
                     }
                     Err(e) => health.bind_failed(obj.type_.to_str(), obj.id, e),
@@ -490,10 +570,13 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             }
         })
         .global_remove({
+            let retired = retired.clone();
             let model = model.clone();
             move |id| {
                 model.borrow_mut().remove(id);
-                bindings.borrow_mut().remove(&id);
+                if let Some(binding) = bindings.borrow_mut().remove(&id) {
+                    retired.borrow_mut().retire(binding.local, id);
+                }
             }
         })
         .register();
@@ -505,7 +588,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     // First barrier covers registry enumeration. The second covers binds issued
     // by enumeration callbacks. New arrivals remain pending until info arrives.
     for phase in ["registry sync", "bind sync"] {
-        let seq = core.sync(0)?;
+        let seq = sync()?;
         while done.get() != Some(seq) {
             if sink.finished() {
                 return Ok(());
@@ -528,7 +611,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                 health.check(last_probe.elapsed(), "server heartbeat")?;
             }
         } else if last_probe.elapsed() >= Duration::from_millis(500) {
-            probe = Some(core.sync(0)?);
+            probe = Some(sync()?);
             last_probe = Instant::now();
         }
 
@@ -542,7 +625,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let since = Instant::now();
             loop {
                 let covered = model.borrow().bind_watermark();
-                let seq = core.sync(0)?;
+                let seq = sync()?;
                 while done.get() != Some(seq) {
                     dispatch();
                     health.check(since.elapsed(), "manager sync")?;
@@ -599,7 +682,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
         {
             // Refresh from the reducer after a server round trip. No command replay.
             last_probe = Instant::now();
-            probe = Some(core.sync(0)?);
+            probe = Some(sync()?);
             inventory.dirty = true;
         }
         #[cfg(feature = "service")]
@@ -615,6 +698,29 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
 mod tests {
     use super::*;
     use pw::properties::properties;
+
+    #[test]
+    fn expired_or_unrelated_bind_errors_stay_fatal() {
+        let mut retired = RetiredBinds::default();
+        retired.retire(240, 229);
+        retired.sync(5);
+        retired.retire(241, 230);
+        retired.sync(6);
+        assert!(!retired.consume(0, -2, "no global 229"));
+        assert!(!retired.consume(239, -2, "no global 229"));
+        assert!(!retired.consume(240, -32, "no global 229"));
+        assert!(!retired.consume(240, -2, "no global 230"));
+        assert!(!retired.consume(240, -2, "other"));
+        retired.done(5);
+        assert!(!retired.consume(240, -2, "no global 229"));
+        assert!(!retired.consume(0, -2, "unknown resource 241 op:7"));
+        assert!(retired.consume(241, -2, "no global 230"));
+        assert!(!retired.consume(0, -2, "unknown resource 240 op:7"));
+        assert!(!retired.consume(0, -2, "unknown resource 241 op:6"));
+        assert!(retired.consume(0, -2, "unknown resource 241 op:7"));
+        assert!(!retired.consume(0, -2, "unknown resource 241 op:7"));
+        assert!(!retired.consume(241, -2, "no global 230"));
+    }
 
     #[test]
     fn playback_target_and_identity_require_evidence() {

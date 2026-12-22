@@ -1,6 +1,6 @@
 """Two installed clients in a headless private compositor with isolated XDG."""
 
-import sys, os, time, runpy, subprocess as sp, json
+import sys, os, time, runpy, subprocess as sp, json, signal
 from pathlib import Path
 
 assert __debug__ and os.environ["SHOAL_INSTALLED_TEST"]
@@ -65,9 +65,11 @@ with ExitStack() as stack:
             if img.stat().st_size > 100000:
                 break
         time.sleep(0.05)
-    for p in windows:
-        p.kill()
-        p.wait(3)
+    windows[0].send_signal(signal.SIGINT)
+    windows[0].wait(3)
+    assert windows[1].poll() is None
+    windows[1].kill()
+    windows[1].wait(3)
     after = snapshot()
     assert before[:3] == after[:3] and all(a < b for a, b in zip(before[-1], after[-1]))
     cfg.write_text("corrupt")
