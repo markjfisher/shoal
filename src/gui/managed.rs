@@ -104,6 +104,7 @@ struct Update {
 }
 pub struct State {
     pub doc: Session,
+    pub volumes: std::collections::HashMap<crate::model::Token, crate::patch::volume::Level>,
     pub data: Value,
     pub racks: Option<super::racks::Racks>,
 }
@@ -145,10 +146,20 @@ impl State {
             phase,
             graph: Some(Arc::new(graph)),
         };
+        let volumes = v["volumes"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                serde_json::from_value::<crate::patch::volume::Level>(row.take()).ok()
+            })
+            .map(|level| (level.token, level))
+            .collect();
         Ok(Update {
             view,
             state: Arc::new(State {
                 doc,
+                volumes,
                 data: v,
                 racks,
             }),

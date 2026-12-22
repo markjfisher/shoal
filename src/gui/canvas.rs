@@ -193,7 +193,7 @@ pub fn draw(
                 nav.input(ui, body, graph);
             }
             lib.track(ui.ctx(), nav);
-            nav.prepare_levels(graph, body.shrink2(vec2(22., 4.)));
+            nav.prepare_levels(ui.ctx(), graph, body.shrink2(vec2(22., 4.)));
         } else {
             nav.clear_levels();
         }
@@ -661,14 +661,16 @@ impl<'a> Scene<'a> {
             nav.level_rect(card.node.key)
                 .map_or(r.right() - 100. * s, |rect| rect.left() - 3.),
         );
-        label(
-            &p.with_clip_rect(left),
-            r.min + vec2(24., 15.) * s,
-            Align2::LEFT_CENTER,
-            &self.titles[&card.node.key],
-            17. * s,
+        let at = r.min + vec2(24., 15.) * s;
+        let mut job = text::LayoutJob::simple_singleline(
+            self.titles[&card.node.key].clone(),
+            FontId::proportional(17. * s),
             TEXT,
         );
+        job.wrap = text::TextWrapping::truncate_at_width((left.right() - at.x).max(1.));
+        let title_line = p.layout_job(job);
+        let pos = Align2::LEFT_CENTER.anchor_size(at, title_line.size()).min;
+        p.with_clip_rect(left).galley(pos, title_line, TEXT);
         label(
             &p.with_clip_rect(left),
             r.min + vec2(24., 32.) * s,

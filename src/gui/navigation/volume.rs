@@ -1,6 +1,10 @@
-//! The rack fader edits the actual output strips. No additional DSP stage.
+//! System graph faders use rack output trim or the live desktop node volume.
 use super::*;
 use crate::gui::{canvas::GOLD, managed::State, racks::Worker};
+use crate::{
+    gui::patchbay::Patchbay,
+    patch::volume::{Action, Edit, Level},
+};
 use shoal::dsp::{Address, Id as RackId, Key as Parameter, Outlet, Rack, Value};
 use std::collections::HashMap;
 
@@ -56,6 +60,7 @@ struct Fader {
 pub(super) struct Volume {
     links: HashMap<RackId, bool>,
     drag: Option<Fader>,
+    native_drag: Option<(Level, f32)>,
     finishing: bool,
     ignore_until_release: bool,
     pub(super) cards: Vec<(Token, Rect)>,
@@ -235,6 +240,9 @@ impl Navigation {
     // An idle or cancelled gesture drops its preview socket, restoring the
     // saved plan even if the inspector or the entire window disappears.
     pub(in crate::gui) fn flush_volume(&mut self, ctx: &Context) {
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.volume.native_drag = None;
+        }
         self.volume.ignore_until_release &= ctx.input(|i| i.pointer.primary_down());
         if self.volume.finishing && !self.patch.status.pending {
             if let Some(a) = &mut self.patch.managed {
@@ -343,17 +351,92 @@ fn card_adjustment(response: &Response, saved: f32, current: f32) -> Option<(f32
     }
 }
 
+// A single readout must never flatten a balance or guess a channel map.
+fn native_control(ctx: &Context, l: &Level) -> bool {
+    l.adjustable
+        && (l.values.len() == 1 || (Patchbay::linked_level(ctx, l) && l.values[0] == l.values[1]))
+}
+
+fn native_db(l: &Level) -> f32 {
+    20. * l.values[0].log10()
+}
+
+// Like the Inspector, submit one guarded native edit on release. Retaining
+// the starting level lets the service reject intervening desktop changes.
+fn native_adjustment(
+    response: &Response,
+    level: &Level,
+    drag: &mut Option<(Level, f32)>,
+) -> (f32, Option<Edit>) {
+    let saved = native_db(level);
+    if response
+        .ctx
+        .input(|i| !i.focused || i.key_pressed(Key::Escape))
+    {
+        *drag = None;
+        return (saved, None);
+    }
+    let (before, percent) = if response.double_clicked() {
+        (level.clone(), 100.)
+    } else if response.drag_stopped() {
+        let Some((before, percent)) = drag.take().filter(|(l, _)| l.token == level.token) else {
+            return (saved, None);
+        };
+        (before, percent)
+    } else {
+        if response.drag_started() {
+            *drag = Some((level.clone(), level.values[0].cbrt() * 100.));
+        }
+        if let Some(delta) = response.total_drag_delta()
+            && let Some((before, percent)) = drag
+            && before.token == level.token
+        {
+            let db = native_db(before).max(-90.) + delta.x * 0.1;
+            *percent = if delta.x == 0. {
+                before.values[0].cbrt() * 100.
+            } else if db <= -90. {
+                0.
+            } else {
+                (100. * 10_f32.powf(db / 60.)).min(150.)
+            };
+            return (60. * (*percent / 100.).log10(), None);
+        }
+        return (saved, None);
+    };
+    if percent == before.values[0].cbrt() * 100. || percent > 150. {
+        return (saved, None);
+    }
+    let linked = before.stereo();
+    (
+        saved,
+        Some(Edit {
+            before,
+            action: Action::Volume {
+                index: 0,
+                linked,
+                percent,
+            },
+        }),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum CardOutput<'a> {
+    Rack(Strip),
+    Desktop(&'a Level),
+}
+
 fn card_rect(origin: Pos2, scale: f32) -> Option<Rect> {
     // Keep the title and the live status readable at normal overview zoom.
     if scale < 0.5 {
         return None;
     }
     let size = vec2(
-        (126. * scale).clamp(86., 150.),
+        (110. * scale).clamp(82., 150.),
         (28. * scale).clamp(18., 32.),
     );
     Some(Rect::from_center_size(
-        origin + vec2(204., 23.) * scale,
+        origin + vec2(286. * scale - size.x * 0.5, 23. * scale),
         size,
     ))
 }
@@ -362,7 +445,7 @@ impl Navigation {
     pub(in crate::gui) fn clear_levels(&mut self) {
         self.volume.cards.clear();
     }
-    pub(in crate::gui) fn prepare_levels(&mut self, graph: &Graph, clip: Rect) {
+    pub(in crate::gui) fn prepare_levels(&mut self, ctx: &Context, graph: &Graph, clip: Rect) {
         self.volume.cards.clear();
         let Some(state) = self.patch.rack_state() else {
             return;
@@ -377,15 +460,20 @@ impl Navigation {
             self.origin + Vec2::from(self.ws.camera.screen(self.ws.positions[&c.node.key]))
         };
         for (i, c) in ordered.iter().enumerate() {
-            let Some(w) = racks.worker(c.node.key) else {
+            if let Some(w) = racks.worker(c.node.key) {
+                let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
+                    continue;
+                };
+                let Some((_, None)) = self.volume.strips(state, w, &r.plan) else {
+                    continue;
+                };
+            } else if !state
+                .volumes
+                .get(&c.node.key)
+                .is_some_and(|l| native_control(ctx, l))
+            {
                 continue;
-            };
-            let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
-                continue;
-            };
-            let Some((_, None)) = self.volume.strips(state, w, &r.plan) else {
-                continue;
-            };
+            }
             let rect = card_rect(origin(c), scale).unwrap();
             if clip.contains_rect(rect)
                 && !ordered[i + 1..].iter().any(|other| {
@@ -416,40 +504,99 @@ impl Navigation {
         };
         for i in 0..self.volume.cards.len() {
             let (node, rect) = self.volume.cards[i];
-            let Some(w) = state.racks.as_ref().and_then(|rs| rs.worker(node)) else {
-                continue;
+            let rack = state.racks.as_ref().and_then(|rs| rs.worker(node));
+            let (output, enabled, muted, bypass) = if let Some(w) = rack {
+                let Some(def) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
+                    continue;
+                };
+                let Some((s, None)) = self.volume.strips(&state, w, &def.plan) else {
+                    continue;
+                };
+                (
+                    CardOutput::Rack(s),
+                    self.writable(s, w) && self.idle(),
+                    Some(s.muted),
+                    s.bypass,
+                )
+            } else {
+                let Some(l) = state.volumes.get(&node) else {
+                    continue;
+                };
+                (
+                    CardOutput::Desktop(l),
+                    self.patch.available()
+                        && self.idle()
+                        && state.active()
+                        && self.volume.drag.is_none(),
+                    l.mute,
+                    false,
+                )
             };
-            let Some(def) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
-                continue;
-            };
-            let Some((s, None)) = self.volume.strips(&state, w, &def.plan) else {
-                continue;
-            };
-            let enabled = self.writable(s, w) && self.idle();
             let mute = rect.with_min_x(rect.right() - rect.height() * 1.3);
-            let level = rect.with_max_x(mute.left() - 3.);
+            let level = if muted.is_some() {
+                rect.with_max_x(mute.left() - 3.)
+            } else {
+                rect
+            };
             let id = ui.scope_id().with(("rack-volume", node));
             let response = ui.interact(
                 level,
                 id,
-                if enabled && !s.bypass {
+                if enabled && !bypass {
                     Sense::click_and_drag()
                 } else {
                     Sense::hover()
                 },
             );
-            if enabled && !s.bypass {
-                if let Some((db, commit)) = card_adjustment(&response, s.db, self.volume.current(s))
-                {
-                    self.volume.set(s, db, commit);
+            let db = match output {
+                CardOutput::Rack(s) => {
+                    if enabled
+                        && !bypass
+                        && let Some((db, commit)) =
+                            card_adjustment(&response, s.db, self.volume.current(s))
+                    {
+                        self.volume.set(s, db, commit);
+                    }
+                    self.volume.current(s)
                 }
-                response
-                    .on_hover_cursor(CursorIcon::ResizeHorizontal)
-                    .on_hover_text(
-                        "Drag horizontally to adjust output trim. Double-click to reset to 0.0 dB.",
-                    );
+                CardOutput::Desktop(l) => {
+                    if enabled {
+                        let (db, edit) =
+                            native_adjustment(&response, l, &mut self.volume.native_drag);
+                        if let Some(edit) = edit {
+                            self.patch.submit_level(edit);
+                        }
+                        db
+                    } else {
+                        native_db(l)
+                    }
+                }
+            };
+            if enabled && !bypass {
+                response.on_hover_cursor(CursorIcon::ResizeHorizontal).on_hover_text(
+                    match output {
+                        CardOutput::Desktop(_) => "Drag horizontally to change desktop volume on release. Double-click to reset to 100% (0.0 dB).",
+                        CardOutput::Rack(_) => "Drag horizontally to adjust output trim. Double-click to reset to 0.0 dB.",
+                    });
             }
-            let can_mute = enabled && self.volume.drag.is_none();
+            let font = FontId::proportional((rect.height() * 0.54).clamp(10., 14.));
+            let p = ui.painter();
+            p.rect_filled(level, 4, super::super::canvas::BG);
+            p.text(
+                level.center(),
+                Align2::CENTER_CENTER,
+                if db.is_finite() {
+                    format!("{db:+.1} dB")
+                } else {
+                    "Silence".into()
+                },
+                font.clone(),
+                if db > 0. { GOLD } else { MINT },
+            );
+            let Some(muted) = muted else { continue };
+            let can_mute = enabled
+                && self.volume.drag.is_none()
+                && !matches!(output, CardOutput::Desktop(l) if !l.mutable);
             let button = ui.interact(
                 mute,
                 id.with("mute"),
@@ -460,29 +607,20 @@ impl Navigation {
                 },
             );
             if can_mute && button.clicked() {
-                self.mute(s);
+                match output {
+                    CardOutput::Rack(s) => self.mute(s),
+                    CardOutput::Desktop(l) => self.patch.submit_level(Edit {
+                        before: l.clone(),
+                        action: Action::Mute(!muted),
+                    }),
+                }
             }
-            let ink = if s.muted { Color32::LIGHT_RED } else { TEXT };
-            button.on_hover_text(if s.muted {
-                "Unmute outputs"
-            } else {
-                "Mute outputs"
-            });
-            let db = self.volume.current(s);
-            let font = FontId::proportional((rect.height() * 0.54).clamp(10., 14.));
-            let p = ui.painter();
-            p.rect_filled(level, 4, super::super::canvas::BG);
-            p.text(
-                level.center(),
-                Align2::CENTER_CENTER,
-                format!("{db:+.1} dB"),
-                font.clone(),
-                if db > 0. { GOLD } else { MINT },
-            );
+            let ink = if muted { Color32::LIGHT_RED } else { TEXT };
+            button.on_hover_text(if muted { "Unmute" } else { "Mute" });
             p.rect_filled(
                 mute,
                 4,
-                if s.muted {
+                if muted {
                     Color32::from_rgb(100, 42, 46)
                 } else {
                     Color32::from_rgb(45, 61, 78)
@@ -538,4 +676,83 @@ fn card_drag_tracks_total_motion_and_keeps_the_preview_on_release() {
     frame(230., Some(true));
     assert_eq!(frame(230., Some(false)), (0., 2));
     assert_eq!(frame(230., None), (0., 2));
+}
+
+#[test]
+fn desktop_card_respects_balance_and_commits_only_on_release_or_reset() {
+    let token = crate::model::Inventory::new(1).announce(42);
+    let mut level: Level = serde_json::from_value(serde_json::json!({
+        "token":token,"values":[0.018962,0.018962],"channels":[3,4],"scalar":false,
+        "mute":true,"adjustable":true,"mutable":true
+    }))
+    .unwrap();
+    let ctx = Context::default();
+    assert!((native_db(&level) + 34.44).abs() < 0.01);
+    assert!(native_control(&ctx, &level));
+    level.values[1] = 1.;
+    assert!(!native_control(&ctx, &level));
+    level.values[1] = level.values[0];
+    let key = Id::unique(("volume-link", token));
+    ctx.data_mut(|d| d.insert_temp(key, false));
+    assert!(!native_control(&ctx, &level));
+    ctx.data_mut(|d| d.insert_temp(key, true));
+    let mut drag = None;
+    let mut frame = |x, pressed: Option<bool>, current: &Level| {
+        let pos = pos2(x, 24.);
+        let mut events = vec![Event::PointerMoved(pos)];
+        if let Some(pressed) = pressed {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        let mut result = None;
+        let mut out = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let response = ui.interact(
+                    card_rect(Pos2::ZERO, 1.).unwrap(),
+                    ui.scope_id().with(token),
+                    Sense::click_and_drag(),
+                );
+                result = native_adjustment(&response, current, &mut drag).1;
+            },
+        );
+        out.textures_delta.clear();
+        result
+    };
+    assert!(frame(190., None, &level).is_none());
+    assert!(frame(190., Some(true), &level).is_none());
+    assert!(frame(230., None, &level).is_none());
+    let mut external = level.clone();
+    external.values.fill(0.125);
+    let edit = frame(230., Some(false), &external).unwrap();
+    assert_eq!(edit.before, level);
+    let Action::Volume {
+        index: 0,
+        linked: true,
+        percent,
+    } = edit.action
+    else {
+        panic!()
+    };
+    assert!((60. * (percent / 100.).log10() + 30.44).abs() < 0.01);
+    assert!(frame(230., Some(true), &external).is_none());
+    assert!(frame(230., Some(false), &external).is_none());
+    assert!(frame(230., Some(true), &external).is_none());
+    let reset = frame(230., Some(false), &external).unwrap();
+    assert_eq!(reset.before, external);
+    assert!(matches!(
+        reset.action,
+        Action::Volume {
+            linked: true,
+            percent: 100.,
+            ..
+        }
+    ));
 }

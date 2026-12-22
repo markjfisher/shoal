@@ -86,6 +86,22 @@ fn slider(ui: &mut Ui, l: &Level, index: usize, linked: bool) -> Option<Edit> {
 }
 
 impl Patchbay {
+    pub(in crate::gui) fn linked_level(ctx: &Context, level: &Level) -> bool {
+        level.stereo()
+            && ctx
+                .data(|d| d.get_temp(Id::unique(("volume-link", level.token))))
+                .unwrap_or(level.values[0] == level.values[1])
+    }
+
+    pub(in crate::gui) fn submit_level(&mut self, edit: Edit) {
+        if self.available()
+            && let Some(a) = &mut self.managed
+            && a.action.is_none()
+        {
+            a.action = Some(("node-volume", serde_json::to_string(&edit).unwrap(), false));
+        }
+    }
+
     pub fn node_volume(&mut self, ui: &mut Ui, token: Token) {
         let Some(state) = self.managed.as_ref().and_then(|a| a.state.as_ref()) else {
             return;
@@ -93,14 +109,7 @@ impl Patchbay {
         if !state.data["live_studio"].is_object() {
             return;
         }
-        let Some(level) = state.data["volumes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|v| v["token"]["id"] == token.id)
-            .and_then(|v| serde_json::from_value::<Level>(v.clone()).ok())
-            .filter(|l| l.token == token)
-        else {
+        let Some(level) = state.volumes.get(&token) else {
             return;
         };
         let mut edit = None;
@@ -129,10 +138,8 @@ impl Patchbay {
         ui.add_enabled_ui(self.available() && level.adjustable, |ui| {
             let mut linked = false;
             if level.stereo() {
-                let key = ui.scope_id().with(("link", token));
-                linked = ui
-                    .data(|d| d.get_temp(key))
-                    .unwrap_or(level.values[0] == level.values[1]);
+                let key = Id::unique(("volume-link", token));
+                linked = Self::linked_level(ui.ctx(), level);
                 if ui.checkbox(&mut linked, "Link FL and FR").changed() {
                     ui.data_mut(|d| d.insert_temp(key, linked));
                 }
@@ -144,16 +151,13 @@ impl Patchbay {
                 if linked && i == 1 && level.values[0] == level.values[1] {
                     break;
                 }
-                if let Some(e) = slider(ui, &level, i, linked) {
+                if let Some(e) = slider(ui, level, i, linked) {
                     edit = Some(e)
                 }
             }
         });
-        if let Some(e) = edit
-            && self.available()
-        {
-            self.managed.as_mut().unwrap().action =
-                Some(("node-volume", serde_json::to_string(&e).unwrap(), false));
+        if let Some(e) = edit {
+            self.submit_level(e);
         }
         ui.separator();
     }
