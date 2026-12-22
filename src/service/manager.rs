@@ -418,7 +418,14 @@ impl Manager {
                 self.reconnect = Instant::now() + Duration::from_millis(200);
                 self.owned.clear();
                 if let Some(j) = self.pending.take() {
-                    self.hold_unconfirmed(&j.keys);
+                    // A live service cannot reconnect to a replacement server.
+                    // Its non-lingering automatic links expire with the old
+                    // connection. Replan approved intent on the next explicit
+                    // start. Newly edited routes retain their review fence.
+                    let automatic = j.ticket.starts_with("auto-") || j.ticket.starts_with("scope-");
+                    if !automatic || !self.muted.as_ref().is_some_and(|s| s.production()) {
+                        self.hold_unconfirmed(&j.keys);
+                    }
                     for key in j.keys {
                         self.last.insert(key, "Unknown · server lost".into());
                     }

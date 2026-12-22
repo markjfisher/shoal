@@ -46,6 +46,12 @@ def exercise(f, case):
             ]
 
         marker = f.session.with_suffix(".running")
+        if selective:
+            # On disk state when an explicit edit has yet to be confirmed.
+            f.doc["routes"][1][
+                "paused"
+            ] = "Interrupted operation · review before resume"
+            f.session.write_text(json.dumps(f.doc))
         before = snapshot()
         run("start")
         if not selective:
@@ -86,7 +92,10 @@ def exercise(f, case):
             False,
             False,
         ]
-        assert [i for i, r in enumerate(s["routes"]) if r["state"] == "paused"] == [0]
+        assert [i for i, r in enumerate(s["routes"]) if r["state"] == "paused"] == [
+            0,
+            1,
+        ]
         assert snapshot() == paused
         for w in (line, master):
             f.edit("rack-restart", w["id"])
@@ -95,6 +104,8 @@ def exercise(f, case):
                 and all(x["state"] != "starting" for x in t["muted_workers"])
             )
         f.edit("resume", key)
+        f.wait(lambda t: len(t["links"]) == 40 and not t["pending"])
+        f.edit("resume", f.doc["routes"][1]["key"])
         f.wait(lambda t: len(t["links"]) == 41 and not t["pending"])
         run("emergency-stop")
         run("start")

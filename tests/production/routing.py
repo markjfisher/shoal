@@ -50,6 +50,7 @@ with ExitStack() as stack:
             for file in (f.session, f.session.with_suffix(".previous.json"))
         ]
 
+    f.session.with_suffix(".running").write_text(d["uuid"])
     before = files()
     f.launch()
     f.edit("activate")
