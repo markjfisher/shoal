@@ -235,7 +235,8 @@ impl Attachment {
         let mut msg = self
             .authority
             .message(op, arg, Some(token.clone()), release);
-        msg.edit = state.racks.is_some() || matches!(op, "unlink-external" | "patch-once");
+        msg.edit =
+            state.racks.is_some() || matches!(op, "disconnect" | "unlink-external" | "patch-once");
         let review = (msg.edit && (op.starts_with("rack-") || op == "activate")).then(|| {
             if op == "rack-map" {
                 self.authority

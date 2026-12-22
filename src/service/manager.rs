@@ -23,7 +23,7 @@ enum Outcome {
 
 struct Batch {
     interrupted: bool,
-    remaining: VecDeque<(String, patch::Leg)>,
+    remaining: VecDeque<patch::Removal>,
     lines: Vec<String>,
     removed: HashSet<Token>,
 }
@@ -835,7 +835,7 @@ impl Manager {
             } else {
                 Outcome::Complete
             };
-            self.remember(job.ticket, status.lines.join(" / "), kind);
+            self.finish_batch(job.ticket, status.lines.join(" / "), kind);
             self.dirty = true;
             return;
         }
@@ -1031,7 +1031,51 @@ impl Manager {
             if matches.next().is_some() {
                 return Err("Conflicting managed intents".into());
             }
-            remaining.push_back((self.editor.base.routes[i].key.clone(), leg));
+            remaining.push_back(patch::Removal {
+                route: Some(self.editor.base.routes[i].key.clone()),
+                leg,
+                external_serial: None,
+            });
+        }
+        self.begin_removals(remaining, ticket)
+    }
+    fn check_removal(&self, item: &patch::Removal) -> Result<()> {
+        let token = item.leg.existing.ok_or("Missing selected link")?;
+        let mut matches = self
+            .rows
+            .iter()
+            .zip(&self.editor.base.routes)
+            .filter(|(row, _)| row.member(item.leg.pair).is_some());
+        let route = if let Some((row, r)) = matches.next() {
+            let m = row.member(item.leg.pair).unwrap();
+            if matches.next().is_some() || m.links.len() != 1 || m.links[0]["token"] != json!(token)
+            {
+                return Err("Conflicting binding · review selected links".into());
+            }
+            Some(r.key.clone())
+        } else {
+            None
+        };
+        let g = self.view.graph.as_deref().ok_or("Graph unavailable")?;
+        if patch::Removal::snapshot(g, token, &self.owned, route)? != *item {
+            return Err("Selected link or saved route changed".into());
+        }
+        Ok(())
+    }
+    fn begin_removals(
+        &mut self,
+        remaining: VecDeque<patch::Removal>,
+        ticket: &str,
+    ) -> Result<String> {
+        if remaining.is_empty() {
+            return Err("Select connections first".into());
+        }
+        let mut seen = HashSet::new();
+        for item in &remaining {
+            self.check_removal(item)?;
+            if !seen.insert(item.leg.existing) {
+                return Err("Repeated link".into());
+            }
         }
         self.batch = Some(Batch {
             interrupted: false,
@@ -1047,36 +1091,49 @@ impl Manager {
     }
     fn release_next(&mut self, ticket: &str) -> Result<()> {
         let batch = self.batch.as_ref().unwrap();
-        let (key, leg) = batch.remaining.front().unwrap().clone();
-        let k = leg.existing.unwrap();
-        let i = self
-            .editor
-            .base
-            .routes
-            .iter()
-            .position(|r| r.key == key)
-            .ok_or("Intent changed")?;
-        if self.rows[i].link != Some(k) {
-            return Err("Binding changed".into());
+        let mut item = batch.remaining.front().unwrap().clone();
+        item.leg.contributors.retain(|k| !batch.removed.contains(k));
+        self.check_removal(&item)?;
+        let k = item.leg.existing.unwrap();
+        let external = item.external_serial.map(|serial| patch::External {
+            token: k,
+            serial,
+            leg: item.leg.clone(),
+        });
+        let plan = Plan {
+            legs: vec![item.leg],
+            remove: true,
+            stereo: false,
+        };
+        if let Some(key) = item.route {
+            let mut routes = self.editor.base.routes.clone();
+            let i = routes
+                .iter()
+                .position(|r| r.key == key)
+                .ok_or("Intent changed")?;
+            let forgotten = routes.remove(i);
+            self.save(routes)?;
+            self.bindings.remove(&key);
+            self.last.remove(&key);
+            // A shared rule is forgotten once. Never expand the selection to
+            // its other live streams. Their existing links stay connected.
+            for other in &mut self.batch.as_mut().unwrap().remaining {
+                if other.route.as_ref() == Some(&key) {
+                    other.route = None;
+                }
+            }
+            if external.is_none() {
+                self.dispatch(vec![key], plan, ticket.into(), Some(forgotten));
+                return Ok(());
+            }
         }
-        let plan = patch::disconnect(self.view.graph.as_ref().unwrap(), &[k], &self.owned)?;
-        let mut expected = leg;
-        expected.contributors.retain(|k| !batch.removed.contains(k));
-        if plan.legs[0] != expected {
-            return Err("Selection changed".into());
-        }
-        let mut routes = self.editor.base.routes.clone();
-        let forgotten = routes.remove(i);
-        self.save(routes)?;
-        self.bindings.remove(&key);
-        self.dispatch(vec![key], plan, ticket.into(), Some(forgotten));
-        Ok(())
+        self.once(plan, external, ticket).map(|_| ())
     }
     fn finish_batch(&mut self, ticket: String, result: String, mut kind: Outcome) {
         let Some(batch) = self.batch.as_mut() else {
             return self.remember(ticket, result, kind);
         };
-        let (_, leg) = batch.remaining.pop_front().unwrap();
+        let leg = batch.remaining.pop_front().unwrap().leg;
         let k = leg.existing.unwrap();
         batch.lines.push(format!("#{} · {result}", k.id));
         batch.removed.insert(k);
@@ -1095,10 +1152,10 @@ impl Manager {
         if !batch.remaining.is_empty() && kind == Outcome::Complete {
             kind = Outcome::Failed;
         }
-        for (_, l) in batch.remaining {
+        for l in batch.remaining {
             batch
                 .lines
-                .push(format!("#{} · unattempted", l.existing.unwrap().id))
+                .push(format!("#{} · unattempted", l.leg.existing.unwrap().id))
         }
         self.remember(ticket, batch.lines.join(" / "), kind);
     }
@@ -1265,6 +1322,7 @@ impl Manager {
                         | "manage"
                         | "patch"
                         | "patch-once"
+                        | "disconnect"
                         | "unlink-external"
                 ))
             && !matches!(
@@ -1429,8 +1487,8 @@ impl Manager {
             (_, Some(_)) if rack => {}
             ("activate" | "stop", None)
             | (
-                "layout" | "patch" | "patch-once" | "unlink-external" | "manage" | "add" | "pause"
-                | "resume" | "narrow" | "forget",
+                "layout" | "patch" | "patch-once" | "disconnect" | "unlink-external" | "manage"
+                | "add" | "pause" | "resume" | "narrow" | "forget",
                 Some(_),
             ) => {}
             _ => {
@@ -1614,6 +1672,15 @@ impl Manager {
                 return Err(e);
             }
             return Ok("Layout saved".into());
+        }
+        if msg.op == "disconnect" {
+            if !msg.edit || !msg.release || !self.active {
+                return Err("Explicit disconnect in edit mode required".into());
+            }
+            return self.begin_removals(
+                serde_json::from_str(arg).map_err(|e| e.to_string())?,
+                ticket,
+            );
         }
         if msg.op == "unlink-external" {
             if !msg.edit || !msg.release || !self.active {

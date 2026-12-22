@@ -346,3 +346,32 @@ impl External {
         }
     }
 }
+
+/// Evidence for one selected wire. None of these fields grants permission
+/// to remove a different stream with the same endpoint names.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Removal {
+    pub leg: Leg,
+    pub external_serial: Option<u64>,
+    pub route: Option<String>,
+}
+impl Removal {
+    pub fn snapshot(
+        g: &Graph,
+        key: Token,
+        owned: &HashSet<Token>,
+        route: Option<String>,
+    ) -> Result<Self, String> {
+        let (leg, external_serial) = if owned.contains(&key) {
+            (disconnect(g, &[key], owned)?.legs.remove(0), None)
+        } else {
+            let review = External::review(g, key, owned)?;
+            (review.leg, Some(review.serial))
+        };
+        Ok(Self {
+            leg,
+            external_serial,
+            route,
+        })
+    }
+}

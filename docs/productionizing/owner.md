@@ -6,7 +6,7 @@ The instructions below cover initial installation and future handovers. Obtain s
 
 ## Upgrade the existing daily installation after approval
 
-Use the [transparent recovery candidate](../reports/transparent-recovery.md) from the checkout. Keep the previous installer available. Save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
+Use the wire deletion candidate from the checkout. Retain the [transparent recovery kit](../reports/transparent-recovery.md) for rollback. Keep the previous installer available. Save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
 
 ```bash
 shoal stop
@@ -16,7 +16,7 @@ shoal status
 Confirm the service and workers exited. The installer checks its payload and selects the new version under the existing user prefix. Keep the same XDG files. Skip migration and manual recovery.
 
 ```bash
-target/daily-kit/install
+target/disconnect-kit/install
 shoal start
 shoal status
 shoal
@@ -78,6 +78,16 @@ With the transparent recovery build, use **shoal start** as usual after verifyin
 - Check **Routes** for deliberate pauses, unconfirmed edits or divergence. Resume only the paths you intend to restore. Resolve duplicate or ambiguous endpoints before retrying. No need to resume a waiting application.
 - **Racks** shows stopped and faulted workers. Inspect the affected rack and use Restart in edit mode when appropriate. Existing holds from earlier versions remain in force because they cannot reliably be distinguished from deliberate stops.
 - A corrupt or mismatched marker or holds file needs inspection against the matching session and backup. Do not delete these files to bypass validation. The optional offline `shoal recover --apply` clears only a verified interruption marker on this build. Earlier builds including the original daily installation use blanket holds with that command.
+
+## Disconnect selected wires
+
+In **Managed · edit**, click one wire and Shift-click the other, or drag a box across both. Select wires only. Press **Delete** or right-click and choose **Disconnect selected links**. For example, select the two World of Warcraft → Null Audio wires to leave the remembered Games Audio pair alone. PipeWire can attach Null again on the next launch.
+
+- Deleting an external or temporary wire without a saved match changes only the live graph. Shoal does not take ownership of external links.
+- Deleting a wire matching a saved route also forgets that channel's rule, including restoration for future matching streams. Other live wires remain connected. Use **Routes → Forget** to leave an external match connected while removing the rule.
+- For one confirmation per selection containing external wires, click the session name in the footer, then **Settings → Confirm before disconnecting external connections**. This defaults off and saves across sessions in `$XDG_CONFIG_HOME/shoal/interface.json` (normally `~/.config/shoal/interface.json`). An unreadable preference prompts for confirmation.
+- The service checks all selected identities before starting, then removes wires individually. If a wire changes or an operation fails, check the result for completed and unattempted removals. Layout undo does not restore routing.
+- **Temporary positions** identifies moved nodes whose identity is weak or ambiguous. The session panel lists their names and reasons. Other positions and views can still be saved.
 
 ## Normal operation and reversal
 

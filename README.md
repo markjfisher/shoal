@@ -153,7 +153,9 @@ Verify the window says **shoal-m0** and shows 16 links. The initial **Read only*
 
 Zoom in if the ports are too small. When several wires coincide, choose by ID and endpoints. A port’s inspector lists both external and temporary links. The footer opens pending and failure details, including rollback results. See [owner testing](docs/reports/M1-refinement.md#owner-review) for a private failure test.
 
-**Delete** works with canvas focus and temporary patching enabled. One selected owned link disconnects immediately. Multiple eligible links have one review before serial removal. A node or an external link in the set blocks the whole action. Use the right-click menu to explicitly select nodes only, connections only, removable connections only or clear the selection. Check the resulting selection before deleting. Layout undo cannot restore a removed connection.
+In the installed studio, [Delete accepts mixed wire selections](docs/productionizing/owner.md#disconnect-selected-wires) in Edit mode.
+
+In this standalone fixture, **Delete** works with canvas focus and temporary patching enabled. One selected owned link disconnects immediately. Multiple eligible links have one review before serial removal. A node or an external link in the set blocks the whole action. Use the right-click menu to explicitly select nodes only, connections only, removable connections only or clear the selection. Check the resulting selection before deleting. Layout undo cannot restore a removed connection.
 
 Click the mode button again to return to read-only. Existing temporary links stay until disconnected or Shoal exits. Reconnecting starts read-only without replay. External links remain inspectable. PipeWire determines actual signal behaviour.
 

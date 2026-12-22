@@ -19,7 +19,7 @@ pub struct Patchbay {
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,
     pub temporary: bool,
-    external_review: Option<(u64, patch::External)>,
+    external_review: Option<(u64, Vec<patch::Removal>)>,
     pub status: Status,
     #[cfg(feature = "gui-qa")]
     pub completed: Status,
@@ -245,6 +245,52 @@ impl Patchbay {
         self.notice = Some((msg, ctx.input(|i| i.time) + 3.));
         ctx.request_repaint_after(std::time::Duration::from_secs(3));
     }
+    pub fn removals(&self, g: &Graph, keys: &[Token]) -> Result<Vec<patch::Removal>, String> {
+        if keys.is_empty() {
+            return Err("Select connections first".into());
+        }
+        let state = self.managed.as_ref().and_then(|a| a.state.as_ref());
+        keys.iter()
+            .map(|&k| {
+                if !self.status.owned.contains(&k) && !state.is_some_and(|s| s.active()) {
+                    return Err("External disconnect requires active managed editing".into());
+                }
+                let route =
+                    state.and_then(|s| s.saved_index(k).map(|i| s.doc.routes[i].key.clone()));
+                patch::Removal::snapshot(g, k, &self.status.owned, route)
+            })
+            .collect()
+    }
+    pub fn disconnect(&mut self, ctx: &Context, items: Vec<patch::Removal>) {
+        if !self.available() {
+            return;
+        }
+        if self.managed.is_none() {
+            let plan = Plan {
+                legs: items.into_iter().map(|i| i.leg).collect(),
+                remove: true,
+                stereo: false,
+            };
+            if plan.legs.len() == 1 {
+                self.queue(plan)
+            } else {
+                self.review = Some((self.revision, plan))
+            }
+        } else if items.iter().any(|i| i.external_serial.is_some())
+            && crate::session::store::Interface::load()
+                .map_or(true, |p| p.confirm_external_disconnect)
+        {
+            self.external_review = Some((self.revision, items));
+        } else {
+            self.submit_removals(items);
+        }
+        ctx.request_repaint();
+    }
+    fn submit_removals(&mut self, items: Vec<patch::Removal>) {
+        if let Some(a) = &mut self.managed {
+            a.action = Some(("disconnect", serde_json::to_string(&items).unwrap(), true));
+        }
+    }
     pub fn queue(&mut self, plan: Plan) {
         self.notice = None;
         self.pending = plan
@@ -442,38 +488,40 @@ impl Patchbay {
                 self.diagnostics.clear();
                 self.details = false;
             }
-        } else if let Some((rev, external)) = self.external_review.clone() {
-            ui.heading("Disconnect external link?");
-            ui.label(&external.leg.label);
-            ui.label(format!(
-                "Link #{} · serial {}",
-                external.token.id, external.serial
-            ));
-            ui.label("This removes one live connection owned elsewhere. Its manager may recreate it. No other links or rules will be removed.");
+        } else if let Some((rev, items)) = self.external_review.clone() {
+            ui.heading(match items.len() {
+                1 => "Disconnect this link?".to_owned(),
+                n => format!("Disconnect {n} selected links?"),
+            });
+            for item in &items {
+                ui.label(format!(
+                    "{} · {}",
+                    self.ownership(item.leg.existing.unwrap()),
+                    item.leg.label
+                ));
+            }
+            ui.label("Other applications may reconnect external links.");
+            if items.iter().any(|i| i.route.is_some()) {
+                ui.label("Matching saved rules will be forgotten for future streams. Unselected wires stay connected.");
+            }
             if escape || self.clicked(ui.button("Cancel"), "cancel") {
                 self.external_review = None;
-            } else if self.clicked(ui.button("Disconnect external link"), "external_confirm") {
+            } else if self.clicked(ui.button("Disconnect selected links"), "external_confirm") {
                 self.external_review = None;
-                if self.enabled
-                    && !self.status.pending
+                let keys = items
+                    .iter()
+                    .map(|i| i.leg.existing.unwrap())
+                    .collect::<Vec<_>>();
+                if self.available()
                     && rev == v.revision
                     && matches!(v.phase, Phase::Live)
                     && v.graph
                         .as_ref()
-                        .and_then(|g| {
-                            patch::External::review(g, external.token, &self.status.owned).ok()
-                        })
-                        .as_ref()
-                        == Some(&external)
-                    && let Some(a) = &mut self.managed
+                        .is_some_and(|g| self.removals(g, &keys).as_ref() == Ok(&items))
                 {
-                    a.action = Some((
-                        "unlink-external",
-                        serde_json::to_string(&external).unwrap(),
-                        true,
-                    ));
+                    self.submit_removals(items);
                 } else {
-                    self.warn(ui.ctx(), "External link changed · nothing submitted".into());
+                    self.warn(ui.ctx(), "Selection changed · nothing submitted".into());
                 }
             }
         } else if let Some((rev, plan)) = self.review.clone() {
@@ -593,7 +641,7 @@ impl Patchbay {
                 super::copyable(ui, &route.key);
             }
             if !self.status.owned.contains(&key) {
-                ui.label("Protected match. Forgetting the route leaves this link connected.");
+                ui.label("Delete disconnects this wire and forgets the saved rule. Forget alone leaves external wires connected.");
             }
         }
         ui.label(format!(
@@ -631,9 +679,7 @@ impl Patchbay {
                 },
             );
             if !single {
-                ui.label(
-                    "Multiple items selected. Use the selection menu or select this link alone.",
-                );
+                ui.label("Select wires only and press Delete to disconnect the selection.");
                 return;
             }
             let pair = Pair(w.from, w.to);
@@ -655,8 +701,16 @@ impl Patchbay {
                 );
                 if self.clicked(r, if stereo { "remove_pair" } else { "remove" }) {
                     match plan {
-                        Ok(plan) if self.managed.is_some() && stereo => {
-                            self.review = Some((self.revision, plan))
+                        Ok(plan) if self.managed.is_some() => {
+                            let keys = plan
+                                .legs
+                                .iter()
+                                .filter_map(|l| l.existing)
+                                .collect::<Vec<_>>();
+                            match self.removals(g, &keys) {
+                                Ok(items) => self.disconnect(ui.ctx(), items),
+                                Err(e) => self.warn(ui.ctx(), e),
+                            }
                         }
                         Ok(plan) => self.queue(plan),
                         Err(reason) => self.warn(ui.ctx(), reason),
@@ -672,14 +726,16 @@ impl Patchbay {
                     .and_then(|a| a.state.as_ref())
                     .is_some_and(|s| s.active())
             {
-                let saved = self.saved_index(key).is_some();
-                if saved {
-                    ui.label("Saved match · forget intent before removing an external wire.");
-                } else if let Ok(review) = patch::External::review(g, key, &self.status.owned) {
-                    let button =
-                        ui.add_enabled(self.available(), Button::new("Disconnect external…"));
-                    if self.clicked(button, "external_remove") {
-                        self.external_review = Some((self.revision, review));
+                match self.removals(g, &[key]) {
+                    Ok(items) => {
+                        let button = ui
+                            .add_enabled(self.available(), Button::new("Disconnect external link"));
+                        if self.clicked(button, "external_remove") {
+                            self.disconnect(ui.ctx(), items);
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(e);
                     }
                 }
             }
@@ -689,7 +745,7 @@ impl Patchbay {
                 if self.saved_index(key).is_some() {
                     return;
                 }
-                ui.label("If remembered, removing this link while both endpoints remain pauses restoration.");
+                ui.label("If another application removes a remembered link, Shoal pauses restoration while both endpoints remain.");
                 if let Ok(plan) =
                     patch::plan(g, Pair(w.from, w.to), false, None, &self.status.owned)
                 {

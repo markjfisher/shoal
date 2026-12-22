@@ -17,6 +17,7 @@ mod operations;
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Session,
+    Settings,
     Views,
     Diagnostics,
     New,
@@ -125,6 +126,7 @@ pub struct Library {
     focus_field: bool,
     preview: Option<Preview>,
     remap: Option<(String, Option<Selector>, u64)>,
+    interface: store::Interface,
     message: String,
     old_size: Option<[f32; 2]>,
 }
@@ -457,6 +459,12 @@ impl Library {
         self.focus_field = true;
         self.file.clear();
         self.name.clear();
+        if page == Page::Settings {
+            match store::Interface::load() {
+                Ok(settings) => self.interface = settings,
+                Err(e) => self.message = e,
+            }
+        }
         if page == Page::Export
             && let Some(doc) = &self.active
         {
@@ -477,13 +485,13 @@ impl Library {
         self.active.as_ref().is_some_and(Document::dirty)
     }
     fn save(&mut self, nav: &Navigation) {
-        if let Some(d) = &mut self.active
-            && d.dirty()
-        {
+        if let Some(d) = &mut self.active {
             self.message.clear();
             if let Err(e) = d.save(nav) {
                 self.sessions();
                 self.message = e;
+            } else if !d.layout.blocked.is_empty() {
+                self.sessions();
             }
         }
     }
@@ -532,6 +540,8 @@ impl Library {
                     d.name,
                     if d.dirty() {
                         "Unsaved changes"
+                    } else if !d.layout.blocked.is_empty() {
+                        "Temporary positions"
                     } else {
                         "Saved"
                     }
@@ -587,6 +597,7 @@ impl Library {
         } else {
             match page {
                 Page::Session => "Sessions",
+                Page::Settings => "Settings",
                 Page::Views => "Named views",
                 Page::Diagnostics => "Session diagnostics",
                 Page::Open => "Open session",
@@ -678,6 +689,12 @@ impl Library {
                 );
             }
             ui.label("Save node positions and named views before closing?");
+            for reason in &doc.layout.blocked {
+                ui.colored_label(
+                    Color32::LIGHT_YELLOW,
+                    format!("Position is temporary · {reason}"),
+                );
+            }
             ui.label(if self.attached {
                 "Audio continues. Routing and processing changes are already saved."
             } else {
@@ -711,6 +728,27 @@ impl Library {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
             return Ok(());
         }
+        if self.page == Some(Page::Settings) {
+            ui.heading("Connections");
+            let mut confirm = self.interface.confirm_external_disconnect;
+            let checkbox = ui.add_enabled(
+                self.message.is_empty(),
+                Checkbox::new(
+                    &mut confirm,
+                    "Confirm before disconnecting external connections",
+                ),
+            );
+            if nav.patch.clicked(checkbox, "confirm_external") {
+                let next = store::Interface {
+                    confirm_external_disconnect: confirm,
+                };
+                next.save()?;
+                self.interface = next;
+            }
+            ui.label("In Edit mode, select wires and press Delete. This removes their saved rules too. Other applications may reconnect their wires.");
+            ui.label("Applies to all sessions. Changes save immediately.");
+            return Ok(());
+        }
         let Some(g) = v
             .graph
             .as_deref()
@@ -730,6 +768,9 @@ impl Library {
     fn menu(&mut self, ui: &mut Ui, nav: &mut Navigation, g: &Graph) -> Result<()> {
         let dirty = self.dirty();
         ui.horizontal_wrapped(|ui| {
+            if nav.patch.clicked(ui.button("Settings"), "settings") {
+                self.begin(Page::Settings);
+            }
             ui.label("Interface scale");
             let zoom = ui.ctx().zoom_factor();
             for (label, next) in [
@@ -750,11 +791,18 @@ impl Library {
                 format!(
                     "{}   ·   {}",
                     doc.name,
-                    if dirty { "Unsaved changes" } else { "Saved" }
+                    if dirty {
+                        "Unsaved changes"
+                    } else if !doc.layout.blocked.is_empty() {
+                        "Temporary positions"
+                    } else {
+                        "Saved"
+                    }
                 ),
             );
+            let can_save = dirty || !doc.layout.blocked.is_empty();
             ui.horizontal_wrapped(|ui| {
-                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
+                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", can_save) {
                     self.save(nav);
                 }
                 if action(ui, nav, "Discard layout changes", "discard", dirty) {
@@ -772,10 +820,10 @@ impl Library {
                 }
             });
             ui.label("Save includes positions and named views. The camera saves automatically.");
-            if !self.active.as_ref().unwrap().layout.blocked.is_empty() {
+            for reason in &self.active.as_ref().unwrap().layout.blocked {
                 ui.colored_label(
                     Color32::LIGHT_YELLOW,
-                    "Some positions cannot be saved. Review identities in Diagnostics.",
+                    format!("Position is temporary · {reason}"),
                 );
             }
         } else {

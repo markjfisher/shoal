@@ -50,7 +50,7 @@ Run `shoal_manager status` at any point to compare intent, confirmed serials and
 
 - **Managed · view** opens Routes. Activation authorizes the reviewed plan. **Enable managed edits** grants this window permission to save gestures. Click **Managed · edit** to return to viewing. Closing the GUI leaves the manager running.
 - Drag to save immediately. Stereo starts off. A compatible pair previews two cables. A pre-existing companion retains its original ownership. A duplicate gesture does nothing. Inspect a suitable external wire and use **Manage this route** to save intent explicitly. If the external link later disappears while both endpoints remain, the route pauses.
-- Select one managed wire and press Delete to remove the saved intention and live link. Multiple eligible wires have one review. Mixed or protected selections are refused in full. The selection menu can explicitly narrow them. Layout undo cannot undo routing.
+- In edit mode select one or more wires and press Delete. External, temporary and saved connections can be selected together. Deleting a saved match also forgets the rule. See [selection and confirmation](productionizing/owner.md#disconnect-selected-wires).
 - **Routes** shows the plan and current matches. Click an available endpoint to centre it. Pause retains the live link. Resume re-arms a reviewed route. Forget removes saved intent and discloses whether a live service-owned link will also be released.
 - Ctrl+S saves layout and named views separately. The service owns this session's writer lock. Session switching requires leaving the attachment. Starting with just `--gui` opens the standalone window with read-only and temporary modes.
 

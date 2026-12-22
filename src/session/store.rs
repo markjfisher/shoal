@@ -586,3 +586,37 @@ mod tests {
         }
     }
 }
+
+fn interface_path() -> Result<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            env::var_os("HOME")
+                .map(|p| PathBuf::from(p).join(".config"))
+                .filter(|p| p.is_absolute())
+        })
+        .map(|p| p.join("shoal/interface.json"))
+        .ok_or_else(|| "No absolute configuration directory".into())
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Interface {
+    pub confirm_external_disconnect: bool,
+}
+impl Interface {
+    pub fn load() -> Result<Self> {
+        let path = interface_path()?;
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            return Ok(Self::default());
+        }
+        serde_json::from_slice(&read(&path)?).map_err(|e| format!("{} · {e}", path.display()))
+    }
+    pub fn save(&self) -> Result<()> {
+        let path = interface_path()?;
+        directory(path.parent().unwrap())?;
+        let data = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        publish(&path, &data, false, false, |_| Ok(())).map_err(Into::into)
+    }
+}

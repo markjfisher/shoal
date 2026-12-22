@@ -27,6 +27,8 @@ pub struct Layout {
     bound: HashMap<Token, Selector>,
     known: Option<HashSet<Token>>,
     automatic: HashMap<Selector, Point>,
+    // Temporary positions are never persisted. Keep an origin for undo.
+    temporary: HashMap<Token, (Point, String)>,
     pub blocked: Vec<String>,
 }
 impl Layout {
@@ -36,6 +38,7 @@ impl Layout {
             bound: HashMap::new(),
             known: None,
             automatic: HashMap::new(),
+            temporary: HashMap::new(),
             blocked: vec![],
         }
     }
@@ -94,25 +97,29 @@ impl Layout {
             .collect();
         let saved = self.draft.layouts();
         let mut bound = HashMap::new();
-        self.blocked = index
-            .weak
-            .iter()
-            .filter(|(k, _)| !racks.contains_key(k))
-            .map(|(k, e)| format!("#{} · {e}", k.id))
-            .collect();
+        let mut temporary = Vec::new();
         for c in &g.cards {
             let k = c.node.key;
-            let Ok(s) = racks
+            let candidate = racks
                 .get(&k)
                 .cloned()
                 .map_or_else(|| resolve::candidate(g, c), Ok)
-            else {
-                continue;
+                .and_then(|s| index.unique(&s).map(|_| s));
+            let s = match candidate {
+                Ok(s) => s,
+                Err(e) => {
+                    temporary.push((
+                        k,
+                        format!(
+                            "{} #{} · {}",
+                            crate::workspace::friendly(g, c),
+                            k.id,
+                            e.split(" · turn Remember off").next().unwrap_or(&e)
+                        ),
+                    ));
+                    continue;
+                }
             };
-            if let Err(e) = index.unique(&s) {
-                self.blocked.push(format!("#{} · {e}", k.id));
-                continue;
-            }
             if (self.bound.get(&k) != Some(&s) || !ws.positions.contains_key(&k))
                 && let Some(&at) = saved.get(&s)
             {
@@ -122,7 +129,18 @@ impl Layout {
             bound.insert(k, s);
         }
         self.bound = bound;
+        if ws.positions.is_empty() {
+            self.temporary.clear();
+        }
         ws.sync(g, size);
+        self.temporary = temporary
+            .into_iter()
+            .map(|(k, why)| {
+                let origin = self.temporary.get(&k).map_or(ws.positions[&k], |v| v.0);
+                (k, (origin, why))
+            })
+            .collect();
+        self.track_temporary(ws);
         // An arrival without a saved position is not a user edit. Remember
         // its original placement so undo can return to that same clean state.
         self.automatic.retain(|s, _| saved.contains_key(s));
@@ -131,6 +149,15 @@ impl Layout {
                 self.automatic.insert(s.clone(), ws.positions[k]);
             }
         }
+    }
+    fn track_temporary(&mut self, ws: &Workspace) {
+        self.blocked = self
+            .temporary
+            .iter()
+            .filter(|(k, (p, _))| ws.positions.get(k).is_some_and(|now| now != p))
+            .map(|(_, (_, reason))| reason.clone())
+            .collect();
+        self.blocked.sort();
     }
     pub fn changed(&self, base: &Session) -> bool {
         if self.draft.bookmarks != base.bookmarks {
@@ -170,6 +197,7 @@ impl Layout {
     }
     /// Called only after a completed edit or explicit layout save.
     pub fn capture(&mut self, ws: &Workspace) -> Result<()> {
+        self.track_temporary(ws);
         let mut table: HashMap<_, _> = self
             .draft
             .nodes

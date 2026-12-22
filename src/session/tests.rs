@@ -267,3 +267,32 @@ fn planned_rack_does_not_hide_ambiguous_or_missing_peer() {
     let line = mix(&inv);
     assert!(line.contains("Ambiguous") && line.contains("no verified worker"));
 }
+
+#[test]
+fn only_moved_ambiguous_nodes_warn_until_undo_or_departure() {
+    let mut layout = Layout::new(example());
+    let mut inv = Inventory::new(3);
+    for id in [1, 2] {
+        insert(&mut inv, id, node("duplicate_sink"));
+    }
+    let g = graph(&inv);
+    let mut ws = Workspace::default();
+    let size = [1500., 900.];
+    layout.reconcile(&g, &mut ws, size);
+    layout.capture(&ws).unwrap();
+    assert!(layout.blocked.is_empty());
+    let k = inv.token(1);
+    let p = ws.positions[&k];
+    ws.positions.insert(k, [22., 13.]);
+    layout.capture(&ws).unwrap();
+    layout.reconcile(&g, &mut ws, size);
+    assert_eq!(layout.blocked.len(), 1);
+    assert!(layout.blocked[0].contains("#1"));
+    ws.positions.insert(k, p);
+    layout.capture(&ws).unwrap();
+    assert!(layout.blocked.is_empty());
+    ws.positions.insert(k, [22., 13.]);
+    layout.capture(&ws).unwrap();
+    layout.reconcile(&Graph::default(), &mut ws, size);
+    assert!(layout.blocked.is_empty());
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::patch::{self, Plan};
+use crate::patch;
 
 pub(super) struct Menu {
     at: Pos2,
@@ -12,9 +12,7 @@ pub(super) struct Menu {
 }
 impl Navigation {
     fn removable(&self, g: &Graph, k: Token) -> bool {
-        self.patch.available()
-            && self.patch.status.owned.contains(&k)
-            && patch::disconnect(g, &[k], &self.patch.status.owned).is_ok()
+        self.patch.available() && self.patch.removals(g, &[k]).is_ok()
     }
     pub fn counts(&self, g: &Graph) -> String {
         let set = &self.ws.selected;
@@ -25,7 +23,7 @@ impl Navigation {
             set.links().filter(|k| self.removable(g, *k)).count()
         )
     }
-    fn removal(&self, g: &Graph) -> Result<Plan, String> {
+    fn removal(&self, g: &Graph) -> Result<Vec<patch::Removal>, String> {
         if self.patch.rack_state().is_some() && !self.patch.enabled {
             return Err("View only · enable editing in Racks".into());
         }
@@ -39,13 +37,12 @@ impl Navigation {
             return Err("Select connections only · nodes cannot be removed".into());
         }
         let keys = self.ws.selected.links().collect::<Vec<_>>();
-        patch::disconnect(g, &keys, &self.patch.status.owned)
+        self.patch.removals(g, &keys)
     }
     pub(super) fn remove_selected(&mut self, ctx: &Context, g: &Graph) {
         self.patch.notice = None;
         match self.removal(g) {
-            Ok(plan) if plan.legs.len() == 1 => self.patch.queue(plan),
-            Ok(plan) => self.patch.review = Some((self.patch.revision, plan)),
+            Ok(items) => self.patch.disconnect(ctx, items),
             Err(e) => self.patch.warn(ctx, e),
         }
     }

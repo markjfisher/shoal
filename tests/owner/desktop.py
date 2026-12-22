@@ -292,6 +292,93 @@ def workflow(f, st, mode):
     def coords(name):
         return d.point(nodes["browser"], 362, 62), d.point(nodes[name], 0, 62)
 
+    def enable_confirmation():
+        d.button("sessions")
+        d.button("settings")
+        d.button("confirm_external")
+        d.button("session_close")
+        assert json.loads((f.root / "shoal/interface.json").read_text())[
+            "confirm_external_disconnect"
+        ]
+
+    if mode == "delete":
+        f.link("browser:monitor_FR", "null_sink:playback_FR")
+        f.wait(lambda t: len(t["links"]) == 43)
+        d.send("frame")
+        d.finish(d.drag(*coords("games_sink")))
+        saved = f.wait(lambda t: len(t["links"]) == 45)
+        # Separate the two paths which initially lie exactly on top of each other.
+        pt = d.point(nodes["null_sink"])
+        d.pointer("down", pt)
+        d.pointer("move", (pt[0], pt[1] - 96))
+        d.pointer("up", (pt[0], pt[1] - 96))
+        d.send("frame")
+        d.send("save")
+        d.send("frame")
+        f.wait()
+        before = f.session.read_bytes()
+
+        def select_pair():
+            for row in (62, 86):
+                a, b = d.point(nodes["browser"], 362, row), d.point(
+                    nodes["null_sink"], 0, row
+                )
+                pt = tuple((x + y) / 2 for x, y in zip(a, b))
+                if row == 62:
+                    d.click(pt)
+                else:
+                    d.pointer("add", pt)
+                    d.pointer("unadd", pt)
+            d.send("frame")
+            assert len(d.view["selected_links"]) == 2
+
+        d.send("frame")
+        select_pair()
+        d.send("delete")
+        d.finish(time.monotonic())
+        after = f.wait(lambda t: len(t["links"]) == 43)
+        assert f.session.read_bytes() == before
+        assert [r["links"] for r in saved["routes"]] == [
+            r["links"] for r in after["routes"]
+        ]
+        print("PASS external stereo Delete preserved saved Games links and document")
+        enable_confirmation()
+        for ch in ("FL", "FR"):
+            f.link("browser:monitor_" + ch, "null_sink:playback_" + ch)
+        f.wait(lambda t: len(t["links"]) == 45)
+        d.send("frame")
+        select_pair()
+        d.send("delete")
+        d.button("cancel")
+        assert len(f.links()) == 45
+        d.send("delete")
+        d.button("external_confirm")
+        d.finish(time.monotonic())
+        f.wait(lambda t: len(t["links"]) == 43)
+        assert f.session.read_bytes() == before
+        print("PASS one optional prompt for both external wires, cancel and confirm")
+        # Remove both saved paths with an unrelated external wire in one selection.
+        f.link(*default)
+        f.wait(lambda t: len(t["links"]) == 44)
+        d.send("frame")
+        for name, row in [("null_sink", 62), ("games_sink", 62), ("games_sink", 86)]:
+            a, b = d.point(nodes["browser"], 362, row), d.point(nodes[name], 0, row)
+            pt = tuple((x + y) / 2 for x, y in zip(a, b))
+            if name == "null_sink":
+                d.click(pt)
+            else:
+                d.pointer("add", pt)
+                d.pointer("unadd", pt)
+        d.send("frame")
+        assert len(d.view["selected_links"]) == 3, d.view["selected_links"]
+        d.send("delete")
+        d.button("external_confirm")
+        d.finish(time.monotonic())
+        f.wait(lambda t: len(t["links"]) == 41 and len(t["routes"]) == 39)
+        print("PASS mixed selection removed saved pair and external link")
+        d.close()
+        f.shutdown()
+        return
     if mode == "target":
         a, b = coords("desktop_sink")
         d.pointer("down", a)
@@ -354,6 +441,7 @@ def workflow(f, st, mode):
     print("temporary", d.finish(d.drag(*coords("music_sink"))), d.view["result"])
     s = f.wait(lambda s: len(s["links"]) == 45)
     assert json.loads(f.session.read_text()) == doc
+    enable_confirmation()
     d.click(tuple((a + b) / 2 for a, b in zip(*coords("null_sink"))))
     d.button("external_remove")
     d.button("cancel")

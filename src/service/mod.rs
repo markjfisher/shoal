@@ -268,6 +268,7 @@ pub fn cli(mut args: Vec<String>) -> Option<u8> {
                         | "rack-edit"
                         | "rack-stop"
                         | "stop"
+                        | "disconnect"
                         | "unlink-external"
                         | "patch"
                         | "patch-once"
