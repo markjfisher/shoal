@@ -33,6 +33,10 @@ Complete the desktop Open/Save dialogs, direct absolute paths, presentation, sho
 
 Deliver with the remaining P1 dialog work during evaluation. Verify stacking and hit testing, inspector copy, friendly editable display names with immutable IDs, ownership indicators, text scaling, toolbar and inspector consistency, and the accelerated meter/redraw workload below. Include the reported missing direction/reorder glyphs and vertical alignment in Sends and rack boundaries. Do not gate initial owner use on polish.
 
+### Open · Best-effort placement for peripheral nodes
+
+Revision 523 saved the studio layout but reported seven temporary positions (HDMI, BLE MIDI, Dummy-Driver, Freewheel-Driver, HD60 X video and audio, Midi-Bridge). Use layout-only hints such as node name, device path and description when the normal selector fails. Restore only unambiguous matches, auto-place indistinguishable nodes and never use these hints for links, permissions or rack identity. Show **Saved** once all persistable edits are saved. Keep skipped positions and reasons available in diagnostics without repeated save prompts. Verify reconnect, reordered IDs and duplicate devices alongside existing named views and undo.
+
 ## Original verification cases · M2 Slice B
 
 | Defect | Review and verification |

@@ -215,17 +215,24 @@ impl Navigation {
             .and_then(|t| t.port);
         let (state, color) = status(w);
         ui.heading(&d.name);
-        ui.collapsing("Rack and port identifiers", |ui| {
-            crate::gui::copyable(ui, w.id.to_string());
-            crate::gui::copyable(ui, format!("shoal-{}-{}", s.doc.uuid, w.id));
-            for (out, port) in session::racks::ports(&d.plan) {
-                crate::gui::copyable(
-                    ui,
-                    format!("{} · {}", if out { "Output" } else { "Input" }, port.label),
-                );
-                crate::gui::copyable(ui, port.machine_name());
-            }
-        });
+        CollapsingHeader::new("Rack and port identifiers")
+            .id_salt(("identifiers", w.id))
+            .show_unindented(ui, |ui| {
+                let ids = [
+                    ("Rack ID".into(), w.id.to_string()),
+                    ("Node name".into(), format!("shoal-{}-{}", s.doc.uuid, w.id)),
+                ];
+                let ports = session::racks::ports(&d.plan).map(|(out, p)| {
+                    let dir = if out { "Out" } else { "In" };
+                    let key = if p.label.starts_with(&format!("{dir} ")) {
+                        p.label.clone()
+                    } else {
+                        format!("{dir} · {}", p.label)
+                    };
+                    (key, p.machine_name())
+                });
+                inspector::table(ui, ids.into_iter().chain(ports), true);
+            });
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(color, state);
             ui.label(shape(d));
@@ -325,10 +332,17 @@ impl Navigation {
             let active = pin.is_some() && selected == pin;
             let ch = p.channel.as_deref().unwrap_or("");
             let dir = if out { "Out" } else { "In" };
+            let mut caption = p.label.clone();
+            if !caption.starts_with(&format!("{dir} ")) {
+                caption = format!("{dir}  ·  {caption}");
+            }
+            if !ch.is_empty() && caption.split_whitespace().last() != Some(ch) {
+                caption.push_str(&format!("  ·  {ch}"));
+            }
             let response = ui
                 .add_enabled(
                     pin.is_some(),
-                    Button::new(format!("{dir}    {}    {ch}", p.label))
+                    Button::new(caption)
                         .selected(active)
                         .min_size(vec2(ui.available_width(), 26.))
                         .wrap(),
@@ -343,65 +357,20 @@ impl Navigation {
                 });
             }
         }
-        let mut count = 0;
-        heading(
-            ui,
-            if selected.is_some() {
-                "PORT CONNECTIONS"
-            } else {
-                "CONNECTIONS"
-            },
-        );
-        for wire in &g.wires {
-            let Some(b) = live else { break };
-            let (local, other, arrow) = if wire.from.0 == b.node {
-                (wire.from, wire.to, "to")
-            } else if wire.to.0 == b.node {
-                (wire.to, wire.from, "from")
-            } else {
-                continue;
-            };
-            if selected.is_some_and(|p| p != local.1) {
-                continue;
-            }
-            count += 1;
-            let peer = g.cards.iter().find(|c| c.node.key == other.0).unwrap();
-            let name = self
-                .patch
-                .rack_name(other.0)
-                .map(str::to_owned)
-                .unwrap_or_else(|| friendly(g, peer));
-            let label = self
-                .patch
-                .rack_name(other.1)
-                .unwrap_or_else(|| port_name(peer, other.1));
-            let owner = self.patch.ownership(wire.link.key);
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(MINT, self.patch.rack_name(local.1).unwrap_or_default());
-                ui.label(format!("{arrow}  {name} / {label}"));
-            });
-            ui.horizontal_wrapped(|ui| {
-                let inspect = ui
-                    .button(format!("{owner}   #{}", wire.link.key.id))
-                    .on_hover_text("Inspect connection");
-                if self
-                    .patch
-                    .clicked(inspect, &format!("rack_link{}", wire.link.key.id))
-                {
-                    self.pick(Member::Link(wire.link.key), false);
-                }
-                if ui.button("Go to peer").clicked() {
-                    jump = Some(Target {
-                        node: other.0,
-                        port: Some(other.1),
-                    });
-                }
-            });
-        }
-        if count == 0 {
-            ui.colored_label(DIM, "No live connections");
+        if let Some(b) = live {
+            jump = self
+                .connections(
+                    ui,
+                    g,
+                    Target {
+                        node: b.node,
+                        port: selected,
+                    },
+                )
+                .or(jump);
         }
         let key = w.id.to_string();
+        let mut connected = Vec::new();
         let mut first = true;
         for (i, r) in s.doc.routes.iter().enumerate() {
             let end = if r.output.node == key {
@@ -416,20 +385,23 @@ impl Navigation {
             else {
                 continue;
             };
-            if first {
-                heading(ui, "RACK ROUTES");
-                first = false;
-            }
             let row = &s.data["routes"][i];
             let reason = row["reason"].as_str().unwrap_or_default();
             let pending = s.data["pending"]["keys"]
                 .as_array()
                 .is_some_and(|keys| keys.iter().any(|k| k == &r.key));
+            if !pending && row["state"] == "satisfied" {
+                connected.push((p.label.clone(), r.key.clone()));
+                continue;
+            }
+            if first {
+                heading(ui, "ROUTES TO REVIEW");
+                first = false;
+            }
             let (label, color) = if pending {
                 ("Pending", GOLD)
             } else {
                 match row["state"].as_str() {
-                    Some("satisfied") => ("Connected", MINT),
                     Some("paused") if reason.starts_with("Diverged") => ("Diverged", GOLD),
                     Some("paused") => ("Paused", GOLD),
                     Some("waiting") => ("Waiting", DIM),
@@ -443,7 +415,7 @@ impl Navigation {
             });
             if pending {
                 ui.colored_label(DIM, "Await manager confirmation before acting.");
-            } else if row["state"] != "satisfied" {
+            } else {
                 ui.colored_label(DIM, reason.replace(&key, &d.name))
                     .on_hover_text(reason);
                 if r.paused.is_some() {
@@ -453,15 +425,29 @@ impl Navigation {
                 }
             }
         }
+        if !connected.is_empty() {
+            connected.sort();
+            CollapsingHeader::new(format!("Connected saved routes   {}", connected.len()))
+                .id_salt(("connected", w.id))
+                .show_unindented(ui, |ui| {
+                    inspector::table(ui, connected, true);
+                });
+        }
         ui.separator();
         ui.push_id(w.id, |ui| {
-            let diagnostics = ui.collapsing("Identifiers and diagnostics", |ui| {
-                ui.label(format!(
-                    "Session  {}\nRack  {}\nManager  {}",
-                    s.doc.uuid,
-                    w.id,
-                    s.data["instance"].as_str().unwrap_or_default()
-                ));
+            let diagnostics = CollapsingHeader::new("Diagnostics").show_unindented(ui, |ui| {
+                inspector::table(
+                    ui,
+                    [
+                        ("Session".into(), s.doc.uuid.to_string()),
+                        ("Rack".into(), w.id.to_string()),
+                        (
+                            "Manager".into(),
+                            s.data["instance"].as_str().unwrap_or_default().to_owned(),
+                        ),
+                    ],
+                    true,
+                );
                 ui.label(format!("Server generation  {}", s.data["generation"]));
                 if let (Some(pid), Some(gen_id)) = (w.pid, w.generation) {
                     ui.label(format!("Worker PID {pid}   ·   Generation {gen_id}"));

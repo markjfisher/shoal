@@ -414,42 +414,43 @@ impl Navigation {
                     pressed: true,
                     repeat: false,
                     ..
-                } if !self.search && self.press.is_none() => match key {
-                    Key::Delete
-                        if self.canvas_focus
-                            && !ui.ctx().egui_wants_keyboard_input()
-                            && modifiers.is_none() =>
-                    {
-                        self.remove_selected(ui.ctx(), g)
-                    }
-                    Key::Z if modifiers.command && modifiers.shift => self.ws.redo(),
-                    Key::Z | Key::Y if modifiers.command => {
-                        if key == Key::Z {
-                            self.ws.undo()
-                        } else {
-                            self.ws.redo()
+                } if !self.search
+                    && self.press.is_none()
+                    && !ui.ctx().egui_wants_keyboard_input() =>
+                {
+                    match key {
+                        Key::Delete if self.canvas_focus && modifiers.is_none() => {
+                            self.remove_selected(ui.ctx(), g)
                         }
+                        Key::Z if modifiers.command && modifiers.shift => self.ws.redo(),
+                        Key::Z | Key::Y if modifiers.command => {
+                            if key == Key::Z {
+                                self.ws.undo()
+                            } else {
+                                self.ws.redo()
+                            }
+                        }
+                        Key::F if !modifiers.command => {
+                            self.manual_camera = false;
+                            self.fit_all(g)
+                        }
+                        Key::Home => {
+                            self.manual_camera = false;
+                            self.ws.reset(g, self.size)
+                        }
+                        Key::Num1 => {
+                            self.manual_camera = true;
+                            self.ws.zoom_center(1., self.size)
+                        }
+                        Key::Enter if self.wire().is_some() => self.frame_selection(g),
+                        Key::Enter if let Some(t) = self.ws.focus() => {
+                            let set = self.ws.selected.clone();
+                            self.focus(g, t);
+                            self.ws.selected = set;
+                        }
+                        _ => {}
                     }
-                    Key::F if !modifiers.command => {
-                        self.manual_camera = false;
-                        self.fit_all(g)
-                    }
-                    Key::Home => {
-                        self.manual_camera = false;
-                        self.ws.reset(g, self.size)
-                    }
-                    Key::Num1 => {
-                        self.manual_camera = true;
-                        self.ws.zoom_center(1., self.size)
-                    }
-                    Key::Enter if self.wire().is_some() => self.frame_selection(g),
-                    Key::Enter if let Some(t) = self.ws.focus() => {
-                        let set = self.ws.selected.clone();
-                        self.focus(g, t);
-                        self.ws.selected = set;
-                    }
-                    _ => {}
-                },
+                }
                 Event::PointerButton {
                     pos,
                     button,

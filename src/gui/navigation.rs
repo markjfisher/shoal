@@ -11,6 +11,8 @@ use crate::{
 use eframe::egui::*;
 mod definitions;
 mod gestures;
+mod inspector;
+use inspector::details;
 mod menu;
 mod racks;
 use gestures::Press;
@@ -368,64 +370,7 @@ impl Navigation {
                     ui.separator();
                     details(ui, port);
                 }
-                ui.separator();
-                ui.label(RichText::new("CONNECTIONS").color(MINT));
-                let mut count = 0;
-                for wire in &graph.wires {
-                    let (dir, end) = if target.matches(wire.from) {
-                        ("To", wire.to)
-                    } else if target.matches(wire.to) {
-                        ("From", wire.from)
-                    } else {
-                        continue;
-                    };
-                    let peer = graph.cards.iter().find(|c| c.node.key == end.0).unwrap();
-                    let Facts::Link { state, error, .. } = &wire.link.record.facts else {
-                        unreachable!()
-                    };
-                    ui.label(format!(
-                        "Link #{}    {}    #{} to #{}",
-                        wire.link.key.id,
-                        state.as_deref().unwrap_or("Unknown"),
-                        wire.from.1.id,
-                        wire.to.1.id
-                    ));
-                    ui.colored_label(DIM, self.patch.ownership(wire.link.key));
-                    if let Some(err) = error {
-                        ui.colored_label(Color32::LIGHT_RED, err);
-                    }
-                    let title = format!(
-                        "{dir} {}  #{}\n{}  #{}",
-                        self.patch
-                            .rack_name(end.0)
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| friendly(graph, peer)),
-                        end.0.id,
-                        self.patch
-                            .rack_name(end.1)
-                            .unwrap_or_else(|| port_name(peer, end.1)),
-                        end.1.id
-                    );
-                    if ui
-                        .add_sized([ui.available_width(), 38.], Button::new(title).wrap())
-                        .clicked()
-                    {
-                        jump = Some(Target {
-                            node: end.0,
-                            port: Some(end.1),
-                        });
-                    }
-                    if ui
-                        .button(format!("Inspect link #{}", wire.link.key.id))
-                        .clicked()
-                    {
-                        self.pick(Member::Link(wire.link.key), false);
-                    }
-                    count += 1;
-                }
-                if count == 0 {
-                    ui.label("Unlinked");
-                }
+                jump = self.connections(ui, graph, target).or(jump);
             });
         } else {
             ui.label("Selection unavailable");
@@ -524,69 +469,6 @@ fn port_name(card: &Card, key: Token) -> &str {
             _ => None,
         })
         .unwrap_or("Unnamed")
-}
-
-fn details(ui: &mut Ui, item: &Item) {
-    let id = item.key.id;
-    let serial = item
-        .record
-        .serial
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| "unknown".into());
-    let field = |ui: &mut Ui, key: &str, value: &Option<String>| {
-        super::copyable(ui, key);
-        super::copyable(ui, value.as_deref().unwrap_or("Unknown"));
-    };
-    match &item.record.facts {
-        Facts::Node {
-            name,
-            description,
-            class,
-            ..
-        }
-        | Facts::Device {
-            name,
-            description,
-            class,
-            ..
-        } => {
-            let node = matches!(item.record.facts, Facts::Node { .. });
-            super::copyable(
-                ui,
-                format!(
-                    "{} #{id}    ·    Serial {serial}",
-                    if node { "Node" } else { "Device" }
-                ),
-            );
-            field(ui, "Raw name", name);
-            field(ui, "Description", description);
-            field(ui, "Media class", class);
-            if let Facts::Node { state, .. } = &item.record.facts {
-                field(ui, "State", state);
-            }
-        }
-        Facts::Port {
-            name,
-            local_id,
-            direction,
-            format,
-            channel,
-            ..
-        } => {
-            super::copyable(ui, format!("{direction:?} #{id}    ·    Serial {serial}"));
-            super::copyable(
-                ui,
-                format!(
-                    "Local ID {}",
-                    local_id.map_or("Unknown".into(), |id| id.to_string())
-                ),
-            );
-            field(ui, "Port name", name);
-            field(ui, "Channel", channel);
-            field(ui, "Format", format);
-        }
-        _ => {}
-    }
 }
 
 fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec<(Target, String)> {
