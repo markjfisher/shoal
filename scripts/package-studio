@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
+if (( $# )); then
+    echo "Usage: scripts/package-studio (writes target/studio-kit)" >&2
+    exit 2
+fi
+kit=target/studio-kit
 cargo build --locked --release --features production
-kit=${1:-target/studio-kit}
 mkdir -p "$kit"
 install -m755 target/release/shoal "$kit/shoal-engine"
 install -m755 target/release/shoal-ladspa packaging/{install,shoal} "$kit/"
 install -m644 packaging/{migration.py,shoal.service} "$kit/"
 cd "$kit"
 python3 - <<'PY'
-import hashlib,json,pathlib
-pathlib.Path("manifest.json").write_text(json.dumps({name:hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in ["shoal","shoal-engine","shoal-ladspa","migration.py","shoal.service"]},indent=2))
+import hashlib, json, pathlib
+
+files = ["shoal", "shoal-engine", "shoal-ladspa", "migration.py", "shoal.service"]
+manifest = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in files}
+path = pathlib.Path("manifest.json")
+path.write_text(json.dumps(manifest, indent=2))
+print("Prepared", hashlib.sha256(path.read_bytes()).hexdigest()[:16], "at target/studio-kit/install")
 PY

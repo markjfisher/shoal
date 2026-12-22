@@ -1,5 +1,9 @@
 # UI refinement backlog
 
+## Daily use · next interaction
+
+[Add or Replace](roadmap.md#next-delivery--choose-a-destination-or-add-a-send) is the next proposed edit-toolbar choice. The owner has installed the consolidated refinements, mixed-selection Delete, optional external confirmation and footer fix. Retain the checks below for ordinary desktop observations. No new pressure campaign is planned.
+
 ## Production priorities · 22 December 2026
 
 The [owner transition](productionizing/README.md) sets delivery order. Keep the original verification cases below as regression criteria. [Desktop evidence](reports/owner-transition-baseline.md) distinguishes demonstrated fixes from unfinished work.

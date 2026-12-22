@@ -5,6 +5,10 @@
 **Purpose:** A PipeWire-first modular audio patchbay, plugin host and effects rack manager for Linux.  
 **Audience:** The project owner and Astra (implementation agent).
 
+### Daily owner use · 22 December 2026
+
+[Current roadmap and R01–R14 review](docs/roadmap.md). Installed Shoal is the owner's daily environment. Prioritise intentional application destination replacement alongside additive routing. Preserve external fan-out, explicit targets and the silent default. Public acceptance remains separate.
+
 ### Owner production transition · 22 December 2026
 
 - Bring forward M8 as one installed owner delivery ahead of M7. See the [proposed plan](docs/productionizing/README.md), [desktop evidence](docs/reports/owner-transition-baseline.md) and [UI priorities](docs/UI-backlog.md). The agreed direction supersedes preview-specific restrictions for the next candidate. Implementation details and desktop activation require separate review.
@@ -196,7 +200,7 @@ Verify the current state of candidate projects and licenses. Do not assume they 
 
 ## 5. Roadmap and milestone exit gates
 
-This is the initial sequencing proposal. Each milestone needs its own detailed acceptance document before implementation. Do not generate speculative detailed implementations for all milestones on day one. Record any suggested reordering with its rationale and obtain agreement for material scope changes.
+Follow the [current roadmap](docs/roadmap.md) for owner delivery order. The original milestone gates below remain the historical reference. Each milestone needs its own detailed acceptance document before implementation. Do not generate speculative detailed implementations for all milestones on day one. Record any suggested reordering with its rationale and obtain agreement for material scope changes.
 
 | Milestone | Outcome | Minimum acceptance evidence |
 | --- | --- | --- |

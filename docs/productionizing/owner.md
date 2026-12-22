@@ -6,7 +6,9 @@ The instructions below cover initial installation and future handovers. Obtain s
 
 ## Upgrade the existing daily installation after approval
 
-Use the wire deletion candidate from the checkout. Retain the [transparent recovery kit](../reports/transparent-recovery.md) for rollback. Keep the previous installer available. Save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
+Build from the chosen Git revision with `scripts/package-studio` in the checkout. This prepares `target/studio-kit/install` and prints its payload ID without changing the installation. Compare with `readlink -f "$HOME/.local/bin/shoal"`. If the IDs match there is no upgrade to install. Ignore older named kit directories.
+
+When ready to change versions, save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
 
 ```bash
 shoal stop
@@ -16,7 +18,7 @@ shoal status
 Confirm the service and workers exited. The installer checks its payload and selects the new version under the existing user prefix. Keep the same XDG files. Skip migration and manual recovery.
 
 ```bash
-target/disconnect-kit/install
+target/studio-kit/install
 shoal start
 shoal status
 shoal
@@ -24,9 +26,9 @@ shoal
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
-## Install once after approval
+## Historical first installation and revision 348 migration
 
-Use your regular user, with the normal XDG environment and no test variables. Keep Carla running for the baseline. Close all Shoal writers. This kit needs Python 3.11+, PipeWire, Wayland/OpenGL, Lilv and the local plugin set. No Cargo at runtime. Keep the extracted installer and original archive.
+The archived commands below describe the completed initial handover. Do not run these for upgrades. Use your regular user, with the normal XDG environment and no test variables. Keep Carla running for the baseline. Close all Shoal writers. This kit needs Python 3.11+, PipeWire, Wayland/OpenGL, Lilv and the local plugin set. No Cargo at runtime. Keep the extracted installer and original archive.
 
 ```bash
 cd ~/dev/rust/shoal
@@ -94,5 +96,5 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 - `shoal` attaches to the running session. Each window starts in view mode. Close all windows to leave audio running. Use Routes for ownership, scope and recovery. Save layout stores positions and bookmarks. The camera is local. Committed processing and routing save independently.
 - `~/.config/shoal/config.toml` selects `[session]` / `default = "studio.json"`. Relative paths containing directories resolve beside the TOML file. `[service]` / `restore_routes = false` keeps the service inactive until `shoal restore`. Status, stop and GUI follow the actual instance. `shoal status --json`, `shoal watch`, `shoal explain ROUTE` and `shoal result TOKEN` support diagnosis. Log location is `~/.local/state/shoal/logs/service.log`.
 - `shoal sessions`, `shoal new NAME`, `shoal save-as NAME`, `shoal export /absolute/file.json`, `shoal import /absolute/file.json NAME`, `shoal select NAME --apply`. Export uses saved state. Review scoped imports before adding `--apply`. Validate and dry-run with `--session NAME` first. Switching with `shoal restart --session NAME --apply` interrupts audio. Keep monitoring down and use `shoal start --session PREVIOUS` after verifying stop if the new studio fails. `shoal restart` alone retains the running selection. `--config /absolute/file.toml` changes settings for this invocation only.
-- Stop before changing installed versions. Preserve edited config, data and state together in a fresh private directory. Run the previous kit's installer to select that version or `"$kit/studio-kit/install" --uninstall` to remove this one. Neither removes user data. For a data rollback move current Shoal directories aside, restore the matched backup's config, data and state to their respective XDG shoal directories, and restore any separately archived override entries from the journal by index. Keep incompatible newer documents separate. The original preview profile remains in the backup under profile. Carla restoration does not require a Shoal downgrade.
+- Stop before changing installed versions. Preserve edited config, data and state together in a fresh private directory. For a downgrade, rebuild the desired compatible Git commit in a clean checkout and use its standard installer. To uninstall, use `target/studio-kit/install --uninstall` only after verifying its payload ID matches the installed version. Neither removes user data. For a data rollback move current Shoal directories aside, restore the matched backup's config, data and state to their respective XDG shoal directories, and restore any separately archived override entries from the journal by index. Keep incompatible newer documents separate. The original preview profile remains in the backup under profile. Carla restoration does not require a Shoal downgrade.
 - The optional user unit ships beside the installed engine. Leave it disabled. It assumes the default prefix, supervises `shoal foreground`, handles SIGTERM and has no automatic restart. Never combine supervised and direct ownership. Login startup requires a separate decision.

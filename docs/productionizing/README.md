@@ -1,6 +1,6 @@
 # M8 · Transition to an installed owner studio
 
-**Approved plan f2d6015f · 22 December 2026 · R01–R10, R12–R13.** See the [private qualification report](../reports/installed.md) and [desktop handover](owner.md). Desktop installation, migration and activation await separate approval. The original acceptance contract follows.
+**Approved plan f2d6015f · 22 December 2026 · R01–R10, R12–R13.** See the [private qualification report](../reports/installed.md) and [desktop handover](owner.md). The owner has since installed, migrated and adopted Shoal. See the [current roadmap](../roadmap.md). The original acceptance contract follows.
 
 The test of success is simple. From any directory, start the saved studio once, hear the intended audio, edit it while running, close every window and reopen it with the same processing and routes. Stop cleanly and return to Carla without reconstructing the graph by hand.
 
