@@ -17,6 +17,23 @@ pub fn playback_target(c: &Card) -> Option<&str> {
     }
 }
 
+#[cfg(feature = "service")]
+pub fn eligible_playback(r: &Route, g: &Graph, c: &Card, index: &Index) -> bool {
+    if playback_target(c).is_none() {
+        return true;
+    }
+    let Some(target) = &r.include_target else {
+        return false;
+    };
+    let Ok(peer) = index.unique(target) else {
+        return false;
+    };
+    if r.replace {
+        return patch::destination::fixed_target(g, c.node.key) == Some(peer.node.key);
+    }
+    declared(g, c).is_ok_and(|s| s.as_ref() == Some(target))
+}
+
 /// A numeric declaration may denote a node ID or a serial. Require
 /// independent evidence of the actual destination before widening a rule.
 #[cfg(feature = "service")]

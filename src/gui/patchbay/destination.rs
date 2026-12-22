@@ -46,6 +46,34 @@ fn alternatives(
 }
 
 impl Patchbay {
+    pub(super) fn move_review(
+        &self,
+        g: &Graph,
+        source: Token,
+        to: Option<Token>,
+    ) -> Result<Move, String> {
+        let doc = &self
+            .managed
+            .as_ref()
+            .and_then(|a| a.state.as_ref())
+            .ok_or("Disconnected")?
+            .doc;
+        let saved = crate::service::canvas::promoted(doc, g, source);
+        let original = current(g, source).map(|(t, _)| t);
+        if to.is_some() && to == saved.or(original) {
+            return Err("Already the primary destination".into());
+        }
+        let reset = saved.is_some() && to == original;
+        let r = Move::review(g, source, if reset { None } else { to }, &self.status.owned)?;
+        if r.direct {
+            let mut n = 0;
+            crate::service::canvas::replacement(doc, g, &r, || {
+                n += 1;
+                Ok(format!("preview-move-{n}"))
+            })?;
+        }
+        Ok(r)
+    }
     /// A wire to a send offers promotion. On the primary wire or the
     /// application itself, offer each connected destination once.
     pub(in crate::gui) fn destination_controls(
@@ -58,19 +86,33 @@ impl Patchbay {
         let Some((primary, origin)) = current(g, source) else {
             return false;
         };
-        if self.managed.is_none() {
+        let Some(state) = self.managed.as_ref().and_then(|a| a.state.as_ref()) else {
             return false;
-        }
+        };
+        let promoted = crate::service::canvas::promoted(&state.doc, g, source);
+        let original = primary;
+        let primary = promoted.unwrap_or(primary);
         let on_primary = wire == Some(primary);
         let show_primary = on_primary || wire.is_none();
         let label = name(g, primary);
         if show_primary {
             ui.colored_label(MINT, format!("Primary destination · {label}"));
-            ui.label(match origin {
-                Origin::Default => "Using the system default",
-                Origin::Application => "Selected by the application",
-                Origin::Desktop => "Managed by WirePlumber",
-            });
+            if promoted.is_some() {
+                if g.wires
+                    .iter()
+                    .any(|w| w.from.0 == source && w.to.0 == original)
+                {
+                    ui.label(format!("{} is also connected", name(g, original)));
+                } else {
+                    ui.label("Remembered for this application");
+                }
+            } else {
+                ui.label(match origin {
+                    Origin::Default => "Using the system default",
+                    Origin::Application => "Selected by the application",
+                    Origin::Desktop => "Managed by WirePlumber",
+                });
+            }
         } else {
             ui.label(format!(
                 "Additional connection · {}",
@@ -88,13 +130,21 @@ impl Patchbay {
         if !self.available() {
             return on_primary;
         }
+        if promoted.is_some() {
+            self.destination_button(
+                ui,
+                format!("Restore {} as primary", name(g, original)),
+                self.move_review(g, source, None),
+            );
+            return on_primary;
+        }
         let connected = g
             .wires
             .iter()
             .filter(|w| w.from.0 == source)
             .map(|w| w.to.0);
         for sink in alternatives(primary, wire, connected) {
-            let review = Move::review(g, source, Some(sink), &self.status.owned);
+            let review = self.move_review(g, source, Some(sink));
             if show_primary && review.is_err() {
                 continue;
             }
@@ -109,7 +159,7 @@ impl Patchbay {
             self.destination_button(
                 ui,
                 "Use system default".into(),
-                Move::review(g, source, None, &self.status.owned),
+                self.move_review(g, source, None),
             );
         }
         on_primary
@@ -132,7 +182,9 @@ impl Patchbay {
     pub(super) fn destination_dialog(&mut self, ui: &mut Ui, g: &Graph, r: &Move, escape: bool) {
         let sink = name(g, r.sink);
         let app = name(g, r.source);
-        let (title, action) = if r.reset {
+        let (title, action) = if r.direct && r.reset {
+            (format!("Restore {sink} for {app}?"), "Restore primary")
+        } else if r.reset {
             (
                 format!("Use the system default for {app}?"),
                 "Use system default",
@@ -144,7 +196,9 @@ impl Patchbay {
             )
         };
         ui.heading(title);
-        if r.reset {
+        if r.direct && r.reset {
+            ui.label(format!("Use {sink} again and keep the added output connected. Future streams will play through both."));
+        } else if r.reset {
             ui.label(format!(
                 "{app} will follow the system default, currently {sink}. This clears the remembered destination."
             ));
@@ -187,10 +241,17 @@ impl Patchbay {
                 "WirePlumber will manage the connection to {sink}. Shoal will stop adding a separate copy."
             ));
         }
-        ui.label(scope_text(&r.scope));
-        ui.small("This changes playback now. If an application chooses its own output on launch, that choice takes priority.");
+        if r.direct {
+            if !r.reset {
+                let old = name(g, r.members[0].previous);
+                ui.label(format!("When {app} opens on {old}, connect to {sink} first, then disconnect {old}. Other chosen outputs stay connected."));
+            }
+        } else {
+            ui.label(scope_text(&r.scope));
+            ui.small("This changes playback now. If an application chooses its own output on launch, that choice takes priority.");
+        }
         ui.collapsing("Advanced details", |ui| {
-            copyable(ui, &r.scope);
+            if !r.direct { copyable(ui, &r.scope); }
             if !r.release.is_empty() {
                 ui.label(format!(
                     "Shoal will release {} wires and remove their saved Add rules after confirming the move.",

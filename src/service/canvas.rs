@@ -174,7 +174,7 @@ fn prepare(
                 return Err("Use a reviewed playback connection".into());
             }
             index.unique(sel)?;
-            next.schema = 6;
+            next.schema = next.schema.max(6);
         }
         // Widen the existing default rule in place semantically. Keep
         // its key so old bindings and divergence evidence still apply.
@@ -192,6 +192,7 @@ fn prepare(
             key()?
         };
         next.routes.push(Route {
+            replace: false,
             include_target,
             key: route_key,
             input,
@@ -201,6 +202,90 @@ fn prepare(
     }
     if !plan.legs.iter().any(|l| l.existing.is_some() == claim) {
         return Err("No new route".into());
+    }
+    next.validate()?;
+    Ok(next)
+}
+
+// A direct replacement belongs to the existing application selector, never
+// the broader desktop key. The original sink is part of the saved scope.
+pub fn promoted(s: &Session, g: &Graph, source: Token) -> Option<Token> {
+    let original = patch::destination::fixed_target(g, source)?;
+    let selector = |token| candidate(g, g.cards.iter().find(|c| c.node.key == token)?).ok();
+    let app = selector(source)?;
+    let target = selector(original)?;
+    let route = s.routes.iter().find(|r| {
+        r.replace
+            && r.include_target.as_ref() == Some(&target)
+            && plan::application_selector(s, r) == Some(&app)
+    })?;
+    let dst = &s.nodes.iter().find(|n| n.key == route.input.node)?.selector;
+    Some(Index::new(g).unique(dst).ok()?.node.key)
+}
+
+pub fn replacement(
+    s: &Session,
+    g: &Graph,
+    m: &patch::destination::Move,
+    mut key: impl FnMut() -> Result<String>,
+) -> Result<Session> {
+    let index = Index::new(g);
+    let mut next = s.clone();
+    let member = &m.members[0];
+    let src = patch::endpoint(g, member.plan.legs[0].pair.0, true)?.0;
+    let app = candidate(g, src)?;
+    let target = session::resolve::declared(g, src)?.ok_or("No application output")?;
+    if index.unique(&target)?.node.key != member.previous
+        || !matches!(app, session::Selector::Application { .. })
+    {
+        return Err("The application output changed".into());
+    }
+    let mut found = false;
+    for (r, old) in next.routes.iter_mut().zip(&s.routes) {
+        if old.replace
+            && old.include_target.as_ref() == Some(&target)
+            && plan::application_selector(s, old) == Some(&app)
+        {
+            if !m.reset {
+                return Err(
+                    "Restore the original output before choosing another primary destination"
+                        .into(),
+                );
+            }
+            r.replace = false;
+            found = true;
+        }
+    }
+    if m.reset {
+        if !found {
+            return Err("No saved replacement".into());
+        }
+        return Ok(next);
+    }
+    next.schema = 7;
+    for leg in &member.plan.legs {
+        let output = endpoint(&mut next, g, &index, leg.pair.0, true, &mut key)?;
+        let input = endpoint(&mut next, g, &index, leg.pair.1, false, &mut key)?;
+        if let Some(r) = next
+            .routes
+            .iter_mut()
+            .find(|r| r.output == output && r.input == input)
+        {
+            if r.paused.is_some() || r.include_target.as_ref().is_some_and(|t| t != &target) {
+                return Err("Review the existing saved connection first".into());
+            }
+            r.include_target = Some(target.clone());
+            r.replace = true;
+        } else {
+            next.routes.push(Route {
+                output,
+                input,
+                key: key()?,
+                include_target: Some(target.clone()),
+                replace: true,
+                paused: None,
+            });
+        }
     }
     next.validate()?;
     Ok(next)

@@ -121,14 +121,7 @@ pub fn indexed(
         let streams: Vec<_> = all
             .iter()
             .copied()
-            .filter(|c| {
-                session::resolve::playback_target(c).is_none()
-                    || r.include_target.as_ref().is_some_and(|target| {
-                        index.unique(target).is_ok()
-                            && session::resolve::declared(g, c)
-                                .is_ok_and(|s| s.as_ref() == Some(target))
-                    })
-            })
+            .filter(|c| session::resolve::eligible_playback(r, g, c, index))
             .collect();
         let count = streams.len().max(1);
         counts.push(count);

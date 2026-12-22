@@ -128,6 +128,8 @@ pub struct Endpoint {
 pub struct Route {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_target: Option<Selector>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replace: bool,
     pub key: String,
     pub output: Endpoint,
     pub input: Endpoint,
@@ -177,7 +179,7 @@ impl Session {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             (self.schema, &self.racks, &self.chains),
-            (1, None, None) | (2, Some(_), None) | (3..=6, Some(_), Some(_))
+            (1, None, None) | (2, Some(_), None) | (3..=7, Some(_), Some(_))
         ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
@@ -224,10 +226,35 @@ impl Session {
                 coordinates(p)?
             }
         }
+        let mut replacements = HashMap::new();
         let mut pairs = HashSet::new();
         let mut keys = HashSet::new();
         for r in &self.routes {
             text(&r.key)?;
+            if r.replace {
+                let destination = self
+                    .nodes
+                    .iter()
+                    .find(|n| n.key == r.input.node)
+                    .map(|n| &n.selector);
+                let sink = matches!(destination, Some(Selector::Virtual { class, .. }) if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual"));
+                if self.schema < 7
+                    || !sink
+                    || r.include_target.is_none()
+                    || destination == r.include_target.as_ref()
+                {
+                    return Err(
+                        "Replacement requires schema 7 and two different playback sinks".into(),
+                    );
+                }
+                let scope = (&r.output.node, &r.include_target);
+                if replacements
+                    .insert(scope, &r.input.node)
+                    .is_some_and(|d| d != &r.input.node)
+                {
+                    return Err("Conflicting primary destinations for one application".into());
+                }
+            }
             if let Some(target) = &r.include_target {
                 target.validate()?;
                 let sink = matches!(target,Selector::Virtual{class,..} if matches!(class.as_str(),"Audio/Sink"|"Audio/Sink/Virtual"));

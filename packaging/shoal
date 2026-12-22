@@ -124,7 +124,7 @@ def validate(p):
             print(
                 "Remembered playback",
                 r["key"],
-                "includes",
+                "replaces" if r.get("replace") else "includes",
                 target,
                 "to",
                 r["input"]["node"],

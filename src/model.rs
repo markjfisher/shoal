@@ -195,6 +195,7 @@ impl Inventory {
     pub fn remove(&mut self, id: u32) {
         #[cfg(feature = "service")]
         {
+            self.policy.link_clients.remove(&id);
             self.policy.streams.remove(&id);
             self.policy.targets.remove(&id);
         }

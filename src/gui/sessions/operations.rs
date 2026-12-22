@@ -284,7 +284,12 @@ impl Library {
                     ui.colored_label(
                         Color32::LIGHT_YELLOW,
                         format!(
-                            "Also connects streams targeting {} to {}",
+                            "{} {} with {}",
+                            if r.replace {
+                                "Replaces"
+                            } else {
+                                "Also connects"
+                            },
                             serde_json::to_string(target).unwrap(),
                             r.input.node
                         ),

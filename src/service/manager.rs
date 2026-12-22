@@ -23,6 +23,7 @@ enum Outcome {
 }
 
 struct Batch {
+    destination: Option<Plan>,
     interrupted: bool,
     remaining: VecDeque<patch::Removal>,
     lines: Vec<String>,
@@ -59,6 +60,7 @@ struct Manager {
     reconnect: Instant,
     pending: Option<Job>,
     moving: Option<destination::Handoff>,
+    replaced: HashSet<Token>,
     owned: HashSet<Token>,
     bindings: HashMap<String, Vec<Bound>>,
     last: HashMap<String, String>,
@@ -172,6 +174,7 @@ pub fn run(
         reconnect: Instant::now(),
         pending: None,
         moving: None,
+        replaced: HashSet::new(),
         owned: HashSet::new(),
         bindings: HashMap::new(),
         last: HashMap::new(),
@@ -675,6 +678,8 @@ impl Manager {
             && let Ok(plan) = patch::plan(&g, pair, false, None, &self.owned)
         {
             self.dispatch(vec![key], plan, format!("auto-{}", self.expect()), None);
+        } else if self.pending.is_none() {
+            self.replace_ready(&g);
         }
     }
     fn dispatch(&mut self, keys: Vec<String>, plan: Plan, ticket: String, removed: Option<Route>) {
@@ -1088,6 +1093,7 @@ impl Manager {
             }
         }
         self.batch = Some(Batch {
+            destination: None,
             interrupted: false,
             remaining,
             lines: vec![],
@@ -1101,6 +1107,15 @@ impl Manager {
     }
     fn release_next(&mut self, ticket: &str) -> Result<()> {
         let batch = self.batch.as_ref().unwrap();
+        if let Some(p) = &batch.destination {
+            let g = self.view.graph.as_ref().ok_or("Graph unavailable")?;
+            let (stream, old) = (p.legs[0].pair.0.0, batch.remaining[0].leg.pair.1.0);
+            if patch::destination::fixed_target(g, stream) != Some(old)
+                || !patch::destination::connected(g, p)
+            {
+                return Err("Playback changed during replacement".into());
+            }
+        }
         let mut item = batch.remaining.front().unwrap().clone();
         item.leg.contributors.retain(|k| !batch.removed.contains(k));
         self.check_removal(&item)?;
@@ -1216,7 +1231,27 @@ impl Manager {
                 {
                     code = 1;
                 }
-                row.report(r, self.last.get(&r.key))
+                let mut report = row.report(r, self.last.get(&r.key));
+                // The send can be satisfied before the old pair is released.
+                // Preserve planner bindings, but report the observable outcome.
+                if r.replace
+                    && row.state == "satisfied"
+                    && let Some(g) = self.view.graph.as_ref()
+                    && row.attached().any(|b| {
+                        let src = b.pair.0.0;
+                        patch::destination::fixed_target(g, src).is_some_and(|old| {
+                            g.wires.iter().any(|w| w.from.0 == src && w.to.0 == old)
+                        })
+                    })
+                {
+                    report["state"] = json!("waiting");
+                    report["reason"] = json!("Original output still connected");
+                    report["next"] = json!("Check the application outputs");
+                    if code == 0 {
+                        code = 1;
+                    }
+                }
+                report
             } else {
                 json!({"intent":r,"state":"unknown","reason":"No snapshot","next":"Reconnect"})
             };
@@ -1874,6 +1909,7 @@ impl Manager {
             "narrow" => {
                 if !self.active
                     || routes[i].paused.is_some()
+                    || routes[i].replace
                     || routes[i].include_target.take().is_none()
                 {
                     return Err("Review an active scoped route first".into());

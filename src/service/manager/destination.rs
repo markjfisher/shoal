@@ -20,6 +20,45 @@ impl Manager {
         if Move::review(g, review.source, to, &self.owned)? != review {
             return Err("Playback targets changed · review again".into());
         }
+        if review.direct {
+            let next = canvas::replacement(&self.editor.base, g, &review, session::uuid)?;
+            let plan = &review.members[0].plan;
+            if !review.reset {
+                let rows = self.planned(&next, g);
+                for leg in &plan.legs {
+                    if !rows.iter().zip(&next.routes).any(|(row, r)| {
+                        r.replace
+                            && row
+                                .member(leg.pair)
+                                .is_some_and(|m| matches!(m.state, "ready" | "satisfied"))
+                    }) {
+                        return Err("Cannot establish all playback channels".into());
+                    }
+                }
+                for k in &review.members[0].primary_links {
+                    self.check_removal(&patch::Removal::snapshot(g, *k, &self.owned, None)?)?;
+                }
+            }
+            self.preflight(&next)?;
+            if let Err(e) = self.editor.stage(&next) {
+                self.fault = Some(e.clone());
+                self.active = false;
+                return Err(e);
+            }
+            self.dirty = true;
+            self.replaced.remove(&review.source);
+            if review.reset {
+                if plan.legs.iter().any(|l| l.existing.is_none()) {
+                    return self.once(plan.clone(), None, ticket);
+                }
+                return Ok("Original output restored".into());
+            }
+            self.refresh();
+            if patch::destination::connected(self.view.graph.as_ref().unwrap(), plan) {
+                return self.release_original(&review, ticket);
+            }
+            return Ok("Primary destination saved · waiting for all channels".into());
+        }
         let removal = if review.release.is_empty() {
             None
         } else {
@@ -211,5 +250,80 @@ impl Manager {
             return;
         }
         self.dirty = true;
+    }
+}
+
+impl Manager {
+    fn release_original(&mut self, review: &Move, ticket: &str) -> Result<String> {
+        let g = self.view.graph.as_ref().unwrap();
+        let m = &review.members[0];
+        if !patch::destination::connected(g, &m.plan) {
+            return Err("Waiting for playback".into());
+        }
+        let items = m
+            .primary_links
+            .iter()
+            .map(|k| patch::Removal::snapshot(g, *k, &self.owned, None))
+            .collect::<Result<VecDeque<_>>>()?;
+        // Mark before dispatch. A later reconnect on this incarnation wins.
+        self.replaced.insert(review.source);
+        self.begin_removals(items, ticket)?;
+        self.batch.as_mut().unwrap().destination = Some(m.plan.clone());
+        Ok("Primary destination connected · releasing original output".into())
+    }
+
+    pub(super) fn replace_ready(&mut self, g: &Graph) {
+        self.replaced
+            .retain(|k| g.cards.iter().any(|c| c.node.key == *k));
+        if let Some(review) = self.ready_move(g) {
+            let ticket = format!("replace-{}", self.expect());
+            if let Err(e) = self.release_original(&review, &ticket) {
+                self.remember(ticket, e, Outcome::Failed)
+            }
+        }
+    }
+    pub(super) fn ready_move(&self, g: &Graph) -> Option<Move> {
+        for (r, row) in self.editor.base.routes.iter().zip(&self.rows) {
+            if !r.replace || r.paused.is_some() {
+                continue;
+            }
+            for binding in row.attached() {
+                let Pair((src, _), (sink, _)) = binding.pair;
+                if self.replaced.contains(&src)
+                    || canvas::promoted(&self.editor.base, g, src) != Some(sink)
+                {
+                    continue;
+                }
+                let Ok(review) = Move::review(g, src, Some(sink), &self.owned) else {
+                    continue;
+                };
+                let m = &review.members[0];
+                // A user can promote again after restoring the original pair.
+                // Automatic removal never includes a user-created send.
+                if m.primary_links.iter().any(|k| self.owned.contains(k)) {
+                    continue;
+                }
+                if !m.plan.legs.iter().all(|l| {
+                    self.rows
+                        .iter()
+                        .zip(&self.editor.base.routes)
+                        .any(|(row, other)| {
+                            other.replace
+                                && other.paused.is_none()
+                                && other.include_target == r.include_target
+                                && row
+                                    .attached()
+                                    .any(|b| b.pair == l.pair && Some(b.link) == l.existing)
+                        })
+                }) {
+                    continue;
+                }
+                if !patch::destination::connected(g, &m.plan) {
+                    continue;
+                }
+                return Some(review);
+            }
+        }
+        None
     }
 }

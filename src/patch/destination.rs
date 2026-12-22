@@ -1,4 +1,4 @@
-//! WirePlumber owns the primary preference. Only a reviewed gesture may write
+//! Only a reviewed gesture may write desktop preferences through
 //! metadata. In particular a later desktop move must never trigger a replay.
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,7 @@ pub struct Stream {
     pub object: Option<String>,
     pub legacy: Option<String>,
     pub blocked: bool,
+    pub fixed: bool,
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Target {
@@ -19,6 +20,8 @@ pub struct Target {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Policy {
     pub metadata: Option<u32>,
+    pub manager: Option<u32>,
+    pub link_clients: BTreeMap<u32, u32>,
     pub default_sink: Option<String>,
     pub streams: BTreeMap<u32, Stream>,
     pub targets: BTreeMap<u32, Target>,
@@ -64,6 +67,7 @@ pub struct Move {
     pub source: Token,
     pub sink: Token,
     pub reset: bool,
+    pub direct: bool,
     pub scope: String,
     pub value: String,
     pub members: Vec<Member>,
@@ -76,7 +80,7 @@ pub struct Member {
     pub previous: Token,
     pub plan: Plan,
     pub keep: Vec<Token>,
-    primary_links: Vec<Token>,
+    pub primary_links: Vec<Token>,
     declaration: Stream,
     target: Target,
 }
@@ -134,7 +138,7 @@ fn primary(g: &Graph, d: &Stream, t: &Target) -> Result<Token, String> {
     )
 }
 
-fn mapping(g: &Graph, src: &Card, dst: &Card) -> Result<Plan, String> {
+pub(crate) fn mapping(g: &Graph, src: &Card, dst: &Card) -> Result<Plan, String> {
     let stereo = match (src.outputs.len(), dst.inputs.len()) {
         (2, 2) => true,
         (1, 1)
@@ -170,11 +174,13 @@ pub fn selected(g: &Graph, stream: Token) -> Option<Token> {
     primary(g, d, t).ok()
 }
 
-/// When a policy override has moved the original peer, keep the already
-/// approved declaration identifiable without confusing IDs and serials.
+/// After a move, fixed streams and desktop overrides still identify the
+/// declared output by a typed name, serial or node ID without a live wire.
 pub fn overridden_declaration(g: &Graph, stream: Token) -> Option<Token> {
     let d = g.policy.streams.get(&stream.id)?;
-    g.policy.targets.get(&stream.id)?;
+    if !d.fixed {
+        g.policy.targets.get(&stream.id)?;
+    }
     primary(g, d, &Target::default()).ok()
 }
 
@@ -222,6 +228,9 @@ impl Move {
         let metadata = policy
             .metadata
             .ok_or("Writable desktop policy metadata unavailable")?;
+        if let Some(d) = policy.streams.get(&source.id).filter(|d| d.fixed) {
+            return Self::fixed(g, source, to, d, metadata, owned);
+        }
         let scope = policy
             .streams
             .get(&source.id)
@@ -328,6 +337,7 @@ impl Move {
             return Err("Stream retired".into());
         }
         Ok(Self {
+            direct: false,
             metadata,
             source,
             sink,
@@ -396,6 +406,98 @@ impl Member {
                 };
                 l.pair.matches(w) && (s == "active" || s == "paused")
             })
+        })
+    }
+}
+
+// A fixed stream keeps its original declaration even after the primary
+// links disappear. Only the policy client's original channels are eligible.
+pub fn fixed_target(g: &Graph, source: Token) -> Option<Token> {
+    let d = g.policy.streams.get(&source.id)?;
+    if !d.fixed
+        || g.policy.targets.contains_key(&source.id)
+        || d.object
+            .as_ref()
+            .or(d.legacy.as_ref())
+            .is_none_or(|v| v == "-1")
+    {
+        return None;
+    }
+    primary(g, d, &Target::default()).ok()
+}
+pub fn connected(g: &Graph, p: &Plan) -> bool {
+    p.legs.iter().all(|l| {
+        let mut wires = g.wires.iter().filter(|w| l.pair.matches(w));
+        let Some(w) = wires.next() else { return false };
+        Some(w.link.key) == l.existing && wires.next().is_none()
+            && matches!(&w.link.record.facts, Facts::Link { state: Some(s), error: None, .. } if s == "active" || s == "paused")
+    })
+}
+impl Move {
+    fn fixed(
+        g: &Graph,
+        source: Token,
+        to: Option<Token>,
+        d: &Stream,
+        metadata: u32,
+        owned: &HashSet<Token>,
+    ) -> Result<Self, String> {
+        let previous =
+            fixed_target(g, source).ok_or("Cannot identify the original output for this stream")?;
+        let card = |t| {
+            g.cards
+                .iter()
+                .find(|c| c.node.key == t)
+                .ok_or("Playback changed")
+        };
+        let src = card(source)?;
+        let sink = to.unwrap_or(previous);
+        if to == Some(previous) {
+            return Err("Already the application output".into());
+        }
+        let plan = mapping(g, src, card(sink)?)?;
+        let old = mapping(g, src, card(previous)?)?;
+        let mut primary_links = vec![];
+        let mut keep = vec![];
+        for w in g.wires.iter().filter(|w| w.from.0 == source) {
+            let k = w.link.key;
+            if w.to.0 == previous && to.is_some() {
+                let policy_link = g.policy.manager.is_some()
+                    && g.policy.manager == g.policy.link_clients.get(&k.id).copied();
+                if (!policy_link && !owned.contains(&k))
+                    || !old.legs.iter().any(|l| l.existing == Some(k))
+                {
+                    return Err("Another connection shares the original output".into());
+                }
+                Removal::snapshot(g, k, owned, None)?;
+                primary_links.push(k);
+            } else if w.to.0 != sink {
+                keep.push(k)
+            } else if !plan.legs.iter().any(|l| l.existing == Some(k)) {
+                return Err("Check duplicate or crossed channels first".into());
+            }
+        }
+        if to.is_some() && !connected(g, &old) {
+            return Err("Waiting for the original playback channels".into());
+        }
+        Ok(Self {
+            source,
+            sink,
+            reset: to.is_none(),
+            direct: true,
+            metadata,
+            scope: String::new(),
+            value: String::new(),
+            release: vec![],
+            members: vec![Member {
+                stream: source,
+                previous,
+                plan,
+                keep,
+                primary_links,
+                declaration: d.clone(),
+                target: Target::default(),
+            }],
         })
     }
 }

@@ -11,6 +11,9 @@ fn native_destination() {
     let name = "studio";
     let path = home.join("studio.json");
     let mut doc = Session::decode(include_bytes!("../../../tests/m2/sessions/v1.json")).unwrap();
+    doc.schema = 6;
+    doc.racks = Some(vec![]);
+    doc.chains = Some(vec![]);
     doc.routes.truncate(1);
     doc.routes[0].output.port = "output_FL".into();
     let mut right = doc.routes[0].clone();
@@ -50,6 +53,7 @@ fn native_destination() {
         reconnect: Instant::now(),
         pending: None,
         moving: None,
+        replaced: HashSet::new(),
         owned: HashSet::new(),
         bindings: HashMap::new(),
         last: HashMap::new(),
@@ -203,4 +207,145 @@ fn native_destination() {
     assert_eq!(m.writes, before);
     app.kill().unwrap();
     app.wait().unwrap();
+    wait(&mut m, |m| {
+        m.view.graph.as_ref().unwrap().policy.streams.is_empty()
+    });
+    let fixed = || {
+        std::process::Command::new("pw-cat")
+            .args([
+                "-p","--raw","--channels=2","--target=null_sink",
+                "--properties={ node.dont-reconnect = true application.id = org.shoal.fixture media.name = app0 }","-"
+            ])
+            .stdin(std::fs::File::open("/dev/zero").unwrap())
+            .spawn().unwrap()
+    };
+    let mut player = fixed();
+    wait(&mut m, |m| m.view.graph.as_ref().unwrap().wires.len() == 2);
+    let g = m.view.graph.as_ref().unwrap();
+    let src = g.wires[0].from.0;
+    let old = g.wires[0].to.0;
+    let r = Move::review(g, src, Some(games), &m.owned).unwrap();
+    assert!(r.direct);
+    let mut saved = canvas::replacement(&m.editor.base, g, &r, session::uuid).unwrap();
+    let target = saved.routes[1].include_target.clone();
+    saved.routes[0].include_target = target;
+    for r in &mut saved.routes {
+        r.replace = false
+    }
+    saved.schema = 6;
+    m.editor.stage(&saved).unwrap();
+    m.dirty = true;
+    wait(&mut m, |m| m.pending.is_none() && m.owned.len() == 3);
+    let g = m.view.graph.as_ref().unwrap();
+    let r = Move::review(g, src, Some(games), &m.owned).unwrap();
+    let keep = m.owned.clone();
+    m.destination(&serde_json::to_string(&r).unwrap(), "promote")
+        .unwrap();
+    wait(&mut m, |m| {
+        m.pending.is_none() && m.view.graph.as_ref().unwrap().wires.len() == 3
+    });
+    assert_eq!(m.owned, keep);
+    assert_eq!(m.editor.base.routes.len(), 3);
+    let rev = m.editor.base.revision;
+    player.kill().unwrap();
+    player.wait().unwrap();
+    wait(&mut m, |m| {
+        m.view.graph.as_ref().unwrap().policy.streams.is_empty()
+    });
+    assert_eq!(
+        Session::decode(&m.editor.base.encode().unwrap()).unwrap(),
+        m.editor.base
+    );
+    let mut player = fixed();
+    wait(&mut m, |m| {
+        m.pending.is_none() && m.owned.len() == 3 && m.view.graph.as_ref().unwrap().wires.len() == 3
+    });
+    let g = m.view.graph.as_ref().unwrap();
+    assert_eq!(g.wires.iter().filter(|w| w.to.0 == games).count(), 2);
+    assert!(!g.wires.iter().any(|w| w.to.0 == old));
+    assert_eq!(m.editor.base.revision, rev);
+    let new = g.wires[0].from.0;
+    assert_ne!(src, new);
+    let r = Move::review(g, new, None, &m.owned).unwrap();
+    m.destination(&serde_json::to_string(&r).unwrap(), "restore")
+        .unwrap();
+    wait(&mut m, |m| {
+        m.pending.is_none() && m.view.graph.as_ref().unwrap().wires.len() == 5
+    });
+    assert!(m.editor.base.routes.iter().all(|r| !r.replace));
+    player.kill().unwrap();
+    player.wait().unwrap();
+
+    wait(&mut m, |m| {
+        m.view.graph.as_ref().unwrap().policy.streams.is_empty()
+    });
+    let mut fresh = m.editor.base.clone();
+    fresh.routes.truncate(1);
+    m.editor.stage(&fresh).unwrap();
+    let mut player = fixed();
+    wait(&mut m, |m| {
+        m.pending.is_none() && m.owned.len() == 1 && m.view.graph.as_ref().unwrap().wires.len() == 3
+    });
+    let g = m.view.graph.as_ref().unwrap();
+    let src = g.wires[0].from.0;
+    let r = Move::review(g, src, Some(games), &m.owned).unwrap();
+    assert!(r.members[0].plan.legs.iter().all(|l| l.existing.is_none()));
+    let original = Move::review(g, src, None, &m.owned)
+        .unwrap()
+        .members
+        .remove(0)
+        .plan;
+    m.destination(&serde_json::to_string(&r).unwrap(), "drag")
+        .unwrap();
+    wait(&mut m, |m| {
+        let g = m.view.graph.as_ref().unwrap();
+        let remaining = g.wires.iter().filter(|w| w.to.0 == old).count();
+        if remaining < 2 || m.pending.as_ref().is_some_and(|j| j.remove) {
+            let plan = patch::destination::mapping(
+                g,
+                g.cards.iter().find(|c| c.node.key == src).unwrap(),
+                g.cards.iter().find(|c| c.node.key == games).unwrap(),
+            )
+            .unwrap();
+            assert!(patch::destination::connected(g, &plan));
+        }
+        remaining == 0 && m.pending.is_none()
+    });
+    let before = m.writes;
+    for leg in &original.legs {
+        assert!(
+            std::process::Command::new("pw-link")
+                .args([leg.pair.0.1.id.to_string(), leg.pair.1.1.id.to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    wait(&mut m, |m| m.view.graph.as_ref().unwrap().wires.len() == 5);
+    #[cfg(feature = "gui")]
+    {
+        let mut returned =
+            canvas::decode(canvas::projection(m.view.graph.as_ref().unwrap())).unwrap();
+        for w in returned.wires.iter().filter(|w| w.to.0 == old) {
+            returned
+                .policy
+                .link_clients
+                .insert(w.link.key.id, returned.policy.manager.unwrap());
+        }
+        assert!(m.ready_move(&returned).is_none());
+        assert!(m.replaced.remove(&src));
+        assert!(m.ready_move(&returned).is_some());
+        // Omaview declares the original node ID rather than a sink name.
+        let d = returned.policy.streams.get_mut(&src.id).unwrap();
+        d.object = None;
+        d.legacy = Some(old.id.to_string());
+        assert!(m.ready_move(&returned).is_some());
+        returned
+            .policy
+            .property(src.id, Some("target.node"), Some(&games.id.to_string()));
+        assert!(m.ready_move(&returned).is_none());
+    }
+    assert_eq!(m.writes, before);
+    player.kill().unwrap();
+    player.wait().unwrap();
 }

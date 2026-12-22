@@ -13,7 +13,8 @@ use eframe::egui::*;
 
 mod destination;
 
-const REMEMBER: &str = "WirePlumber may save a move. Enable Remember for Replace or use Add once.";
+const REMEMBER: &str =
+    "Enable Remember to replace the primary destination, or use Add for a temporary connection.";
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
@@ -264,11 +265,7 @@ impl Patchbay {
             if self.temporary {
                 return Err(REMEMBER.into());
             }
-            if patch::destination::current(g, pair.0.0).is_some_and(|(sink, _)| sink == pair.1.0) {
-                return Err("Already the primary destination".into());
-            }
-            let r =
-                patch::destination::Move::review(g, pair.0.0, Some(pair.1.0), &self.status.owned)?;
+            let r = self.move_review(g, pair.0.0, Some(pair.1.0))?;
             let m = r
                 .members
                 .into_iter()
@@ -357,7 +354,7 @@ impl Patchbay {
             self.warn(ctx, REMEMBER.into());
             return;
         }
-        match patch::destination::Move::review(g, source, to, &self.status.owned) {
+        match self.move_review(g, source, to) {
             Err(e) => self.warn(ctx, e),
             Ok(r) => self.destination = Some((self.revision, r)),
         }

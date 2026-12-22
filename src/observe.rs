@@ -222,6 +222,8 @@ fn playback(p: &Properties<'_>) -> crate::patch::destination::Stream {
         scope: key.map(|key| format!("Output/Audio:{key}")),
         object: p.string("target.object"),
         legacy: p.string("node.target"),
+        fixed: p.flag("node.dont-reconnect") == Some(true)
+            && p.flag("node.exclusive") != Some(true),
         blocked: ["node.dont-move", "node.dont-reconnect", "node.exclusive"]
             .into_iter()
             .any(|k| p.flag(k) == Some(true))
@@ -252,6 +254,12 @@ fn bind(
 ) -> Result<Binding, pw::Error> {
     let permissions = obj.permissions.bits();
     let id = token.id;
+    #[cfg(feature = "service")]
+    if obj.type_ == ObjectType::Link
+        && let Some(client) = Properties(obj.props).number("client.id")
+    {
+        model.borrow_mut().policy.link_clients.insert(id, client);
+    }
     // Info events carry complete property dictionaries when properties change.
     // State-only notifications must retain the previous dictionary and vice versa.
     macro_rules! listen {
@@ -603,6 +611,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                     let id = obj.id;
                     let model = model.clone();
                     model.borrow_mut().policy.metadata = Some(id);
+                    model.borrow_mut().policy.manager = Properties(obj.props).number("client.id");
                     model.borrow_mut().dirty = true;
                     let listener = proxy
                         .add_listener_local()
@@ -684,6 +693,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                     drop(_listener);
                     let mut inv = model.borrow_mut();
                     inv.policy.metadata = None;
+                    inv.policy.manager = None;
                     inv.policy.default_sink = None;
                     inv.policy.targets.clear();
                     inv.dirty = true;

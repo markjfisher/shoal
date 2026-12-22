@@ -730,12 +730,7 @@ impl Navigation {
                     {
                         let streams = index.streams(selector);
                         let eligible = |c: &crate::graph::Card| {
-                            crate::session::resolve::playback_target(c).is_none()
-                                || first.include_target.as_ref().is_some_and(|t| {
-                                    index.unique(t).is_ok()
-                                        && crate::session::resolve::declared(g, c)
-                                            .is_ok_and(|s| s.as_ref() == Some(t))
-                                })
+                            crate::session::resolve::eligible_playback(first, g, c, &index)
                         };
                         let count = streams.iter().filter(|c| eligible(c)).count();
                         ui.push_id(&first.key, |ui| {
@@ -847,7 +842,11 @@ impl Navigation {
                         if let Some(crate::session::Selector::Virtual { name, .. }) =
                             &r.include_target
                         {
-                            ui.label(format!("Default playback + streams targeting {name}"));
+                            if r.replace {
+                                ui.label(format!("Replace {name} for matching playback"));
+                            } else {
+                                ui.label(format!("Default playback + streams targeting {name}"));
+                            }
                         }
                         if let Some(line) = row["last"].as_str() {
                             ui.push_id(&r.key, |ui| {
@@ -898,6 +897,7 @@ impl Navigation {
                                         action = Some((op, r.key.clone(), false))
                                     }
                                     if r.include_target.is_some()
+                                        && !r.replace
                                         && !paused
                                         && ui
                                             .add_enabled(
