@@ -103,7 +103,7 @@ pub fn draw(
         24.,
         TEXT,
     );
-    if rect.width() >= 1080. {
+    if rect.width() >= if nav.patch.enabled { 1450. } else { 1080. } {
         label(
             &p,
             pos2(rect.left() + 148., y),
@@ -177,11 +177,6 @@ pub fn draw(
         let body = if live { nav.area(body) } else { body };
         nav.sync(graph, view.revision, body, live);
         if live {
-            let clip = if graph.devices.is_empty() {
-                body
-            } else {
-                body.with_max_y(body.bottom() - 55.)
-            };
             if lib.blocks_input(ui)
                 || nav.patch.managed.as_ref().is_some_and(|a| a.open)
                     && ui
@@ -194,10 +189,8 @@ pub fn draw(
                 nav.cancel_press();
                 nav.hover = None;
                 nav.patch.hovered = None;
-            } else {
-                if !nav.definition_input(ui, clip) {
-                    nav.input(ui, clip, graph);
-                }
+            } else if !nav.definition_input(ui, body) {
+                nav.input(ui, body, graph);
             }
             lib.track(ui.ctx(), nav);
         }
@@ -331,8 +324,7 @@ impl<'a> Scene<'a> {
             }
             y += 24.;
         }
-        let mut area = body.shrink2(vec2(34., 20.));
-        self.devices(ui, graph, &mut area);
+        let area = body.shrink2(vec2(34., 20.));
         if graph.cards.is_empty() {
             label(
                 &p,
@@ -443,58 +435,6 @@ impl<'a> Scene<'a> {
                 let d = vec2(1., sign) * radius * 0.56;
                 p.line_segment([point - d, point + d], Stroke::new(2., RED));
             }
-        }
-    }
-
-    fn devices(&mut self, ui: &mut Ui, graph: &'a Graph, area: &mut Rect) {
-        let p = ui.painter();
-        if !graph.devices.is_empty() {
-            let width = area.width() / graph.devices.len() as f32;
-            for (i, d) in graph.devices.iter().enumerate() {
-                self.items.push(d);
-                let Facts::Device {
-                    name,
-                    description,
-                    class,
-                    ..
-                } = &d.record.facts
-                else {
-                    unreachable!()
-                };
-                let r = Rect::from_min_size(
-                    area.left_bottom() + vec2(i as f32 * width, -32.),
-                    vec2((width - 6.).max(1.), 32.),
-                );
-                let assigned=graph.cards.iter().filter(|c| {
-                    matches!(c.node.record.facts, Facts::Node{device:Some(n),..} if n==d.key.id)
-                }).count();
-                let title = description
-                    .as_ref()
-                    .or(name.as_ref())
-                    .map_or("Unknown", String::as_str);
-                let caption = if assigned == 0 {
-                    "unattached".into()
-                } else {
-                    format!("{assigned} attached")
-                };
-                let text = format!("Device #{}    ·    {title}    ·    {caption}", d.key.id);
-                p.rect_filled(r, 6, PANEL);
-                label(
-                    &p.with_clip_rect(r),
-                    r.left_center() + vec2(10., 0.),
-                    Align2::LEFT_CENTER,
-                    &text,
-                    14.,
-                    DIM,
-                );
-                ui.interact(r, Id::unique(d.key), Sense::hover())
-                    .on_hover_text(format!(
-                        "{text}\n{}   ·   {}",
-                        name.as_deref().unwrap_or("Unknown"),
-                        class.as_deref().unwrap_or("Unknown class")
-                    ));
-            }
-            area.max.y -= 46.;
         }
     }
 
@@ -918,6 +858,109 @@ mod tests {
 
     fn project(inv: &Inventory) -> Graph {
         Graph::project(inv, inv.snapshot().unwrap())
+    }
+
+    #[test]
+    fn device_panel_locates_one_node_without_reserving_canvas_height() {
+        let mut inv = Inventory::new(1);
+        let title = "AD104 High Definition Audio Controller Digital Stereo (HDMI)";
+        for id in [63, 64] {
+            add(
+                &mut inv,
+                id,
+                Facts::Device {
+                    hardware: None,
+                    name: Some(format!("hw-{id}")),
+                    description: Some(title.into()),
+                    class: Some("Audio/Device".into()),
+                },
+            );
+        }
+        let mut output = node();
+        if let Facts::Node { device, class, .. } = &mut output {
+            *device = Some(64);
+            *class = Some("Audio/Sink".into());
+        }
+        add(&mut inv, 83, output);
+        let graph = project(&inv);
+        for (width, edit) in [(700., false), (1280., true), (2560., true)] {
+            let ctx = Context::default();
+            ctx.style_mut_of(Theme::Dark, |s| s.animation_time = 0.);
+            let mut nav = Navigation::default();
+            nav.patch.enabled = edit;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.));
+            let top = screen.with_max_y(60.);
+            let body = screen.with_min_y(60.).with_max_y(858.);
+            let mut frame = |events| {
+                let mut output = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        nav.sync(&graph, 1, nav.area(body), true);
+                        nav.toolbar(ui, top, &graph);
+                        nav.panel(ui, body, &graph);
+                        nav.sync(&graph, 1, nav.area(body), true);
+                        nav.input(ui, nav.area(body), &graph);
+                        assert_eq!(nav.size[1], body.height() - 76.);
+                    },
+                );
+                output.textures_delta.clear();
+                output
+                    .shapes
+                    .into_iter()
+                    .filter_map(|s| {
+                        let Shape::Text(t) = s.shape else { return None };
+                        let rect = t.galley.rect.translate(t.pos.to_vec2());
+                        if t.galley.text() == title || t.galley.text() == "Devices · 2" {
+                            assert!(
+                                s.clip_rect.expand(1.).contains_rect(rect),
+                                "{width} {rect:?} {:?}",
+                                s.clip_rect
+                            );
+                        }
+                        Some((t.galley.text().to_owned(), rect.center()))
+                    })
+                    .collect::<HashMap<_, _>>()
+            };
+            let labels = frame(vec![]);
+            assert!(!labels.contains_key(title));
+            let click = |pos, pressed| {
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            };
+            let pos = labels["Devices · 2"];
+            frame(click(pos, true));
+            frame(click(pos, false));
+            let labels = frame(vec![]);
+            assert!(labels.contains_key("1 node") && labels.contains_key("0 nodes"));
+            let pos = labels["Hide devices without nodes"];
+            frame(click(pos, true));
+            frame(click(pos, false));
+            let labels = frame(vec![]);
+            assert!(labels.contains_key("1 node") && !labels.contains_key("0 nodes"));
+            let pos = labels["Device, node, type or ID"];
+            frame(click(pos, true));
+            frame(click(pos, false));
+            frame(vec![Event::Text("#83".into())]);
+            let labels = frame(vec![]);
+            assert!(labels.contains_key("1 of 2 devices") && labels.contains_key("Locate"));
+            let pos = labels["Locate"];
+            frame(click(pos, true));
+            frame(click(pos, false));
+            assert!(frame(vec![]).contains_key("Inspector"));
+            assert_eq!(nav.ws.focus(), Some(Target::node(graph.cards[0].node.key)));
+            assert_eq!(nav.patch.enabled, edit);
+        }
     }
 
     #[test]

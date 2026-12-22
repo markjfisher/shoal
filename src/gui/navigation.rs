@@ -10,6 +10,9 @@ use crate::{
 };
 use eframe::egui::*;
 mod definitions;
+mod devices;
+#[cfg(feature = "gui-qa")]
+pub(super) use devices::inventory_items;
 mod gestures;
 mod inspector;
 use inspector::details;
@@ -34,6 +37,7 @@ pub struct Navigation {
     pub search: bool,
     pub open_views: bool,
     pub(super) inspector: bool,
+    devices: devices::Devices,
     pub rack_list: bool,
     pub rack_detail: Option<shoal::dsp::Id>,
     pub(super) viewport: Vec2,
@@ -61,6 +65,7 @@ impl Navigation {
         self.patch.enabled = false;
         self.patch.stereo = false;
         self.defs = Default::default();
+        self.devices = Default::default();
         if restore {
             self.revision = None;
         } else {
@@ -78,10 +83,7 @@ impl Navigation {
     }
     pub fn sync(&mut self, graph: &Graph, revision: u64, body: Rect, live: bool) {
         self.origin = body.min + vec2(34., 56.);
-        self.size = [
-            (body.width() - 68.).max(1.),
-            (body.height() - 76. - if graph.devices.is_empty() { 0. } else { 46. }).max(1.),
-        ];
+        self.size = [(body.width() - 68.).max(1.), (body.height() - 76.).max(1.)];
         if !live {
             self.cancel_press();
             self.menu = None;
@@ -100,7 +102,12 @@ impl Navigation {
     }
 
     pub fn area(&self, body: Rect) -> Rect {
-        if self.search || self.inspector || self.rack_list || self.rack_detail.is_some() {
+        if self.devices.open
+            || self.search
+            || self.inspector
+            || self.rack_list
+            || self.rack_detail.is_some()
+        {
             let width = if self.patch.rack_state().is_some() {
                 398.
             } else {
@@ -118,6 +125,7 @@ impl Navigation {
         }
     }
     fn clear(&mut self) {
+        self.devices.open = false;
         self.rack_detail = None;
         self.rack_list = false;
         self.ws.selected = Selection::default();
@@ -126,23 +134,36 @@ impl Navigation {
     }
     pub fn toolbar(&mut self, ui: &mut Ui, top: Rect, graph: &Graph) {
         let wide = top.width() >= if self.patch.enabled { 1450. } else { 1080. };
-        let bar = top.shrink2(vec2(if wide { 275. } else { 122. }, 12.));
-        let mut controls = ui.new_child(
-            UiBuilder::new()
-                .max_rect(bar)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        controls.spacing_mut().button_padding = vec2(10., 6.);
+        let bar = top
+            .shrink2(vec2(0., 8.))
+            .with_min_x(top.left() + if wide { 275. } else { 122. })
+            .with_max_x(top.right() - 284.);
+        let mut toolbar = ui.new_child(UiBuilder::new().max_rect(bar));
+        toolbar.set_clip_rect(bar);
+        ScrollArea::horizontal()
+            .id_salt("graph_controls")
+            .show(&mut toolbar, |ui| {
+                ui.horizontal_centered(|controls| {
+                    controls.spacing_mut().button_padding = vec2(if wide { 10. } else { 6. }, 6.);
+                    self.graph_controls(controls, graph, wide, top.width());
+                });
+            });
+    }
+    fn graph_controls(&mut self, controls: &mut Ui, graph: &Graph, wide: bool, width: f32) {
         let search = controls
             .selectable_label(self.search, "Search")
             .on_hover_text("Search nodes and ports   Ctrl+F");
         let open = self.press.is_none()
             && self.menu.is_none()
             && !self.patch.busy()
-            && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
+            && controls.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F));
         if search.clicked() || open {
             self.search = open || !self.search;
             self.focus_search = self.search;
+            self.devices.open = false;
+        }
+        if !wide {
+            self.devices_button(controls, graph);
         }
         if controls
             .button("Fit all")
@@ -187,11 +208,14 @@ impl Navigation {
             self.ws.zoom_center(1., self.size)
         }
         if self.patch.enabled {
-            self.patch.stereo_control(&mut controls);
+            self.patch.stereo_control(controls);
         }
-        self.racks_button(&mut controls);
-        self.routes_button(&mut controls);
-        if top.width() > if self.patch.enabled { 1740. } else { 1480. } {
+        if wide {
+            self.devices_button(controls, graph);
+        }
+        self.racks_button(controls);
+        self.routes_button(controls);
+        if width > if self.patch.enabled { 1850. } else { 1590. } {
             let n = graph.cards.len();
             let p: usize = graph
                 .cards
@@ -236,6 +260,9 @@ impl Navigation {
                 .and_then(|t| state.racks.as_ref()?.worker(t.node))
                 .map(|w| w.id);
         }
+        if self.inspector || self.rack_detail.is_some() || self.rack_list || self.search {
+            self.devices.open = false;
+        }
         let edge = self.area(body).right();
         if edge >= body.right() {
             return;
@@ -253,7 +280,9 @@ impl Navigation {
         let ui = &mut panel;
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.heading(if self.search {
+            ui.heading(if self.devices.open {
+                "Devices"
+            } else if self.search {
                 "Search"
             } else if self.rack_list || self.rack_detail.is_some() {
                 "Racks"
@@ -265,7 +294,9 @@ impl Navigation {
             });
         });
         if close {
-            if self.search {
+            if self.devices.open {
+                self.devices.open = false;
+            } else if self.search {
                 self.search = false;
             } else {
                 self.inspector = false;
@@ -276,7 +307,12 @@ impl Navigation {
         }
         ui.separator();
         let mut jump = None;
-        if self.search {
+        if self.devices.open {
+            jump = self.devices.show(ui, graph);
+            if jump.is_some() {
+                self.devices.open = false;
+            }
+        } else if self.search {
             let response = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .hint_text("Name, description, port or ID")

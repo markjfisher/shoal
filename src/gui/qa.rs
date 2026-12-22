@@ -11,9 +11,15 @@ pub fn painted(ui: &Ui, view: &View, items: &[&Item], drawn: &[[u32; 5]]) {
     if std::env::var_os("SHOAL_QA").is_none() {
         return;
     }
+    // Topology coverage includes the on-demand inventory, even with its panel closed.
+    let devices = view
+        .graph
+        .as_deref()
+        .into_iter()
+        .flat_map(super::navigation::inventory_items);
     let data = serde_json::json!({
         "phase":view.phase,"revision":view.revision,"generation":view.generation,
-        "drawn":drawn,"items":items.iter().map(|i|&i.record).collect::<Vec<_>>(),
+        "drawn":drawn,"items":items.iter().copied().chain(devices).map(|i|&i.record).collect::<Vec<_>>(),
     });
     ui.painter().add(egui::PaintCallback {
         rect: ui.max_rect(),

@@ -359,7 +359,7 @@ impl Navigation {
             }
             self.ws.select(t, toggle && t.port.is_none());
             if !toggle || t.port.is_some() {
-                let opening = !self.inspector && !self.search;
+                let opening = !self.inspector && !self.search && !self.devices.open;
                 self.inspector = true;
                 self.search = false;
                 // At the right edge the inspector itself would cover the
@@ -402,6 +402,8 @@ impl Navigation {
                 } => {
                     if self.press.is_some() {
                         self.cancel_press();
+                    } else if self.devices.open {
+                        self.devices.open = false;
                     } else if self.search {
                         self.search = false;
                     } else {
