@@ -11,6 +11,8 @@ use crate::{
 };
 use eframe::egui::*;
 
+mod destination;
+
 const REMEMBER: &str = "WirePlumber may save a move. Enable Remember for Replace or use Add once.";
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
@@ -234,7 +236,9 @@ impl Patchbay {
                 .on_hover_text("Keep the current destination and add a send");
             ui.add_enabled_ui(remember, |ui| {
                 ui.selectable_value(&mut self.replace, true, "Replace")
-                    .on_hover_text("Move the whole playback stream and keep other sends");
+                    .on_hover_text(
+                        "Make the destination primary for all channels and keep other sends",
+                    );
             })
             .response
             .on_disabled_hover_text(REMEMBER);
@@ -259,6 +263,9 @@ impl Patchbay {
         if self.replace {
             if self.temporary {
                 return Err(REMEMBER.into());
+            }
+            if patch::destination::current(g, pair.0.0).is_some_and(|(sink, _)| sink == pair.1.0) {
+                return Err("Already the primary destination".into());
             }
             let r =
                 patch::destination::Move::review(g, pair.0.0, Some(pair.1.0), &self.status.owned)?;
@@ -371,7 +378,7 @@ impl Patchbay {
         {
             let n = plan.legs.iter().filter(|l| l.existing.is_none()).count();
             let title = if self.replace {
-                "Replace whole stream · keep other sends"
+                "Make primary · keep other sends"
             } else if self.temporary {
                 "Connect once"
             } else if n == 1 {
@@ -557,55 +564,7 @@ impl Patchbay {
         } else if let Some((_, r)) = self.destination.clone()
             && let Some(g) = v.graph.as_deref()
         {
-            let name = |id| {
-                g.cards
-                    .iter()
-                    .find(|c| c.node.key == id)
-                    .map(|c| crate::workspace::friendly(g, c))
-                    .unwrap_or_default()
-            };
-            let action = if r.reset {
-                "Return to default"
-            } else {
-                "Replace"
-            };
-            ui.heading(format!("{action} · {}", name(r.sink)));
-            for m in &r.members {
-                ui.label(format!(
-                    "{} #{} · {} → {}",
-                    name(m.stream),
-                    m.stream.id,
-                    name(m.previous),
-                    name(r.sink)
-                ));
-                for l in &m.plan.legs {
-                    super::copyable(ui, &l.label);
-                }
-            }
-            if !r.release.is_empty() {
-                ui.label(format!(
-                    "Hand off {} Shoal wires at this sink and remove their saved Add rules. Keep other sends.",
-                    r.release.len()
-                ));
-            }
-            ui.separator();
-            ui.label("Shared WirePlumber preference");
-            super::copyable(ui, &r.scope);
-            ui.label(if r.reset {
-                "Clear the desktop preference for this identity, including future launches outside Shoal. Move the selected stream to the current default."
-            }else{
-                "WirePlumber can remember this sink for every default stream sharing this key, even in other applications and sessions. This overrides the selected stream’s current target now. New streams declaring a target keep their choice."
-            });
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() || escape {
-                    self.destination = None;
-                } else if ui.button(format!("{action} for this scope")).clicked()
-                    && let Some(a) = &mut self.managed
-                {
-                    self.destination = None;
-                    a.action = Some(("destination", serde_json::to_string(&r).unwrap(), true));
-                }
-            });
+            self.destination_dialog(ui, g, &r, escape);
         } else if let Some((rev, items)) = self.external_review.clone() {
             ui.heading(match items.len() {
                 1 => "Disconnect this link?".to_owned(),
@@ -751,7 +710,10 @@ impl Patchbay {
             return;
         };
         ui.heading(format!("Link #{}", key.id));
-        ui.colored_label(MINT, self.ownership(key));
+        let primary = single && self.destination_controls(ui, g, w.from.0, Some(w.to.0));
+        if !primary {
+            ui.colored_label(MINT, self.ownership(key));
+        }
         if let Some(i) = self.saved_index(key)
             && let Some(s) = self.managed.as_ref().and_then(|a| a.state.as_ref())
         {
@@ -784,24 +746,6 @@ impl Patchbay {
         } else {
             ui.label(format!("Output   {}", patch::describe(g, w.from, true)));
             ui.label(format!("Input   {}", patch::describe(g, w.to, false)));
-        }
-        if self.enabled
-            && single
-            && g.policy.streams.contains_key(&w.from.0.id)
-            && self.managed.is_some()
-        {
-            if self.temporary {
-                ui.label(REMEMBER);
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Replace with this sink").clicked() {
-                        self.review_destination(ui.ctx(), g, w.from.0, Some(w.to.0))
-                    }
-                    if ui.button("Return to default").clicked() {
-                        self.review_destination(ui.ctx(), g, w.from.0, None)
-                    }
-                });
-            }
         }
         if self.status.owned.contains(&key) {
             ui.colored_label(
@@ -864,8 +808,14 @@ impl Patchbay {
             {
                 match self.removals(g, &[key]) {
                     Ok(items) => {
-                        let button = ui
-                            .add_enabled(self.available(), Button::new("Disconnect external link"));
+                        let button = ui.add_enabled(
+                            self.available(),
+                            Button::new(if primary && self.saved_index(key).is_none() {
+                                "Disconnect this wire for now"
+                            } else {
+                                "Disconnect external link"
+                            }),
+                        );
                         if self.clicked(button, "external_remove") {
                             self.disconnect(ui.ctx(), items);
                         }
@@ -874,6 +824,10 @@ impl Patchbay {
                         ui.label(e);
                     }
                 }
+            }
+            if primary {
+                ui.small("Disconnecting a wire leaves the desktop destination unchanged. It may reconnect on the next launch.");
+                return;
             }
             if let Some(a) = &self.managed
                 && let Some(s) = &a.state

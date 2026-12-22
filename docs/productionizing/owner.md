@@ -29,9 +29,10 @@ Confirm the expected studio, five healthy racks unless deliberately stopped, sav
 ## Application destinations after the Add and Replace upgrade
 
 - **Add** keeps the current destination. Use it for extra sends and individual channels. Existing rules continue unchanged. Turn Remember off for a temporary send. WirePlumber can persist moves, so Replace requires Remember.
-- **Replace** moves the whole playback stream. In edit mode, select Replace and drag a matching channel to a stereo or mono sink. For WoW already connected to Games Audio, select **one Games wire** and choose **Replace with this sink**. Check both channels and the WirePlumber key before confirming. Shoal converts the matching sends and returns the toolbar to Add.
+- **Replace** moves the whole playback stream. In edit mode, select Replace and drag a matching channel to a stereo or mono sink. The toolbar returns to Add after the drop.
+- **Make primary destination** converts an existing additional connection. If WoW plays to both Null and Games Audio, select one Games wire and choose **Make primary destination**. Alternatively select one Null wire and choose **Make Games Audio primary**. Review the outputs that stay connected, the one that will disconnect and which applications share the choice. **Advanced details** shows the WirePlumber key and channel mapping. Confirm with **Make primary**.
 - The displayed preference applies across desktop sessions. Other default streams sharing the key can move too. A declared destination can be overridden for the selected live stream. A later launch with a fresh explicit target keeps that target. Leave Omaview on Add to retain both Null and Desktop.
-- **Return to default** in the wire or stream inspector clears the shared preference and moves the selected stream to the current desktop default. A later desktop move takes precedence. Shoal never changes the system default. If confirmation fails, inspect the actual primary and any paused Add rules before resuming.
+- **Use system default** in the primary wire or stream inspector clears the shared preference and moves the selected stream to the current desktop default. A later desktop move takes precedence. Shoal never changes the system default. If confirmation fails, inspect the actual primary and any paused Add rules before resuming.
 
 ## Historical first installation and revision 348 migration
 

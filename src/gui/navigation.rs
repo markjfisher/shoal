@@ -350,23 +350,8 @@ impl Navigation {
                 if ui.button("Centre node").clicked() {
                     jump = Some(target);
                 }
-                if let Some(primary) = crate::patch::destination::selected(graph, card.node.key)
-                    && let Some(peer) = graph.cards.iter().find(|c| c.node.key == primary)
-                {
-                    ui.label(format!("Desktop target · {}", friendly(graph, peer)));
-                    if self.patch.available()
-                        && self.patch.managed.is_some()
-                        && ui
-                            .add_enabled(!self.patch.temporary, Button::new("Return to default"))
-                            .on_disabled_hover_text(
-                                "Enable Remember to clear the desktop preference",
-                            )
-                            .clicked()
-                    {
-                        self.patch
-                            .review_destination(ui.ctx(), graph, card.node.key, None);
-                    }
-                }
+                self.patch
+                    .destination_controls(ui, graph, card.node.key, None);
                 details(ui, &card.node);
                 if let Facts::Node {
                     device: Some(id), ..

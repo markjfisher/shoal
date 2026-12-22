@@ -367,7 +367,14 @@ fn desktop_metadata_precedence_and_retirement() {
     let p = &mut g.policy;
     p.streams.insert(src.id, destination::Stream::default());
     p.property(0, Some("default.audio.sink"), Some(r#"{"name":"sink1"}"#));
-    assert!(p.property(src.id, Some("target.node"), Some("2")));
+    #[cfg(feature = "gui")]
+    {
+        use destination::{Origin, current};
+        assert_eq!(current(&g, src), Some((inv.token(1), Origin::Default)));
+        g.policy.streams.get_mut(&src.id).unwrap().object = Some("sink2".into());
+        assert_eq!(current(&g, src), Some((inv.token(2), Origin::Application)));
+    }
+    assert!(g.policy.property(src.id, Some("target.node"), Some("2")));
     assert_eq!(destination::selected(&g, src), Some(inv.token(2)));
     g.policy.property(src.id, Some("target.object"), Some("2"));
     assert_eq!(destination::selected(&g, src), Some(inv.token(1)));
@@ -375,6 +382,13 @@ fn desktop_metadata_precedence_and_retirement() {
     assert_eq!(destination::selected(&g, src), Some(inv.token(2)));
     g.policy.property(src.id, Some("target.object"), Some("-1"));
     assert_eq!(destination::selected(&g, src), Some(inv.token(1)));
+    #[cfg(feature = "gui")]
+    {
+        use destination::{Origin, current};
+        assert_eq!(current(&g, src), Some((inv.token(1), Origin::Default)));
+        g.policy.property(src.id, Some("target.object"), Some("1"));
+        assert_eq!(current(&g, src), Some((inv.token(2), Origin::Desktop)));
+    }
     inv.policy = g.policy;
     inv.remove(src.id);
     assert!(inv.policy.targets.is_empty() && inv.policy.streams.is_empty());

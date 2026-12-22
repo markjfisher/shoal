@@ -1,16 +1,18 @@
 # Shoal roadmap · 22 December 2026
 
-Shoal is in daily owner use. **Add or Replace for application playback** is ready for owner review before installation. The installed version still adds wires. Continue to use the studio normally and address observed defects as they arise. No timed trial, artificial qualification campaign or automatic service enablement is scheduled.
+Shoal is in daily owner use. **Add and Replace** are installed. The primary destination wording and inspector changes await owner review. Continue to use the studio normally and address observed defects as they arise. No timed trial, artificial qualification campaign or automatic service enablement is scheduled.
 
 ## Installed baseline
 
-The installed payload `d551303220f14291` matches the production build at `68d3bc61`. A read-only snapshot showed revision 484, all five racks rendering at 48 kHz / 1,024 frames, 41 of 45 saved routes satisfied and four waiting for absent players. The desktop default was Null Audio. WoW had two active WirePlumber links to Null and two active Shoal links to Games. There was no declared or metadata target on that stream. This is successful additive routing.
+The previous payload `d551303220f14291` matches the production build at `68d3bc61`. A read-only snapshot showed revision 484, all five racks rendering at 48 kHz / 1,024 frames, 41 of 45 saved routes satisfied and four waiting for absent players. The desktop default was Null Audio. WoW had two active WirePlumber links to Null and two active Shoal links to Games. There was no declared or metadata target on that stream. This is successful additive routing.
 
 The [charter](../PROJECT.md#3-product-requirements) defines requirements. The [installed checks](reports/installed.md), [daily review](reports/installed-daily.md) and [recovery changes](reports/transparent-recovery.md) distinguish desktop observations from private evidence. This sequence supersedes the initial ordering for owner development. Public D5 and historical failures remain open.
 
-## Review candidate · choose a destination or add a send
+The owner installed `ea6f6a3228ea9f59` from `036ac102`. WoW now uses Games Audio as its primary destination. After relaunch a fresh stream had exactly two active WirePlumber links to Games and none to Null. The desktop default remained Null. The owner confirmed the node position. Session revision stayed at 486 across relaunch.
 
-Keep dragging from an application to a sink. Place **Add | Replace** beside **Remember** in the edit toolbar. Choose before dragging and show the effect in the drag preview. Default to **Add**. No new prompt on ordinary Add. Make the same choice available on an existing application connection so WoW can be converted without deleting or redrawing its Games pair.
+## Choose a destination or add a send
+
+Keep dragging from an application to a sink. Place **Add | Replace** beside **Remember** in the edit toolbar. Choose before dragging and show the effect in the drag preview. Default to **Add**. No new prompt on ordinary Add. In the review build, choose **Make primary destination** on an additional Games wire or **Make Games Audio primary** on the current Null wire. Once Games is primary the inspector shows its status and **Use system default**. The confirmation lists the audible routing changes and shared identity. Technical keys and port labels are under **Advanced details**.
 
 | Choice | Example preview | Effect |
 | --- | --- | --- |
@@ -22,7 +24,7 @@ Replace is a whole-stream operation for a compatible playback sink. Keep Add for
 - **Existing sessions** keep their Add rules, including the explicit Null exception for Omaview. No migration. Shoal stores sends in the session. WirePlumber stores the primary preference separately, so a later desktop change wins even if Shoal restarts. Exporting a session carries its sends only.
 - **Explicit choices win.** A deliberate Replace can override the selected application's current declaration. The review includes other live default streams sharing its key. Siblings with their own targets keep them. WirePlumber restores later default streams and skips fresh declarations. An application that explicitly selects a sink each time may need another deliberate move.
 - **Remember off** offers Add once. Replace is disabled because the desktop can save the move. The confirmation shows the shared identity, current peers, channels and any Shoal sends being converted. Accepting the key can affect other applications, sessions and future launches.
-- **Return to default** clears the shared desktop preference and moves the selected live stream to the current default. Select a playback wire or inspect the stream with Remember enabled. The action needs an observable current metadata target. Deleting a wire remains an independent graph edit.
+- **Use system default** clears the shared desktop preference and moves the selected live stream to the current default. Select a playback wire or inspect the stream with Remember enabled. The action needs an observable current metadata target. Deleting a wire remains an independent graph edit.
 
 ### WirePlumber findings and implementation constraints
 
@@ -34,15 +36,15 @@ The [upstream settings reference](https://pipewire.pages.freedesktop.org/wireplu
 4. **Shared scope.** The owner can accept the displayed desktop key even when it covers more streams than the Shoal selector. WoW can therefore use its application name. The key follows the installed policy scripts and observed node properties. Custom policy rules can change storage behaviour. Confirmation establishes the current graph, and actual restoration must be observed on launch.
 5. **Handoff.** The service checks the reviewed graph and pauses only converted rules before releasing the corresponding owned wires. It rechecks the stream, target and remaining wires, then requests the policy move once. It removes converted rules after observing the metadata, one active or paused wire per channel, the old peer gone and other sends intact. A stale request before the write can restore Add. An uncertain move retains affected rules for review. External sends are never deleted. An ambiguous handoff or a shared saved rule with other attached streams outside the move can require separate review.
 
-**Private evidence.** `tests/production/destination` uses a separate PipeWire socket, isolated home, virtual sinks and the WirePlumber policy profile. It exercises two concurrent streams, conversion of four saved live wires, a separate send, stale review refusal, restart restoration, explicit targeting and deliberate override, Return to default, and an independent desktop move. No desktop installation or hardware activation is part of this test.
+**Private evidence.** `tests/production/destination` uses a separate PipeWire socket, isolated home, virtual sinks and the WirePlumber policy profile. It exercises two concurrent streams, conversion of four saved live wires, a separate send, stale review refusal, restart restoration, explicit targeting and deliberate override, Use system default, and an independent desktop move. No desktop installation or hardware activation is part of this test.
 
-**Owner acceptance during normal use.** WoW launches with Games as primary, without a duplicate Games pair or a recreated Null send after convergence. An intentional second send survives. A fresh unassigned player stays on Null. Omaview still reaches both Null and Desktop on seek. Browser and explicitly targeted call audio stay separate. Check restart, Return to default and a manual destination change when convenient. If policy cannot provide those semantics, report that limitation before offering Replace.
+**Owner acceptance during normal use.** WoW launches with Games as primary, without a duplicate Games pair or a recreated Null send after convergence. An intentional second send survives. A fresh unassigned player stays on Null. Omaview still reaches both Null and Desktop on seek. Browser and explicitly targeted call audio stay separate. Check restart, Use system default and a manual destination change when convenient. If policy cannot provide those semantics, report that limitation before offering Replace.
 
 ## Remaining requirements and order
 
 | Charter | Installed capability and evidence | Remaining work |
 | --- | --- | --- |
-| R01–R03 · graph and routing | Live graph, graphical stereo and individual wiring, mixed-owner Delete, saved matching and independent stream restoration. | Owner review of destination choice comes first. Observe real device return when it occurs. MIDI is visible. MIDI routing remains later work. |
+| R01–R03 · graph and routing | Live graph, graphical stereo and individual wiring, mixed-owner Delete, saved matching and independent stream restoration. | Check the revised inspector during ordinary use. Observe real device return when it occurs. MIDI is visible. MIDI routing remains later work. |
 | R04 · DSP | Five live racks, stereo mapping, gain, mute, mixing, bypass and meters. Floating-point headroom correction demonstrated. | Follow up actual level or continuity problems. Keep overload telemetry and fault containment. |
 | R05–R07 · hosting and racks | LADSPA and LV2, generic controls, reusable nested racks and live edits within supported plugin capabilities. Mixed editing has private evidence. | Record gaps with actual presets, state and nested editing. Floating native editors precede any embedding work. No blanket format compatibility claim. |
 | R08, R12 · service and recovery | GUI-independent operation, scanning, validation, isolation, selective holds and transparent restart. Normal restart confirmed by owner. Interruption recovery demonstrated privately. | Observe real recovery and hardware changes as they occur. Shared scheduling under a stalled worker remains unresolved. |

@@ -178,6 +178,39 @@ pub fn overridden_declaration(g: &Graph, stream: Token) -> Option<Token> {
     primary(g, d, &Target::default()).ok()
 }
 
+#[cfg(feature = "gui")]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Origin {
+    Default,
+    Application,
+    Desktop,
+}
+
+#[cfg(feature = "gui")]
+pub fn current(g: &Graph, stream: Token) -> Option<(Token, Origin)> {
+    let d = g.policy.streams.get(&stream.id)?;
+    let t = g
+        .policy
+        .targets
+        .get(&stream.id)
+        .cloned()
+        .unwrap_or_default();
+    let origin = match t.object.as_deref().or(t.node.as_deref()) {
+        Some("-1") => Origin::Default,
+        Some(_) => Origin::Desktop,
+        None if d
+            .object
+            .as_deref()
+            .or(d.legacy.as_deref())
+            .is_some_and(|s| s != "-1") =>
+        {
+            Origin::Application
+        }
+        None => Origin::Default,
+    };
+    Some((primary(g, d, &t).ok()?, origin))
+}
+
 impl Move {
     pub fn review(
         g: &Graph,
