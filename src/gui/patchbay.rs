@@ -301,7 +301,7 @@ impl Patchbay {
             .collect();
         self.outgoing = Some(plan);
     }
-    pub fn feedback(&mut self, ui: &mut Ui, bottom: Rect, g: &Graph) {
+    pub fn feedback(&mut self, ui: &mut Ui, bottom: Rect, left: f32, g: &Graph) {
         if self.managed.is_some()
             && let Some(plan) = &self.preview
         {
@@ -319,7 +319,7 @@ impl Patchbay {
                 identity(g, from, true),
                 identity(g, to, false)
             );
-            let area = bottom.with_min_x(bottom.left() + 450.);
+            let area = bottom.with_min_x(left);
             ui.put(
                 area,
                 Label::new(RichText::new(summary).color(MINT)).truncate(),
@@ -344,11 +344,8 @@ impl Patchbay {
         } else {
             return;
         };
-        let width = (bottom.width() - 470.).clamp(180., 520.);
-        let center = pos2(
-            bottom.center().x.max(bottom.left() + 450. + width / 2.),
-            bottom.center().y,
-        );
+        let width = (bottom.right() - left - 12.).clamp(0., 520.);
+        let center = pos2(bottom.center().x.max(left + width / 2.), bottom.center().y);
         let rect = Rect::from_center_size(center, vec2(width, 30.));
         let ink = if self.invalid.is_none()
             && self.notice.is_none()
@@ -363,7 +360,10 @@ impl Patchbay {
         if self.notice.is_some() || self.invalid.is_some() {
             ui.put(rect, Label::new(RichText::new(label).color(ink)).truncate());
         } else if self.clicked(
-            ui.put(rect, Button::new(RichText::new(label).color(ink))),
+            ui.put(
+                rect,
+                Button::new(RichText::new(label).color(ink)).truncate(),
+            ),
             "details",
         ) {
             self.details = true;

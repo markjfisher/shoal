@@ -129,17 +129,33 @@ pub fn draw(
     let bottom = rect.with_min_y(body.bottom());
     let y = bottom.center().y;
     p.rect_filled(bottom, 0, PANEL);
-    label(
-        &p,
-        pos2(rect.left() + 24., y),
-        Align2::LEFT_CENTER,
-        format!(
-            "PipeWire   /   {}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        ),
-        14.,
-        DIM,
+    // Reserve room for the actual socket label plus a gap before Sessions.
+    // Long custom socket names yield to the controls and patch feedback.
+    let socket = format!(
+        "PipeWire   /   {}",
+        path.file_name().unwrap_or_default().to_string_lossy()
     );
+    let font = FontId::proportional(14.);
+    let width = p
+        .layout_no_wrap(socket.clone(), font.clone(), DIM)
+        .size()
+        .x
+        .ceil();
+    let available = (bottom.width() - 500.).clamp(0., 270.);
+    let mut next = bottom.left() + 24.;
+    if available >= 64. {
+        let area = bottom
+            .with_min_x(next)
+            .with_max_x(next + width.min(available));
+        ui.put(
+            area,
+            Label::new(RichText::new(socket).font(font).color(DIM))
+                .truncate()
+                .selectable(false),
+        )
+        .on_hover_text(&nav.patch.socket);
+        next = area.right() + 16.;
+    }
     if nav.patch.managed.is_none()
         || nav
             .patch
@@ -147,7 +163,7 @@ pub fn draw(
             .as_ref()
             .is_some_and(|a| a.state.is_some())
     {
-        lib.footer(ui, bottom, nav, live);
+        next = lib.footer(ui, bottom.with_min_x(next), nav, live) + 12.;
     }
     if let Some(graph) = &view.graph {
         nav.sync(graph, view.revision, nav.area(body), live);
@@ -185,11 +201,11 @@ pub fn draw(
             }
             lib.track(ui.ctx(), nav);
         }
-        nav.patch.feedback(ui, bottom, graph);
+        nav.patch.feedback(ui, bottom, next, graph);
         if live
             && !nav.patch.has_feedback()
             && !nav.ws.selected.is_empty()
-            && bottom.width() > 1220.
+            && bottom.center().x > next + 185.
         {
             label(
                 &p,
@@ -199,7 +215,7 @@ pub fn draw(
                 14.,
                 MINT,
             );
-        } else if !nav.patch.has_feedback() && bottom.width() > 1220. {
+        } else if !nav.patch.has_feedback() && bottom.center().x > next + 185. {
             for (i, (color, name)) in [(MINT, "FL"), (BLUE, "FR"), (GOLD, "AUX"), (LILAC, "Other")]
                 .iter()
                 .enumerate()

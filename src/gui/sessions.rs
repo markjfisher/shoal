@@ -504,7 +504,7 @@ impl Library {
                         .and_then(|p| ui.ctx().layer_id_at(p))
                         .is_some_and(|id| id != ui.layer_id()))
     }
-    pub fn footer(&mut self, ui: &mut Ui, bottom: Rect, nav: &mut Navigation, live: bool) {
+    pub fn footer(&mut self, ui: &mut Ui, bottom: Rect, nav: &mut Navigation, live: bool) -> f32 {
         let ctx = ui.ctx();
         let ready = live && !nav.patch.busy() && nav.idle();
         if self.visible()
@@ -549,7 +549,7 @@ impl Library {
             },
         );
         let rect = Rect::from_center_size(
-            pos2(bottom.left() + 260., bottom.center().y),
+            pos2(bottom.left() + 94., bottom.center().y),
             vec2(188., 27.),
         );
         let button = ui
@@ -567,7 +567,7 @@ impl Library {
         }
         if self.active.is_some() {
             let rect = Rect::from_center_size(
-                pos2(bottom.left() + 400., bottom.center().y),
+                pos2(rect.right() + 8. + 38., bottom.center().y),
                 vec2(76., 27.),
             );
             if nav
@@ -581,7 +581,9 @@ impl Library {
                     self.begin(Page::Views);
                 }
             }
+            return rect.right();
         }
+        rect.right()
     }
     pub fn show(&mut self, ctx: &Context, nav: &mut Navigation, v: &View) {
         let Some(page) = self.page else { return };
