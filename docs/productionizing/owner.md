@@ -1,8 +1,8 @@
 # Installed studio · desktop handover
 
-**Existing installations** · See the [interrupted revision 427 recovery and candidate](../reports/installed-retirement.md) before an upgrade. Skip the first-time migration on a working studio.
+**Current owner deployment** · [Desktop results and next steps](../reports/installed-daily.md). The corrected kit is running for everyday use. Keep Carla and qpwgraph stopped while Shoal owns the studio. See the [interrupted revision 427 recovery](../reports/installed-retirement.md) for the preceding incident. Skip first-time migration on an existing studio.
 
-**For review. Wait for separate authorisation before installation, migration or starting desktop audio.** [Private results](../reports/installed.md) · [Approved scope](README.md). The desktop still uses Carla and qpwgraph. No login activation is required.
+The instructions below cover initial installation and future handovers. Obtain separate approval before replacing the active build or enabling login startup. [Private results](../reports/installed.md) · [Approved scope](README.md).
 
 ## Install once after approval
 
