@@ -45,7 +45,7 @@ fn run() -> Result<(), String> {
         [op, name, id, rev] if op == "--recover-live" => {
             let path = session::store::session_path(name)?;
             let doc = session::store::load(&path)?;
-            let mut writer = session::store::Editor::open(path.clone(), doc)?;
+            let writer = session::store::Editor::open(path.clone(), doc)?;
             if !writer.interrupted()?
                 || *id != writer.base.uuid
                 || *rev != writer.base.revision.to_string()
@@ -53,17 +53,9 @@ fn run() -> Result<(), String> {
             {
                 return Err("Stale or missing recovery marker".into());
             }
-            let mut held = writer.holds()?;
-            held.extend(writer.base.racks.iter().flatten().map(|r| r.plan.id));
-            writer.save_holds(&held)?;
-            let mut routes = writer.base.routes.clone();
-            for r in &mut routes {
-                r.paused
-                    .get_or_insert_with(|| "Interrupted studio · review before resume".into());
-            }
-            writer.routing(routes)?;
+            writer.holds()?;
             writer.running(false)?;
-            println!("Recovered with all racks held and routes paused. Review before restarting.");
+            println!("Cleared interruption marker. Saved routes and rack holds unchanged.");
             return Ok(());
         }
         #[cfg(feature = "studio")]

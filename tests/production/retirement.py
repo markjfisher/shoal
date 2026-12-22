@@ -119,6 +119,8 @@ with ExitStack() as stack:
     assert b"interrupted" in run("stop")
     assert status()["service"] == "stopped"
     assert f.session.with_suffix(".running").exists()
+    holds = f.session.with_suffix(".holds")
+    assert not holds.exists() or not json.loads(holds.read_text())[1]
     print(
         "PASS actual server loss, inhibition, disconnected stop, recovery marker retained"
     )

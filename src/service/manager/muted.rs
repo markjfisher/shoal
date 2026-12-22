@@ -34,6 +34,7 @@ pub(super) struct Supervisor {
     pub(super) diagnostic: bool,
     pub(super) pid: i32,
     held: HashSet<Id>,
+    local_faults: HashSet<Id>,
     next: u64,
     workers: HashMap<Id, Worker>,
     failures: HashMap<Id, String>,
@@ -87,8 +88,43 @@ impl Supervisor {
     pub fn save_holds(&self, editor: &Editor) -> Result<()> {
         if self.routing {
             let mut held = self.held.clone();
-            held.extend(self.failures.keys().copied());
+            if self.production() {
+                if editor.holds()? == held {
+                    return Ok(());
+                }
+            } else {
+                held.extend(self.failures.keys().copied());
+            }
             editor.save_holds(&held)?;
+        }
+        Ok(())
+    }
+    // Stops are durable before acknowledgement. Only a successful explicit
+    // restart may release one. A lost server is not a per-rack fault.
+    fn set_hold(&mut self, editor: &Editor, key: Id, stop: bool) -> Result<()> {
+        if self.held.contains(&key) != stop {
+            let mut next = self.held.clone();
+            if stop {
+                next.insert(key);
+            } else {
+                next.remove(&key);
+            }
+            if self.production() {
+                editor.save_holds(&next)?;
+            }
+            self.held = next;
+        }
+        Ok(())
+    }
+    pub fn flush_faults(&mut self, editor: &Editor, remote: &Path) -> Result<()> {
+        if self.local_faults.is_empty() {
+            return Ok(());
+        }
+        if self.production() && self.verified_socket(remote).is_ok() {
+            self.held.extend(self.local_faults.drain());
+            self.save_holds(editor)?;
+        } else {
+            self.local_faults.clear();
         }
         Ok(())
     }
@@ -184,6 +220,7 @@ impl Supervisor {
             routing,
             diagnostic: false,
             held: HashSet::new(),
+            local_faults: HashSet::new(),
             next: 0,
             workers: HashMap::new(),
             failures: HashMap::new(),
@@ -265,10 +302,10 @@ impl Supervisor {
         let mut changed = false;
         self.workers.retain(|id, w| {
             let old = w.binding.is_some();
-            let result = if peer != self.pid
+            let lost = peer != self.pid
                 || view.generation != w.server
-                || matches!(view.phase, Phase::Disconnected(_))
-            {
+                || matches!(view.phase, Phase::Disconnected(_));
+            let result = if lost {
                 Err("Server identity lost".into())
             } else {
                 let d = s.racks.iter().flatten().find(|d| d.plan.id == *id).unwrap();
@@ -281,6 +318,9 @@ impl Supervisor {
                 })
             };
             if let Err(reason) = result {
+                if !lost {
+                    self.local_faults.insert(*id);
+                }
                 self.failures.insert(*id, reason);
                 changed = true;
                 return false;
@@ -572,6 +612,8 @@ impl Manager {
         let graph = self.view.graph.as_deref().ok_or("No graph")?;
         let session = &self.editor.base;
         let mut requested = vec![];
+        let mut isolated = vec![];
+        let automatic = sup.production() && id.is_none();
         for d in session
             .racks
             .iter()
@@ -592,7 +634,7 @@ impl Manager {
                     return Err("External links will disappear · review and pass --release".into());
                 }
                 let sup = self.muted.as_mut().unwrap();
-                sup.held.insert(key);
+                sup.set_hold(&self.editor, key, true)?;
                 #[cfg(feature = "private-d5")]
                 if sup.diagnostic
                     && let Some(w) = sup.workers.get_mut(&key)
@@ -620,6 +662,14 @@ impl Manager {
                 continue;
             }
             if !named(graph, &name(&session.uuid, key)).is_empty() {
+                if automatic {
+                    isolated.push((
+                        key,
+                        "Occupied rack identity · check existing node before restarting rack"
+                            .into(),
+                    ));
+                    continue;
+                }
                 return Err("Occupied rack identity".into());
             }
             requested.push(d)
@@ -640,7 +690,11 @@ impl Manager {
         let mut children = vec![];
         for d in requested {
             let generation = sup.next + children.len() as u64 + 1;
-            children.push((d.plan.id, Worker::spawn(self, d, generation, pid)?));
+            match Worker::spawn(self, d, generation, pid) {
+                Ok(w) => children.push((d.plan.id, w)),
+                Err(e) if automatic => isolated.push((d.plan.id, e)),
+                Err(e) => return Err(e),
+            }
         }
         if sup.routing && !self.active {
             if !self.editor.interrupted()? {
@@ -649,10 +703,13 @@ impl Manager {
             self.active = true;
         }
         let sup = self.muted.as_mut().unwrap();
+        for (key, reason) in isolated {
+            sup.failures.insert(key, reason);
+        }
         let count = children.len();
         for (key, w) in children {
             sup.next = w.generation;
-            sup.held.remove(&key);
+            sup.set_hold(&self.editor, key, false)?;
             sup.failures.remove(&key);
             sup.workers.insert(key, w);
         }

@@ -10,7 +10,7 @@ from check import Preview
 cli = Path(sys.argv[1]).absolute()
 
 
-def exercise(f):
+def exercise(f, case):
     f.env.update(SHOAL_D5_PRIVATE=f"{f.socket}:{f.server.pid}")
     f.base[0] = cli.resolve().with_name("shoal-engine")
     cfg = f.root / "shoal/config.toml"
@@ -38,7 +38,76 @@ def exercise(f):
         if status()["service"] != "stopped":
             run("emergency-stop")
 
+    def recovery(selective):
+        def snapshot():
+            return [
+                (p.read_bytes(), p.stat().st_mtime_ns) if p.exists() else None
+                for p in (f.session, f.session.with_suffix(".previous.json"))
+            ]
+
+        marker = f.session.with_suffix(".running")
+        before = snapshot()
+        run("start")
+        if not selective:
+            run("emergency-stop")
+            assert marker.read_text() == f.doc["uuid"]
+            marker.write_text("different")
+            run("start", ok=False)
+            assert marker.read_text() == "different"
+            marker.write_text(f.doc["uuid"])
+            run("start")
+            s = status()
+            assert len(f.links()) == 41 and all(
+                w["render_permitted"] for w in s["muted_workers"]
+            )
+            assert snapshot() == before
+            print(
+                "PASS automatic interrupted start, unchanged session and previous save"
+            )
+            run("stop")
+            assert f.links() == f.original
+            return
+        s = status()
+        _, line, master = s["muted_workers"][:3]
+        key = f.doc["routes"][0]["key"]
+        f.edit("pause", key)
+        f.edit("rack-stop", line["id"], "--release")
+        f.wait(lambda t: not t["muted_workers"][1]["pid"] and not t["pending"])
+        os.kill(master["pid"], 9)
+        f.wait(lambda t: t["muted_workers"][2]["fault"] and not t["pending"])
+        paused = snapshot()
+        run("emergency-stop")
+        run("start")
+        s = status()
+        assert [w["restart_required"] for w in s["muted_workers"]] == [
+            False,
+            True,
+            True,
+            False,
+            False,
+        ]
+        assert [i for i, r in enumerate(s["routes"]) if r["state"] == "paused"] == [0]
+        assert snapshot() == paused
+        for w in (line, master):
+            f.edit("rack-restart", w["id"])
+            f.wait(
+                lambda t: not t["pending"]
+                and all(x["state"] != "starting" for x in t["muted_workers"])
+            )
+        f.edit("resume", key)
+        f.wait(lambda t: len(t["links"]) == 41 and not t["pending"])
+        run("emergency-stop")
+        run("start")
+        assert all(w["render_permitted"] for w in status()["muted_workers"])
+        run("stop")
+        assert not marker.exists() and f.links() == f.original
+        print(
+            "PASS selective pause, stop, worker fault, explicit release and external ownership"
+        )
+
     stack.callback(cleanup)
+    if case != "lifecycle":
+        return recovery(case == "selective")
     a, b = [
         sp.Popen(
             [cli, "start"], env=f.env, cwd=f.root, stdout=sp.PIPE, stderr=sp.STDOUT
@@ -163,17 +232,6 @@ def exercise(f):
     assert status()["instance"] != s["instance"]
     run("stop")
     assert f.links() == f.original
-    run("start")
-    run("emergency-stop")
-    run("start", ok=False)
-    run("recover", "--apply")
-    run("start")
-    s = status()
-    assert all(r["state"] == "paused" for r in s["routes"])
-    assert all(w["restart_required"] and not w["pid"] for w in s["muted_workers"])
-    run("stop")
-    assert f.links() == f.original
-    print("PASS clean restart, forced exit, restart refused, explicit recovery holds")
     conf = f.root / "alt.toml"
     conf.write_text(
         '[session]\ndefault="data/shoal/sessions/studio.json"\n[service]\nrestore_routes=false\n'
@@ -200,5 +258,10 @@ def exercise(f):
     print("PASS foreground exclusion and SIGTERM")
 
 
-with contextlib.ExitStack() as stack:
-    exercise(Preview(stack))
+cases = ["automatic", "selective"]
+if "--recovery" not in sys.argv:
+    cases.insert(0, "lifecycle")
+# The private driver audit tracks at most 128 links per server lifetime.
+for case in cases:
+    with contextlib.ExitStack() as stack:
+        exercise(Preview(stack), case)

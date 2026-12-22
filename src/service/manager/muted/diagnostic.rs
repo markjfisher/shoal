@@ -234,6 +234,9 @@ impl Manager {
             };
             if let Err(e) = result {
                 self.dirty = true;
+                if safe {
+                    sup.local_faults.insert(*id);
+                }
                 sup.failures.insert(*id, e);
                 return false;
             }

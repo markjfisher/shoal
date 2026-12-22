@@ -106,8 +106,8 @@ pub fn run(
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
     #[cfg(feature = "production")]
     if let Some(hash) = live_hash {
-        if editor.interrupted()? {
-            return Err("Interrupted session · review recovery before starting".into());
+        if editor.interrupted()? && !editor.recovery_armed() {
+            return Err("Recovery marker mismatch · check session and backup".into());
         }
         muted
             .as_mut()
@@ -131,7 +131,9 @@ pub fn run(
     if model.is_none() && muted.is_none() && editor.base.has_racks() {
         return Err("Rack activation unavailable · use offline preview".into());
     }
-    let unclean = editor.interrupted()?;
+    // Live startup has a verified document and a fresh observer. Reuse a
+    // matching marker under the writer lock. Keep fixture recovery separate.
+    let unclean = editor.interrupted()? && !muted.as_ref().is_some_and(|s| s.production());
     if let Some(s) = &mut muted {
         s.recover(&editor, unclean)?;
     }
@@ -278,6 +280,13 @@ pub fn run(
 
 impl Manager {
     fn publish(&mut self, sent: &mut u64) {
+        if let Some(s) = &mut self.muted
+            && let Err(e) = s.flush_faults(&self.editor, &self.remote)
+        {
+            self.active = false;
+            self.fault = Some(format!("Cannot persist rack recovery · {e}"));
+            self.dirty = true;
+        }
         if self.sequence != *sent && !self.watchers.is_empty() {
             let status = self.snapshot(None);
             let bytes = ipc::frame(&status);

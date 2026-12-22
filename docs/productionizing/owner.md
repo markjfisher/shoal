@@ -51,7 +51,13 @@ Expect five bound racks, matching applied/request sequence numbers, two waiting 
 4. Test ordinary browser playback and overlapping streams. For Omaview targeting Null, enable editing and Remember, pair stereo and drag to Desktop Audio. Review **Also connect when targeting null_sink**. Seek several times. Confirm both pairs survive recreation. Leave the Chromium rule default-only. Confirm real Discord conversation with a consenting peer, no duplicate return, both wet mics, Line, mixed recording on both channels and actual transcription with separate and overlapping phrases. Recheck the view controls, live edits, saved layout, GUI closure and reconnection.
 5. At trial end or on a material fault, physically silence first and close clients. Exit the GUI. Run `shoal stop`. If IPC fails use `shoal emergency-stop`. Verify `shoal status`, `pgrep -a -x shoal-engine`, `pgrep -a -x shoal-ladspa`, `pw-link -l` and `wpctl status`. Expect stopped, no studio workers or owned connections, and the original external graph. Resolve any uncertainty before restarting any manager. Restore Carla and qpwgraph manually, then verify each intended pair once, default devices, levels, playback and wet microphone. Never reset PipeWire to clean up.
 
-Review results before extended use. An emergency exit blocks the affected session. With Shoal stopped, inspect the saved document, holds and logs. After review, `shoal recover --apply` pauses all routes and holds racks. Restart and explicitly recover intended racks and routes. No automatic relaunch.
+### Restart after interruption
+
+With the transparent recovery build, use **shoal start** as usual after verifying the previous service has exited and no other manager has taken over. A matching interruption marker is reused under the session writer lock. Startup checks the document, server and fresh graph. Existing matching external links stay external. Absent applications can return later. A stopped service stays stopped until started.
+
+- Check **Routes** for deliberate pauses, unconfirmed edits or divergence. Resume only the paths you intend to restore. Resolve duplicate or ambiguous endpoints before retrying. No need to resume a waiting application.
+- **Racks** shows stopped and faulted workers. Inspect the affected rack and use Restart in edit mode when appropriate. Existing holds from earlier versions remain in force because they cannot reliably be distinguished from deliberate stops.
+- A corrupt or mismatched marker or holds file needs inspection against the matching session and backup. Do not delete these files to bypass validation. The optional offline `shoal recover --apply` clears only a verified interruption marker on this build. Earlier builds including the original daily installation use blanket holds with that command.
 
 ## Normal operation and reversal
 

@@ -217,16 +217,22 @@ def edit(item, op, *args):
     return v
 
 
+def check_marker(p, doc):
+    marker = p.with_suffix(".running")
+    if marker.exists():
+        require(
+            marker.read_bytes() == doc["uuid"].encode(),
+            "Recovery marker mismatch. Check the session and its backup.",
+        )
+
+
 def launch(conf, foreground=False):
     p = Path(conf["file"])
     data = p.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     doc = validate(p)
     require(doc["schema"] >= 3, "Upgrade the studio document before starting")
-    require(
-        not p.with_suffix(".running").exists(),
-        "Interrupted session. Review, then use shoal recover.",
-    )
+    check_marker(p, doc)
     with socket.socket(socket.AF_UNIX) as sock:
         sock.connect(str(REMOTE))
         peer, uid, _ = struct.unpack(
@@ -326,7 +332,7 @@ def stop(item, emergency):
             time.sleep(0.03)
         INFO.unlink(missing_ok=True)
         if Path(item["file"]).with_suffix(".running").exists():
-            print("Session interrupted. Review shoal recover before restarting.")
+            print("Session interrupted. The next start will revalidate saved intent.")
         print(
             "Service and observed children exited. Verify graph before changing managers."
         )
@@ -520,7 +526,7 @@ def main():
             doc = validate(p)
             require(
                 a.apply,
-                "Review holds and interrupted routes, then add --apply to recover with all routes paused and racks held",
+                "Use shoal start for automatic recovery, or --apply to clear only a verified offline marker",
             )
             os.execve(
                 ENGINE,
@@ -553,10 +559,7 @@ def main():
                     a.apply,
                     "Check the session and expanded routes, then switch with --apply",
                 )
-                require(
-                    not Path(conf["file"]).with_suffix(".running").exists(),
-                    "Target needs recovery",
-                )
+                check_marker(Path(conf["file"]), doc)
             stop(current, False)
             current = None
         else:
