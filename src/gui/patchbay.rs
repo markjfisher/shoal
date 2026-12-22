@@ -12,6 +12,7 @@ use crate::{
 use eframe::egui::*;
 
 mod destination;
+mod volume;
 
 const REMEMBER: &str =
     "Enable Remember to replace the primary destination, or use Add for a temporary connection.";

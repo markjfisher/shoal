@@ -326,6 +326,7 @@ impl Attachment {
                         unknown,
                     });
                 }
+                let level = msg.op == "node-volume";
                 Authority::call(msg)?;
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 loop {
@@ -346,7 +347,11 @@ impl Attachment {
                         _ => {
                             return Ok(Completion {
                                 hold: None,
-                                line: format!("Unknown outcome · inspect Routes · {line}"),
+                                line: if level {
+                                    line
+                                } else {
+                                    format!("Unknown outcome · inspect Routes · {line}")
+                                },
                                 failed: true,
                                 unknown: true,
                             });
@@ -467,6 +472,15 @@ impl App {
                 a.confirm = None;
             }
             Some(Ok(FrameUpdate::Snapshot(u))) => {
+                // A level-only update must not dismiss open routing confirmations.
+                if matches!(self.view.phase, Phase::Live)
+                    && a.state
+                        .as_ref()
+                        .is_some_and(|old| old.data["expect"] == u.state.data["expect"])
+                {
+                    a.state = Some(u.state);
+                    return;
+                }
                 if self.view.generation != u.view.generation || a.state.is_none() {
                     self.nav.patch.enabled = false;
                     self.nav.patch.stereo = false;

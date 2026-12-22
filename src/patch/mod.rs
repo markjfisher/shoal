@@ -2,6 +2,8 @@
 //! infers ownership from names, endpoint equality or object properties.
 pub mod destination;
 pub mod native;
+#[cfg(feature = "service")]
+pub mod volume;
 mod worker;
 use crate::{
     graph::{Card, Graph, Item, Wire},

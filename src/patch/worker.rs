@@ -26,11 +26,15 @@ struct Submission {
     check: Check,
 }
 pub struct Client {
+    #[cfg(feature = "service")]
+    pub volume: volume::Shared,
     pub destinations: mpsc::SyncSender<destination::Write>,
     send: mpsc::SyncSender<Submission>,
     status: Arc<Mutex<Status>>,
 }
 pub struct Server {
+    #[cfg(feature = "service")]
+    pub volume: volume::Shared,
     pub destinations: mpsc::Receiver<destination::Write>,
     recv: mpsc::Receiver<Submission>,
     status: Arc<Mutex<Status>>,
@@ -39,14 +43,20 @@ pub struct Server {
 pub fn channel(wake: mpsc::SyncSender<()>) -> (Client, Server) {
     let (tx, rx) = mpsc::sync_channel(1);
     let (send, recv) = mpsc::sync_channel(1);
+    #[cfg(feature = "service")]
+    let volume = volume::Shared::default();
     let status = Arc::default();
     (
         Client {
+            #[cfg(feature = "service")]
+            volume: volume.clone(),
             destinations: tx,
             send,
             status: Arc::clone(&status),
         },
         Server {
+            #[cfg(feature = "service")]
+            volume,
             destinations: rx,
             recv,
             status,

@@ -74,6 +74,8 @@ impl Racks {
             if let Some(t) = &w.transient
                 && (w.binding.is_none()
                     || t.ticket.is_empty()
+                    || t.peer.is_some()
+                        && session::racks::stereo_peer(&d.plan, t.address) != t.peer
                     || d.plan
                         .clone()
                         .set_target(t.address, t.target, true)
@@ -206,4 +208,6 @@ pub struct Temporary {
     pub ticket: String,
     pub address: shoal::dsp::Address,
     pub target: shoal::dsp::Value,
+    #[serde(default)]
+    pub peer: Option<shoal::dsp::Address>,
 }

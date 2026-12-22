@@ -9,6 +9,8 @@ pub(super) const MAX_LEASES: usize = ipc::CLIENTS / 3;
 pub(super) struct Change {
     pub address: Address,
     pub values: Vec<Target>,
+    #[serde(default)]
+    pub peer: Option<Address>,
 }
 impl Change {
     pub fn parse(arg: &str) -> Result<Self> {
@@ -16,7 +18,10 @@ impl Change {
     }
 
     pub fn apply(&self, rack: &mut Rack, transient: bool, held: Option<&Lease>) -> Result<()> {
-        if held.is_some_and(|l| l.address != self.address) {
+        if self.peer.is_some() && session::racks::stereo_peer(rack, self.address) != self.peer {
+            return Err("Stereo pair changed".into());
+        }
+        if held.is_some_and(|l| l.address != self.address || l.peer != self.peer) {
             return Err("Commit the adjusted address or cancel first".into());
         }
         if self.values.is_empty()
@@ -29,6 +34,10 @@ impl Change {
             rack.set_target(self.address, value, transient)
                 .map_err(|e| format!("Parameter · {e:?}"))?;
         }
+        if let Some(peer) = self.peer {
+            rack.set_target(peer, *self.values.last().unwrap(), transient)
+                .map_err(|e| format!("Stereo parameter · {e:?}"))?;
+        }
         Ok(())
     }
 }
@@ -37,6 +46,7 @@ pub(super) struct Lease {
     client: std::sync::Weak<()>,
     _hold: std::sync::mpsc::SyncSender<Arc<Vec<u8>>>,
     address: Address,
+    peer: Option<Address>,
     target: Target,
     started: Instant,
     pub ticket: String,
@@ -47,6 +57,7 @@ impl Lease {
             client: reply.client.clone(),
             _hold: reply.queue.clone(),
             address: c.address,
+            peer: c.peer,
             target: *c.values.last().unwrap(),
             started: Instant::now(),
             ticket: String::new(),
@@ -56,7 +67,7 @@ impl Lease {
         self.client.strong_count() == 0 || limit.is_some_and(|max| self.started.elapsed() >= max)
     }
     pub fn report(&self) -> Value {
-        json!({"address":self.address,"target":self.target})
+        json!({"address":self.address,"target":self.target,"peer":self.peer})
     }
 }
 
@@ -90,6 +101,66 @@ impl Manager {
 #[cfg(any(feature = "private-d5", feature = "service-qa"))]
 impl Lease {
     pub(super) fn apply_to(&self, plan: &mut Rack) -> bool {
-        plan.set_target(self.address, self.target, true).is_ok()
+        self.peer.is_none_or(|peer| {
+            session::racks::stereo_peer(plan, self.address) == Some(peer)
+                && plan.set_target(peer, self.target, true).is_ok()
+        }) && plan.set_target(self.address, self.target, true).is_ok()
     }
+}
+
+#[test]
+fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
+    use shoal::dsp::{Id, Inlet, Key, Outlet, Port};
+    let port = |n, c: &str| Port {
+        id: Id(n),
+        label: c.into(),
+        channel: Some(c.into()),
+    };
+    let mut rack = Rack {
+        id: Id(1),
+        stages: vec![],
+        inputs: vec![
+            Inlet {
+                port: port(2, "FL"),
+                gain_db: 0.,
+            },
+            Inlet {
+                port: port(3, "FR"),
+                gain_db: 0.,
+            },
+        ],
+        outputs: vec![
+            Outlet::muted(port(4, "FR")),
+            Outlet::muted(port(5, "FL")),
+            Outlet::muted(port(6, "FC")),
+        ],
+    };
+    for (key, id, other) in [(Key::Gain, 2, 3), (Key::Trim, 5, 4)] {
+        let address = Address {
+            rack: rack.id,
+            processor: Id(id),
+            key,
+        };
+        let peer = Some(Address {
+            processor: Id(other),
+            ..address
+        });
+        let arg = json!({"address":address,"peer":peer,"values":[-6.0]}).to_string();
+        let mut change = Change::parse(&arg).unwrap();
+        let mut draft = rack.clone();
+        change.apply(&mut draft, true, None).unwrap();
+        assert_ne!(rack, draft);
+        change.apply(&mut rack, false, None).unwrap();
+        assert_eq!(rack, draft);
+        change.peer = Some(Address {
+            processor: Id(6),
+            ..address
+        });
+        assert!(change.apply(&mut rack, false, None).is_err());
+    }
+    assert!(rack.inputs.iter().all(|i| i.gain_db == -6.));
+    assert_eq!(
+        rack.outputs.iter().map(|o| o.trim_db).collect::<Vec<_>>(),
+        [-6., -6., 0.]
+    );
 }

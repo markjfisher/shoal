@@ -110,6 +110,7 @@ struct Draft {
 #[derive(Default)]
 pub(super) struct Editor {
     selected: Option<Address>,
+    linked: std::collections::HashSet<(shoal::dsp::Id, Parameter)>,
     draft: Option<Draft>,
     pending: Option<u64>,
     feedback: Option<(Color32, String)>,
@@ -233,8 +234,9 @@ impl Editor {
         }
         if let Some(tmp) = &w.transient {
             let addr = tmp.address;
-            let target = if let Some(i) = r.outputs.iter().position(|o| o.port.id == addr.processor)
-            {
+            let target = if tmp.peer.is_some() {
+                "FL + FR".to_owned()
+            } else if let Some(i) = r.outputs.iter().position(|o| o.port.id == addr.processor) {
                 destination(r, i)
             } else {
                 s.name(addr.processor).to_owned()
@@ -315,6 +317,24 @@ impl Editor {
             return;
         }
         self.selected = Some(entry.address);
+        let link_key = (r.id, entry.address.key);
+        let other = crate::session::racks::stereo_peer(r, entry.address);
+        if other.is_some() && w.transient.is_none() {
+            let mut linked = self.linked.contains(&link_key);
+            if ui
+                .add_enabled(!locked, Checkbox::new(&mut linked, "Link FL and FR"))
+                .changed()
+            {
+                if linked {
+                    self.linked.insert(link_key);
+                } else {
+                    self.linked.remove(&link_key);
+                }
+            }
+            if linked {
+                ui.small("Apply the same value to both channels.");
+            }
+        }
         let meta = Metadata::new(entry.address);
         ui.colored_label(
             TEXT,
@@ -332,7 +352,14 @@ impl Editor {
                 }
                 return;
             }
-            self.buttons(ui, p, tmp.address, Some(tmp.target), false, true);
+            self.buttons(
+                ui,
+                p,
+                (tmp.address, tmp.peer),
+                Some(tmp.target),
+                false,
+                true,
+            );
             return;
         }
         if self.lease.is_some() {
@@ -355,7 +382,9 @@ impl Editor {
             .as_ref()
             .map(|d| d.text.clone())
             .unwrap_or_else(|| raw(entry.saved));
+        let peer = other.filter(|_| self.linked.contains(&link_key));
         let old = text.clone();
+        let mut reset = false;
         ui.push_id(entry.address, |ui| {
             if let Some((lo, hi)) = meta.range {
                 let mut n = text
@@ -398,13 +427,23 @@ impl Editor {
                 }
                 p.clicked(check, "switch");
             }
+            if meta.unit == Unit::Decibels
+                && let Some(Value::Number(db)) = value(&text, meta)
+            {
+                let color = if db > 0. { GOLD } else { DIM };
+                ui.colored_label(
+                    color,
+                    format!("{:.1}% amplitude", 100. * 10f32.powf(db / 20.)),
+                );
+            }
             if p.clicked(ui.button("Reset to default"), "default") {
+                reset = true;
                 text = raw(meta.default);
             }
         });
-        if old != text {
+        if old != text || reset {
             self.feedback = None;
-            self.draft = (text != raw(entry.saved)).then(|| Draft {
+            self.draft = (text != raw(entry.saved) || peer.is_some()).then(|| Draft {
                 token: state.token(),
                 text: text.clone(),
                 reviewed: false,
@@ -440,7 +479,7 @@ impl Editor {
         self.buttons(
             ui,
             p,
-            entry.address,
+            (entry.address, peer),
             target,
             meta.adjustable && w.binding.is_some(),
             false,
@@ -451,12 +490,13 @@ impl Editor {
         &mut self,
         ui: &mut Ui,
         p: &mut Patchbay,
-        address: Address,
+        (address, peer): (Address, Option<Address>),
         target: Option<Value>,
         adjust: bool,
         held: bool,
     ) {
-        let command = |v| serde_json::json!({"address":address,"values":[v]}).to_string();
+        let command =
+            |v| serde_json::json!({"address":address,"values":[v],"peer":peer}).to_string();
         ui.horizontal_wrapped(|ui| {
             if p.clicked(ui.button("Cancel"), "cancel_target") {
                 if held {

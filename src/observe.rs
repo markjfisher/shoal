@@ -26,7 +26,7 @@ type Shared = Rc<RefCell<Inventory>>;
 struct Binding {
     local: u32,
     _listener: Box<dyn Listener>,
-    _proxy: Box<dyn ProxyT>,
+    _proxy: Box<dyn std::any::Any>,
 }
 
 // Registry removal can precede the server's reply to our bind. Keep only
@@ -251,6 +251,7 @@ fn bind(
     obj: &GlobalObject<&DictRef>,
     model: Shared,
     token: Token,
+    #[cfg(feature = "service")] volumes: Option<crate::patch::volume::Shared>,
 ) -> Result<Binding, pw::Error> {
     let permissions = obj.permissions.bits();
     let id = token.id;
@@ -263,16 +264,55 @@ fn bind(
     // Info events carry complete property dictionaries when properties change.
     // State-only notifications must retain the previous dictionary and vice versa.
     macro_rules! listen {
-        ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr $(, $node_props:expr)?) => {{
+        ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr $(, $node_props:expr,$access:ident)?) => {{
             let proxy: $ty = registry.bind(obj)?;
-            let listener = proxy
-                .add_listener_local()
+            let builder = proxy.add_listener_local();
+            $(
+            #[cfg(feature = "service")]
+            let $access = volumes.filter(|_| {
+                permissions & 0o100 != 0 && matches!(
+                    obj.props.and_then(|p| p.get("media.class")),
+                    Some("Audio/Sink" | "Audio/Source" | "Audio/Source/Virtual"
+                        | "Audio/Sink/Virtual" | "Stream/Output/Audio" | "Stream/Input/Audio")
+                )
+            });
+            #[cfg(feature = "service")]
+            let writable = Rc::new(Cell::new(false));
+            #[cfg(feature = "service")]
+            let builder = if let Some(bank) = $access.clone() {
+                let writable = writable.clone();
+                let current = model.clone();
+                builder.param(move |_, param, index, _, pod| {
+                    // Later Props objects can describe plugins on the node.
+                    if param == pw::spa::param::ParamType::Props && index == 0
+                        && current.borrow().current(token)
+                    {
+                        let mut levels = bank.lock().unwrap();
+                        if let Some(pod) = pod {
+                            levels.observe(token, pod, writable.get());
+                        } else {
+                            levels.remove(token.id);
+                        }
+                    }
+                })
+            } else {
+                builder
+            };
+            )?
+            let listener = builder
                 .info(move |$info| {
                     let mut inv = model.borrow_mut();
                     $(
                     #[cfg(feature = "service")]
+                    if let Some(param) = $info.params().iter()
+                        .find(|p| p.id() == pw::spa::param::ParamType::Props)
+                    {
+                        writable.set(permissions & 0o300 == 0o300
+                            && param.flags().contains(pw::spa::param::ParamInfoFlags::WRITE));
+                    }
+                    #[cfg(feature = "service")]
                     if $node_props && inv.current(token) {
-                        update_playback(&mut inv,id,$info.props());
+                        update_playback(&mut inv, id, $info.props());
                     }
                     )?
                     inv.update(token, |prior| {
@@ -290,6 +330,12 @@ fn bind(
                     });
                 })
                 .register();
+            $(
+            #[cfg(feature = "service")]
+            if $access.is_some() {
+                proxy.subscribe_params(&[pw::spa::param::ParamType::Props]);
+            }
+            )?
             Ok(Binding {
                 local: proxy.upcast_ref().id(),
                 _listener: Box::new(listener),
@@ -349,7 +395,8 @@ fn bind(
                     mask.contains(NodeChangeMask::STATE).then(|| info.state()),
                 )
             },
-            info.change_mask().contains(NodeChangeMask::PROPS)
+            info.change_mask().contains(NodeChangeMask::PROPS),
+            access
         ),
         ObjectType::Link => listen!(Link, |info, p, old| {
             if let Some(previous) =
@@ -522,6 +569,8 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
     };
     #[cfg(feature = "service")]
     let metadata_local = Rc::new(Cell::new(None));
+    #[cfg(feature = "service")]
+    let volumes = sink.patch().map(|(_, s)| s.volume.clone());
     let _core_listener = core
         .add_listener_local()
         .done({
@@ -543,7 +592,17 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let retired = retired.clone();
             #[cfg(feature = "service")]
             let metadata_local = metadata_local.clone();
+            #[cfg(feature = "service")]
+            let volumes = volumes.clone();
             move |id, _seq, code, msg| {
+                #[cfg(feature = "service")]
+                if matches!(code, -13 | -1 | -22 | -95)
+                    && volumes
+                        .as_ref()
+                        .is_some_and(|b| b.lock().unwrap().refused(id))
+                {
+                    return;
+                }
                 #[cfg(feature = "service")]
                 if metadata_local.get() == Some(id) && matches!(code, -2 | -13 | -1) {
                     // A refused move does not invalidate the registry. The
@@ -593,6 +652,8 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             let metadata = metadata.clone();
             #[cfg(feature = "service")]
             let metadata_local = metadata_local.clone();
+            #[cfg(feature = "service")]
+            let volumes = volumes.clone();
             move |obj| {
                 #[cfg(feature = "service")]
                 if clients
@@ -670,7 +731,14 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                     return;
                 };
                 let token = model.borrow_mut().announce(obj.id);
-                match bind(&registry, obj, model.clone(), token) {
+                match bind(
+                    &registry,
+                    obj,
+                    model.clone(),
+                    token,
+                    #[cfg(feature = "service")]
+                    volumes.clone(),
+                ) {
                     Ok(binding) => {
                         retired.borrow_mut().0.remove(&binding.local);
                         bindings.borrow_mut().insert(obj.id, binding);
@@ -680,6 +748,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             }
         })
         .global_remove({
+            let bindings = bindings.clone();
             let retired = retired.clone();
             let model = model.clone();
             #[cfg(feature = "service")]
@@ -697,6 +766,10 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                     inv.policy.default_sink = None;
                     inv.policy.targets.clear();
                     inv.dirty = true;
+                }
+                #[cfg(feature = "service")]
+                if let Some(bank) = &volumes {
+                    bank.lock().unwrap().remove(id)
                 }
                 model.borrow_mut().remove(id);
                 if let Some(binding) = bindings.borrow_mut().remove(&id) {
@@ -809,6 +882,25 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
             last_probe = Instant::now();
             probe = Some(sync()?);
             inventory.dirty = true;
+        }
+        #[cfg(feature = "service")]
+        if let Some((view, server)) = sink.patch() {
+            server.volume.lock().unwrap().dispatch(|token, pod| {
+                if inventory.dirty
+                    || !inventory.current(token)
+                    || !matches!(view.phase, crate::feed::Phase::Live)
+                {
+                    return None;
+                }
+                let bindings = bindings.borrow();
+                let binding = bindings.get(&token.id)?;
+                binding._proxy.downcast_ref::<Node>()?.set_param(
+                    pw::spa::param::ParamType::Props,
+                    0,
+                    pod,
+                );
+                Some(binding.local)
+            });
         }
         #[cfg(feature = "service")]
         if let Some((view, server)) = sink.patch()

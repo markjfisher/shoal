@@ -108,6 +108,56 @@ fn native_destination() {
     wait(&mut m, |m| m.pending.is_none() && m.owned.len() == 3);
     let mut pair = m.rows[0].pair.unwrap();
     let games = pair.1.0;
+    use patch::volume::{Action, Edit};
+    let bank = m.feed.1.volume.clone();
+    wait(&mut m, |_| bank.lock().unwrap().levels.contains_key(&games));
+    let level = || bank.lock().unwrap().levels[&games].clone();
+    let before = level();
+    assert!(
+        before.stereo() && before.adjustable && before.mutable,
+        "{before:?}"
+    );
+    for action in [
+        Action::Volume {
+            index: 0,
+            linked: true,
+            percent: 50.,
+        },
+        Action::Mute(true),
+        Action::Mute(false),
+    ] {
+        let before = level();
+        bank.lock()
+            .unwrap()
+            .begin(Edit { before, action }, "volume".into())
+            .unwrap();
+        wait(&mut m, |m| {
+            m.results.back().is_some_and(|(id, _, _)| id == "volume")
+        });
+        let (_, msg, result) = m.results.pop_back().unwrap();
+        assert!(result == Outcome::Complete, "{msg} {:?}", level());
+    }
+    assert_eq!(level().values, [0.125, 0.125]);
+    assert!(
+        bank.lock()
+            .unwrap()
+            .begin(
+                Edit {
+                    before,
+                    action: Action::Mute(true)
+                },
+                "stale".into()
+            )
+            .is_err()
+    );
+    assert!(
+        std::process::Command::new("wpctl")
+            .args(["set-volume", &games.id.to_string(), "1.0"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    wait(&mut m, |_| level().values == [1., 1.]);
     let mut sibling = player(false);
     wait(&mut m, |m| m.pending.is_none() && m.owned.len() == 6);
     for to in [Some(games), None] {

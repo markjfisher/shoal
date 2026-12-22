@@ -352,6 +352,7 @@ impl Navigation {
                 }
                 self.patch
                     .destination_controls(ui, graph, card.node.key, None);
+                self.patch.node_volume(ui, card.node.key);
                 details(ui, &card.node);
                 if let Facts::Node {
                     device: Some(id), ..

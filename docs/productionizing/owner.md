@@ -26,6 +26,16 @@ shoal
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
+## Live volume and rack gain
+
+Select an application or device node on the system graph. **Live volume** appears in the Inspector when the node reports levels or mute. Enable editing to change writable controls. Release the slider to apply a change, choose **100%** for unity, or toggle mute. Scrolling over the slider leaves the level alone. Amber indicates amplification. Shoal uses the desktop volume scale from 0 to 150% and displays the corresponding dB value. External changes appear here too. The desktop controls persistence of these levels. Shoal never restores them from the studio document.
+
+For a stereo node with matching levels, **Link FL and FR** starts on. Uncheck it for separate sliders. Linking unequal channels leaves them unchanged until the next adjustment sets them to the same value. Multichannel devices keep individual sliders.
+
+For a saved master level, open **Master → Mixer**, select **To / Out FL** and **Trim**, then check **Link FL and FR**. Choose **Set temporary** to audition, then **Cancel** to revert or **Save target** to keep both values. Input gain and output mute have their own link toggles. Mute is a saved switch. Rack percentages describe linear signal amplitude, so use dB to compare with desktop volume.
+
+When simplifying a mix, pause playback and move each stereo feed off the old path before connecting it to Master. Parallel paths can double the signal. Account for gain on any bypassed buses and keep independent monitoring sends intact.
+
 ## Application destinations after the Add and Replace upgrade
 
 - **Add** keeps the current destination. Use it for extra sends and individual channels. Existing rules continue unchanged. Turn Remember off for a temporary send. WirePlumber can persist moves, so Replace requires Remember.

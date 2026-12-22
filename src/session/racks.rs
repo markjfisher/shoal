@@ -28,6 +28,38 @@ pub(crate) fn ports(r: &Rack) -> impl Iterator<Item = (bool, &Port)> {
         .chain(r.outputs.iter().map(|o| (true, &o.port)))
 }
 
+/// Only a unique left/right pair on the same rack boundary can be linked.
+pub fn stereo_peer(r: &Rack, address: shoal::dsp::Address) -> Option<shoal::dsp::Address> {
+    use shoal::dsp::{Address, Key};
+    if r.id != address.rack {
+        return None;
+    }
+    let output = match address.key {
+        Key::Gain => false,
+        Key::Trim | Key::Mute => true,
+        _ => return None,
+    };
+    let unique = |channel: &str| {
+        let mut ids = ports(r)
+            .filter(|(out, p)| *out == output && p.channel.as_deref() == Some(channel))
+            .map(|(_, p)| p.id);
+        let id = ids.next()?;
+        ids.next().is_none().then_some(id)
+    };
+    let (l, r) = (unique("FL")?, unique("FR")?);
+    let processor = if address.processor == l {
+        r
+    } else if address.processor == r {
+        l
+    } else {
+        return None;
+    };
+    Some(Address {
+        processor,
+        ..address
+    })
+}
+
 #[derive(Default)]
 struct Budget {
     ports: usize,

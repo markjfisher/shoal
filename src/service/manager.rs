@@ -293,7 +293,8 @@ impl Manager {
             self.fault = Some(format!("Cannot persist rack recovery · {e}"));
             self.dirty = true;
         }
-        if self.sequence != *sent && !self.watchers.is_empty() {
+        let levels_changed = std::mem::take(&mut self.feed.1.volume.lock().unwrap().changed);
+        if (self.sequence != *sent || levels_changed) && !self.watchers.is_empty() {
             let status = self.snapshot(None);
             let bytes = ipc::frame(&status);
             let canvas = self
@@ -302,6 +303,9 @@ impl Manager {
                 .any(|w| w.canvas)
                 .then(|| ipc::frame(&self.canvas(status)));
             self.watchers.retain(|w| {
+                if !w.canvas && self.sequence == *sent {
+                    return true;
+                }
                 if w.queue
                     .try_send(if w.canvas {
                         canvas.clone().unwrap()
@@ -448,6 +452,22 @@ impl Manager {
         }
         self.receive();
         self.poll_destination();
+        let level = self.feed.1.volume.lock().unwrap().finish();
+        if let Some((ticket, status)) = level {
+            use patch::volume::Confirmation;
+            let (text, outcome) = match status {
+                Confirmation::Applied => ("Level confirmed", Outcome::Complete),
+                Confirmation::Rejected => (
+                    "Level rejected or stale · check current values",
+                    Outcome::Failed,
+                ),
+                Confirmation::Unconfirmed => {
+                    ("Level unconfirmed · check current values", Outcome::Unknown)
+                }
+            };
+            self.remember(ticket, text.into(), outcome);
+            self.sequence += 1;
+        }
         if (self.muted.is_none() || self.fixture_routing())
             && matches!(self.view.phase, Phase::Disconnected(_))
             && Instant::now() >= self.reconnect
@@ -1192,6 +1212,16 @@ impl Manager {
         if self.live() && self.fault.is_some() && v["code"] == 4 {
             v["code"] = json!(1);
         }
+        v["volumes"] = json!(
+            self.feed
+                .1
+                .volume
+                .lock()
+                .unwrap()
+                .levels
+                .values()
+                .collect::<Vec<_>>()
+        );
         v["document"] = json!(self.editor.base);
         v["projection"] = self
             .view
@@ -1376,6 +1406,7 @@ impl Manager {
                         | "manage"
                         | "patch"
                         | "patch-once"
+                        | "node-volume"
                         | "destination"
                         | "disconnect"
                         | "unlink-external"
@@ -1542,7 +1573,7 @@ impl Manager {
             (_, Some(_)) if rack => {}
             ("activate" | "stop", None)
             | (
-                "layout" | "patch" | "patch-once" | "destination" | "disconnect"
+                "layout" | "patch" | "patch-once" | "node-volume" | "destination" | "disconnect"
                 | "unlink-external" | "manage" | "add" | "pause" | "resume" | "narrow" | "forget",
                 Some(_),
             ) => {}
@@ -1686,7 +1717,7 @@ impl Manager {
         }
         // A scalar target changes no possible paths. Never trigger routing
         // reconciliation merely because someone adjusted a slider.
-        if !parameter {
+        if !parameter && msg.op != "node-volume" {
             self.dirty = self.model.is_none() && (self.muted.is_none() || self.fixture_routing());
         }
         match result {
@@ -1728,6 +1759,27 @@ impl Manager {
                 return Err(e);
             }
             return Ok("Layout saved".into());
+        }
+        if msg.op == "node-volume" {
+            let edit: patch::volume::Edit =
+                serde_json::from_str(arg).map_err(|_| "Invalid volume request")?;
+            if !msg.edit
+                || !self.active
+                || !self.muted.as_ref().is_some_and(|s| s.production())
+                || !g.cards.iter().any(|c| {
+                    c.node.key == edit.before.token && c.node.record.permissions & 0o300 == 0o300
+                })
+            {
+                return Err("Live editing and a writable audio node required".into());
+            }
+            self.feed
+                .1
+                .volume
+                .lock()
+                .unwrap()
+                .begin(edit, ticket.into())?;
+            self.remember(ticket.into(), "Adjusting level".into(), Outcome::Pending);
+            return Ok("Adjusting level".into());
         }
         if msg.op == "destination" {
             if !msg.edit
