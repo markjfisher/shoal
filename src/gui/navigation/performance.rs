@@ -1,5 +1,7 @@
 //! One-second, window-local samples. No recorder or polling in the service.
 use super::*;
+#[cfg(feature = "production")]
+mod measure;
 use crate::gui::{
     canvas::{BG, GOLD},
     managed::State,
@@ -22,6 +24,10 @@ pub(super) struct Performance {
 
 #[derive(Default)]
 struct Session {
+    #[cfg(feature = "production")]
+    probe: measure::Probe,
+    #[cfg(feature = "production")]
+    measuring: bool,
     instance: String,
     reports: meters::Reports,
     previous: Option<Instant>,
@@ -42,6 +48,8 @@ struct Row {
 }
 
 struct Timing {
+    rate: u64,
+    frames: u64,
     peak_ms: f64,
     budget_ms: f64,
     xruns: u64,
@@ -56,6 +64,8 @@ impl Timing {
             return None;
         }
         Some(Self {
+            rate,
+            frames,
             peak_ms: report["peak_render_ns"].as_u64()? as f64 / 1e6,
             budget_ms: frames as f64 * 1000. / rate as f64,
             xruns: report["progress"]["xruns"].as_u64()?,
@@ -348,7 +358,11 @@ impl Session {
                         ui.label(RichText::new(percent(r.cpu)).monospace().color(MINT));
                         if let Some(t) = &r.timing {
                             ui.monospace(format!("{:.3} ms", t.peak_ms));
-                            ui.monospace(format!("{:.2} ms", t.budget_ms));
+                            ui.monospace(format!("{:.2} ms", t.budget_ms))
+                                .on_hover_text(format!(
+                                    "{} Hz · {} frames per cycle",
+                                    t.rate, t.frames
+                                ));
                             for count in [t.late, t.xruns] {
                                 ui.colored_label(
                                     if count > 0 { GOLD } else { DIM },
@@ -375,7 +389,13 @@ impl Navigation {
     pub(in crate::gui) fn performance_open(&self) -> bool {
         self.performance.open
     }
-    pub(in crate::gui) fn performance_window(&mut self, ctx: &Context, live: bool) {
+    pub(in crate::gui) fn performance_window(
+        &mut self,
+        ctx: &Context,
+        live: bool,
+        _path: &std::path::Path,
+        _graph: Option<&Graph>,
+    ) {
         let panel = &mut self.performance;
         if !panel.open || !live || ctx.input(|i| i.viewport().minimized == Some(true)) {
             panel.session = None;
@@ -420,6 +440,33 @@ impl Navigation {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_width(560.);
+                #[cfg(feature = "production")]
+                if let Some(graph) = _graph {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(!session.measuring, "Performance")
+                            .clicked()
+                        {
+                            session.measuring = false;
+                            session.probe = Default::default();
+                        }
+                        if ui
+                            .selectable_label(session.measuring, "Measure path")
+                            .clicked()
+                        {
+                            session.measuring = true;
+                        }
+                    });
+                    ui.separator();
+                    if session.measuring {
+                        ui.heading("End-to-end latency");
+                        ui.small(
+                            "Measures the selected route at 48 kHz. Does not change compensation.",
+                        );
+                        session.probe.draw(ui, graph, _path, self.patch.enabled);
+                        return;
+                    }
+                }
                 session.draw(ui);
             });
         if !panel.open {
@@ -470,6 +517,8 @@ mod tests {
                 name: "Voice".into(),
                 cpu: Some(1.3),
                 timing: Some(Timing {
+                    rate: 48000,
+                    frames: 1024,
                     peak_ms: 1.1,
                     budget_ms: 21.33,
                     xruns: 0,
@@ -494,7 +543,7 @@ mod tests {
         }
         let weak = std::sync::Arc::downgrade(&session.reports);
         nav.performance.session = Some(session);
-        nav.performance_window(&ctx, true);
+        nav.performance_window(&ctx, true, std::path::Path::new(""), None);
         assert!(weak.upgrade().is_none());
         assert!(nav.performance.session.is_none());
     }

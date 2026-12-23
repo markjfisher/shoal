@@ -183,8 +183,18 @@ struct Host {
   virtual double parseValue(size_t index, const char *text) = 0;
   virtual string formatValue(size_t index, double value) = 0;
   atomic<bool> dirty{false}, invalid{false};
-  bool editor = false, stateful = false, active = false;
+  bool editor = false, stateful = false;
+  atomic<bool> active{false};
   int latency = -1;
+  // Only the audio thread parks a running processor. The main loop may
+  // touch its lifecycle only after observing this acknowledgement.
+  atomic<bool> restart{false}, parked{false};
+  atomic<int> liveLatency{-1};
+  int fade = 128;
+  double rateHz = 0;
+  int capacity = 0;
+  virtual void pauseProcessing() = 0;
+  virtual void reactivate() = 0;
   bool disconnected = false;
   int client = -1;
   Display *display = nullptr;
@@ -422,6 +432,8 @@ extern "C" bool fx_start(Host *h, const char *identity, const char *state,
                          double rate, int frames, bool active) {
   try {
     h->identity = identity;
+    h->rateHz = rate;
+    h->capacity = frames;
     auto s = object(json_tokener_parse(state));
     check(bool(s), "Bad state");
     h->restore(s.get());
@@ -430,6 +442,7 @@ extern "C" bool fx_start(Host *h, const char *identity, const char *state,
         h->update(i, h->pending[i]);
     if (active || h->module->vst)
       h->activate(rate, frames);
+    h->liveLatency = h->latency;
     if (!active && h->module->vst) {
       // Split controllers may receive sample rate and buffer size only as
       // output parameters. Prime the private stopped-editor copy with silence.
@@ -459,13 +472,32 @@ extern "C" float *fx_plane(Host *h, int side, int i) {
 }
 extern "C" bool fx_run(Host *h, int frames) {
   try {
-    return !h->invalid && h->process(frames);
+    if (h->invalid)
+      return false;
+    // Output planes have already been silenced by the caller.
+    if (h->parked.load(memory_order_acquire))
+      return true;
+    if (!h->process(frames))
+      return false;
+    const bool down = h->restart.load(memory_order_acquire);
+    if (down || h->fade < 128) {
+      for (int i = 0; i < frames; ++i) {
+        h->fade = clamp(h->fade + (down ? -1 : 1), 0, 128);
+        for (auto out : h->planes[1])
+          out[i] *= float(h->fade) / 128.f;
+      }
+      if (down && !h->fade) {
+        h->pauseProcessing();
+        h->parked.store(true, memory_order_release);
+      }
+    }
+    return true;
   } catch (...) {
     return false;
   }
 }
 extern "C" double fx_get(Host *h, int i) {
-  return i < 0             ? h->latency
+  return i < 0             ? h->liveLatency.load()
          : h->params[i].ro ? h->feedback[i].load()
                            : h->current(i);
 }
@@ -473,6 +505,17 @@ static void message(int fd, const string &s) {
   send(fd, s.data(), s.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 void Host::tick() {
+  if (parked.load(memory_order_acquire) && !invalid) {
+    restart = false;
+    try {
+      reactivate();
+      liveLatency = latency;
+      parked.store(false, memory_order_release);
+    } catch (...) {
+      invalid = true;
+      throw;
+    }
+  }
   idle();
   if (client < 0)
     return;
@@ -569,6 +612,15 @@ static void acceptEditor(int fd) {
   } catch (...) {
     target->detach();
     throw;
+  }
+}
+// Offline jobs share the lifecycle but never open a live editor listener.
+extern "C" bool fx_offline_tick(Host *h) {
+  try {
+    h->tick();
+    return !h->invalid;
+  } catch (...) {
+    return false;
   }
 }
 extern "C" void fx_tick() {

@@ -48,6 +48,8 @@ pub struct Node {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timing: Vec<crate::latency::Rule>,
     pub id: Id,
     pub inputs: Vec<Port>,
     pub outputs: Vec<Port>,
@@ -79,6 +81,7 @@ impl Network {
             inputs,
             nodes: vec![],
             cables: vec![],
+            timing: vec![],
             positions: BTreeMap::new(),
         };
         for p in processors {
@@ -183,6 +186,10 @@ impl Network {
         self.nodes.retain(|n| !ids.contains(&n.id));
         self.cables
             .retain(|e| !ids.contains(&e.from.0) && !ids.contains(&e.to.0));
+        self.timing.retain(|r| {
+            !ids.contains(&r.target())
+                && !matches!(r,crate::latency::Rule::Delay(_,from,_) if ids.contains(&from.0))
+        });
         self.positions.retain(|id, _| !ids.contains(id));
     }
     pub fn insert(&mut self, node: Node, on: Option<usize>) -> Result<()> {
@@ -190,6 +197,15 @@ impl Network {
             let e = self.cables.get_mut(i).ok_or("Stale cable")?;
             let input = e.from;
             e.from = Pin(node.id, 0);
+            use crate::latency::{Join, Rule};
+            for rule in &mut self.timing {
+                if let Rule::Delay(Join::Cable(to), from, _) = rule
+                    && *to == e.to
+                    && *from == input
+                {
+                    *from = e.from;
+                }
+            }
             self.cables.push(Cable::unity(input, Pin(node.id, 0)));
         }
         self.nodes.push(node);
@@ -212,6 +228,7 @@ impl Network {
             inputs: vec![],
             outputs: vec![],
             cables: vec![],
+            timing: vec![],
             positions: BTreeMap::new(),
         };
         let mut outside = vec![];
@@ -289,10 +306,16 @@ impl Network {
             .into_iter()
             .partition(|n| ids.contains(&n.id));
         child.nodes = inside;
+        let mut moved = HashMap::new();
         for i in 0..child.outputs.len() {
             let sink = Pin(key, i);
             if child.cables.iter().filter(|e| e.to == sink).count() > 1 {
                 let id = fresh()?;
+                for (&(sum, to), &index) in &outgoing {
+                    if sum && index == i {
+                        moved.insert(to, Pin(id, 0));
+                    }
+                }
                 child.nodes.push(Node {
                     id,
                     name: "Mix".into(),
@@ -307,6 +330,32 @@ impl Network {
             }
         }
         self.nodes = remaining;
+        use crate::latency::{Join, Rule};
+        self.timing.retain_mut(|r| {
+            let mut inside = ids.contains(&r.target());
+            if let Rule::Off(Join::Cable(to)) | Rule::Delay(Join::Cable(to), ..) = r
+                && let Some(&mix) = moved.get(to)
+            {
+                *to = mix;
+                inside = true;
+            }
+            if let Rule::Delay(Join::Cable(_), pin, _) = r {
+                let index = if inside {
+                    incoming.get(pin)
+                } else {
+                    outgoing.get(&(false, *pin))
+                };
+                if let Some(&i) = index {
+                    *pin = Pin(key, i)
+                }
+            }
+            if inside {
+                child.timing.push(*r);
+                false
+            } else {
+                true
+            }
+        });
         for id in ids {
             if let Some(pos) = self.positions.remove(id) {
                 child.positions.insert(*id, pos);
@@ -352,15 +401,31 @@ impl Network {
         patch(&mut outside, &right, &left)?;
         patch(&mut within, &left, &right)?;
         let child = self.scope_mut(key).unwrap();
+        child.remap_sources(key, |i| left.get(i).copied().flatten().map(|j| Pin(key, j)));
         child.inputs = inputs;
         child.outputs = outputs;
         child.cables = within;
+        self.remap_sources(key, |i| {
+            right.get(i).copied().flatten().map(|j| Pin(key, j))
+        });
         self.cables = outside;
         Ok(())
     }
+    fn remap_sources(&mut self, key: Id, map: impl Fn(usize) -> Option<Pin>) {
+        use crate::latency::{Join, Rule};
+        self.timing.retain_mut(|r| {
+            if let Rule::Delay(Join::Cable(_), pin, _) = r
+                && pin.0 == key
+            {
+                let Some(next) = map(pin.1) else { return false };
+                *pin = next;
+            }
+            true
+        })
+    }
     pub fn ungroup(&mut self, key: Id, fresh: &mut Fresh) -> Result<()> {
         let Some(Node {
-            kind: Kind::Rack(g),
+            kind: Kind::Rack(mut g),
             ..
         }) = self.node(key).cloned()
         else {
@@ -391,6 +456,8 @@ impl Network {
                 e.to = Pin(ids[0][e.to.1], 0)
             }
         }
+        self.remap_sources(key, |i| ids[1].get(i).map(|&k| Pin(k, 0)));
+        g.remap_sources(key, |i| ids[0].get(i).map(|&k| Pin(k, 0)));
         for mut e in g.cables {
             if e.from.0 == key {
                 e.from = Pin(ids[0][e.from.1], 0)
@@ -404,6 +471,7 @@ impl Network {
         self.nodes.extend(g.nodes);
         self.nodes.extend(bridges);
         self.positions.extend(g.positions);
+        self.timing.extend(g.timing);
         Ok(())
     }
 }
@@ -460,6 +528,9 @@ impl Template {
                         pin.0 = *keys.get(&pin.0).ok_or("Dangling snapshot pin")?
                     }
                 }
+                for r in &mut g.timing {
+                    r.remap(|id| keys.get(&id).copied().unwrap_or(id))
+                }
                 g.positions = std::mem::take(&mut g.positions)
                     .into_iter()
                     .map(|(id, p)| Ok((*keys.get(&id).ok_or("Stale position")?, p)))
@@ -481,6 +552,8 @@ impl Template {
 }
 enum Step {
     Sum {
+        to: Pin,
+        sources: Vec<Pin>,
         terms: Vec<(usize, f32)>,
         gain: f32,
         dst: usize,
@@ -525,6 +598,14 @@ impl Compiler {
             if value > limit {
                 return Err(format!("{name} limit {limit} exceeded ({value})"));
             }
+        }
+        use crate::latency::{MAX_DELAY, Rule};
+        if g.timing.len() > CABLES
+            || g.timing
+                .iter()
+                .any(|r| matches!(r,Rule::Delay(_,_,n)|Rule::Frames(_,n) if *n>MAX_DELAY))
+        {
+            return Err("Timing override exceeds limit".into());
         }
         if g.inputs.len() > MAX_PORTS || g.outputs.len() > MAX_PORTS {
             return Err("Limit 64 pins per side".into());
@@ -655,7 +736,13 @@ impl Compiler {
         let dst = self.planes;
         self.planes += 1;
         let terms = edges.iter().map(|e| (slots[&e.from], e.weight)).collect();
-        self.steps.push(Step::Sum { terms, gain, dst });
+        self.steps.push(Step::Sum {
+            to: edges[0].to,
+            sources: edges.iter().map(|e| e.from).collect(),
+            terms,
+            gain,
+            dst,
+        });
         dst
     }
 }
@@ -712,6 +799,51 @@ pub struct Program {
     local: Vec<Vec<f32>>,
 }
 impl Schedule {
+    pub(crate) fn timing(
+        &self,
+        t: &mut crate::latency::Plan,
+        ps: &[Instance],
+        wet: &[crate::latency::Age],
+    ) -> Vec<crate::latency::Age> {
+        use crate::latency::{Age, Join};
+        let mut ages = vec![Age::Empty; self.planes];
+        ages[1..1 + wet.len()].copy_from_slice(wet);
+        for step in &self.steps {
+            let lines = match step {
+                Step::Sum {
+                    to,
+                    sources,
+                    terms,
+                    dst,
+                    ..
+                } => {
+                    let inputs: Vec<_> = terms
+                        .iter()
+                        .zip(sources)
+                        .map(|(&(s, _), &p)| (p, ages[s]))
+                        .collect();
+                    let (age, lines) = t.join(Join::Cable(*to), &inputs);
+                    ages[*dst] = age;
+                    lines
+                }
+                Step::Plugin {
+                    index,
+                    inputs,
+                    start,
+                    count,
+                } => {
+                    let (age, lines) = t.plugin(
+                        &ps[*index],
+                        &inputs.iter().map(|&i| ages[i]).collect::<Vec<_>>(),
+                    );
+                    ages[*start..*start + *count].fill(age);
+                    lines
+                }
+            };
+            t.graph.push(lines);
+        }
+        self.returns.iter().map(|&s| ages[s]).collect()
+    }
     pub fn allocate(self) -> Program {
         Program {
             planes: vec![vec![0.; MAX_FRAMES]; self.planes],
@@ -728,6 +860,15 @@ impl Program {
         &mut self,
         lanes: &mut [Vec<f32>],
         n: usize,
+        call: impl FnMut(usize, &mut [Vec<f32>]) -> std::result::Result<u64, &'static str>,
+    ) -> std::result::Result<u64, &'static str> {
+        self.process_timed(lanes, n, None, call)
+    }
+    pub fn process_timed(
+        &mut self,
+        lanes: &mut [Vec<f32>],
+        n: usize,
+        mut timing: Option<&mut crate::latency::Plan>,
         mut call: impl FnMut(usize, &mut [Vec<f32>]) -> std::result::Result<u64, &'static str>,
     ) -> std::result::Result<u64, &'static str> {
         if lanes.len() != self.code.returns.len()
@@ -741,13 +882,21 @@ impl Program {
         for (i, lane) in lanes.iter().enumerate() {
             self.planes[i + 1][..n].copy_from_slice(&lane[..n]);
         }
-        for step in &self.code.steps {
+        for (step_i, step) in self.code.steps.iter().enumerate() {
             match step {
-                Step::Sum { terms, gain, dst } => {
+                Step::Sum {
+                    terms, gain, dst, ..
+                } => {
                     for k in 0..n {
                         let mut sum = 0f64;
-                        for &(s, w) in terms {
-                            sum += self.planes[s][k] as f64 * w as f64
+                        for (i, &(s, w)) in terms.iter().enumerate() {
+                            let x = self.planes[s][k] as f64;
+                            let x = if let Some(t) = timing.as_deref_mut() {
+                                t.sample(t.graph[step_i][i], x)
+                            } else {
+                                x
+                            };
+                            sum += x * w as f64;
                         }
                         let x = (sum * *gain as f64) as f32;
                         if !x.is_finite() {
@@ -763,7 +912,11 @@ impl Program {
                     count,
                 } => {
                     for (i, &s) in inputs.iter().enumerate() {
-                        self.local[i][..n].copy_from_slice(&self.planes[s][..n])
+                        self.local[i][..n].copy_from_slice(&self.planes[s][..n]);
+                        if let Some(t) = timing.as_deref_mut() {
+                            let l = t.graph[step_i][i];
+                            t.plane(l, &mut self.local[i][..n])
+                        }
                     }
                     ns += call(*index, &mut self.local)?;
                     for i in 0..*count {

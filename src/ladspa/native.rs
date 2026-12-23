@@ -74,7 +74,9 @@ struct Stats {
     inputs: AtomicU64,
     outputs: AtomicU64,
 }
+mod alignment;
 struct Swap {
+    timing: alignment::Active,
     // Empty destination capacity, new instances and a bounded move list are
     // prepared together. Old handles travel back in the retired schedule.
     units: Vec<Unit>,
@@ -127,6 +129,7 @@ struct Audio {
     stats: Arc<Stats>,
 }
 struct Owner {
+    timing: alignment::Publisher,
     control: dsp::Control,
     request: Request,
     next: Arc<Pending>,
@@ -146,7 +149,9 @@ impl Owner {
         let next = Arc::new(Pending::default());
         let (back, collect) = RingBuffer::new(1);
         let stats = Arc::new(Stats::default());
+        let (timing, active) = alignment::pair(&r.job, e.timing, e.latency);
         let schedule = Swap {
+            timing: active,
             units: e.units,
             prepared: vec![],
             moves: vec![],
@@ -171,6 +176,7 @@ impl Owner {
             stats: stats.clone(),
         };
         let o = Self {
+            timing,
             control: e.control,
             target: r.sequence,
             mixer: false,
@@ -204,7 +210,11 @@ impl Owner {
         {
             return Err("Invalid native publication".into());
         }
-        if q.network != old.network || q.processors != old.processors || q.paths != old.paths {
+        if q.network != old.network
+            || q.processors != old.processors
+            || q.paths != old.paths
+            || !dsp::same_layout(&q.plan, &old.plan)
+        {
             let program = q
                 .network
                 .as_ref()
@@ -254,7 +264,12 @@ impl Owner {
             .then(|| dsp_result(dsp::prepare(&q.plan, RATE)))
             .transpose()?;
             let (control, renderer) = replacement.unzip();
+            let values = self.timing.initial(old, q);
+            let plan = Plan::build(&q.plan, q.network.as_ref(), &q.processors, &values)?;
+            let (timing, active) = alignment::pair(q, plan, values);
+            self.timing = timing;
             self.next.publish(Swap {
+                timing: active,
                 program,
                 processors: q.processors.clone(),
                 sequence: r.sequence,
@@ -269,7 +284,7 @@ impl Owner {
             self.target = r.sequence;
             self.mixer = false;
         } else if q.plan != old.plan {
-            self.target = dsp_result(self.control.replace(&q.plan))?;
+            self.target = dsp_result(self.control.retarget(&q.plan))?;
             self.mixer = true;
         }
         self.request = r;
@@ -279,6 +294,7 @@ impl Owner {
     fn feedback(&mut self) -> Result<Value> {
         self.control.collect();
         while self.retired.pop().is_ok() {}
+        let (timing, settling) = self.timing.update(&self.request.job)?;
         let s = &self.stats;
         for _ in 0..128 {
             let Ok(report) = self.reports.pop() else {
@@ -306,7 +322,7 @@ impl Owner {
             .meters()
             .map(|m| json!({"window":m.window,"inputs":m.inputs,"outputs":m.outputs}));
         Ok(json!({
-            "version": 2, "source":"private-native", "rate":RATE,
+            "timing":timing,"settling":settling,"version": 2, "source":"private-native", "rate":RATE,
             "generation":self.request.job.generation, "received":self.request.sequence,
             "applied":self.applied, "applied_at":self.applied_at,
             "progress":progress, "first":progress.first, "samples":progress.samples,
@@ -341,6 +357,7 @@ impl Audio {
             if let Some(renderer) = swap.renderer.as_mut() {
                 std::mem::swap(renderer, &mut self.renderer);
             }
+            swap.timing.plan.inherit(&mut self.active.timing.plan);
             std::mem::swap(&mut *swap, &mut self.active);
             // Single producer reserved a slot above. No RT drop even on violation.
             if let Err(e) = self.retired.push(swap) {
@@ -354,7 +371,9 @@ impl Audio {
                 *x = if y.is_finite() { *y } else { 0. };
             }
         }
+        self.active.timing.boundary();
         let Ok(cost) = render_block(
+            &mut self.active.timing.plan,
             &mut self.active.program,
             &mut self.active.units,
             &mut self.renderer,
@@ -366,6 +385,7 @@ impl Audio {
         ) else {
             return false;
         };
+        self.active.timing.report(&self.active.units);
         let Some(mixer) = self.renderer.diagnostic_sequence() else {
             return false;
         };

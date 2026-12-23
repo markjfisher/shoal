@@ -350,6 +350,90 @@ pub enum Error {
     SafetyStop,
 }
 
+pub fn same_layout(a: &Rack, b: &Rack) -> bool {
+    if a.inputs
+        .iter()
+        .map(|x| x.port.id)
+        .ne(b.inputs.iter().map(|x| x.port.id))
+    {
+        return false;
+    }
+    a.stages.len() == b.stages.len()
+        && a.stages.iter().zip(&b.stages).all(|(x, y)| {
+            x.id == y.id
+                && match (&x.stage, &y.stage) {
+                    (Stage::Gain { source: a, .. }, Stage::Gain { source: b, .. }) => a == b,
+                    (Stage::Mix(a), Stage::Mix(b)) => {
+                        a.iter().map(|s| s.source).eq(b.iter().map(|s| s.source))
+                    }
+                    _ => false,
+                }
+        })
+        && a.outputs.len() == b.outputs.len()
+        && a.outputs.iter().zip(&b.outputs).all(|(x, y)| {
+            x.port.id == y.port.id
+                && x.dry_input == y.dry_input
+                && x.sends
+                    .iter()
+                    .map(|s| s.source)
+                    .eq(y.sends.iter().map(|s| s.source))
+        })
+}
+
+// Match timing slots to the actual lowered mixer, including intermediate mixes.
+pub(crate) fn mixer_timing(
+    r: &Rack,
+    wet: &[crate::latency::Age],
+    t: &mut crate::latency::Plan,
+) -> crate::plugins::Result<()> {
+    use crate::{
+        latency::{Age, Join, NONE},
+        network::Pin,
+    };
+    let (_, meta, code) = compile::compile(r).map_err(|e| format!("{e:?}"))?;
+    t.taps.resize(code.taps.len(), NONE);
+    let sources = |s: &compile::Sum, slots: &[Age]| {
+        code.taps[s.first..s.end]
+            .iter()
+            .map(|tap| {
+                let Key::Send(k) = meta.metadata[tap.gain].address.key else {
+                    unreachable!()
+                };
+                (Pin(k, 0), slots[tap.slot])
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut slots = wet.to_vec();
+    for op in &code.stages {
+        let total = match op {
+            compile::Instruction::Gain(tap) => slots[tap.slot],
+            compile::Instruction::Mix(s) if s.first == s.end => Age::Empty,
+            compile::Instruction::Mix(s) => {
+                let id = meta.metadata[code.taps[s.first].gain].address.processor;
+                let (age, lines) = t.join(Join::Mixer(id), &sources(s, &slots));
+                t.taps[s.first..s.end].copy_from_slice(&lines);
+                age
+            }
+        };
+        slots.push(total);
+    }
+    for (o, out) in code.outputs.iter().zip(&r.outputs) {
+        let mut xs = sources(&o.wet, &slots);
+        if let Some(k) = out.dry_input {
+            xs.push((Pin(k, 1), Age::Known(0)))
+        }
+        let (age, mut lines) = t.join(Join::Mixer(out.port.id), &xs);
+        t.dry.push(if o.dry.is_some() {
+            lines.pop().unwrap()
+        } else {
+            NONE
+        });
+        t.taps[o.wet.first..o.wet.end].copy_from_slice(&lines);
+        t.summary.outputs.push(age);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod mapping_tests {
     use super::*;

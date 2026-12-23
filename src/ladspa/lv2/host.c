@@ -305,6 +305,10 @@ void lv_start(Host *h) {
   }
 }
 float *lv_plane(Host *h, unsigned port) { return h->pins[port].data; }
+// Query legacy reportsLatency without changing stored plugin signatures.
+unsigned lv_latency_port(Host *h) {
+  return lilv_plugin_has_latency(h->p) ? lilv_plugin_get_latency_port_index(h->p) : UINT32_MAX;
+}
 float lv_read(Host *h, unsigned port) {
   Pin *q = h->pins + port;
   return q->property ? (q->seen ? q->reported : NAN) : q->x;

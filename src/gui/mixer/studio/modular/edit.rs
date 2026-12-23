@@ -1,5 +1,6 @@
 use super::*;
 pub(super) enum Action {
+    Timing(shoal::latency::Rule, bool),
     Add(Kind),
     Group,
     Swap(KeyId, KeyId),
@@ -83,6 +84,12 @@ impl Editor {
         let root = c.network.as_mut().unwrap();
         let g = root.scope_mut(scope).unwrap();
         match op {
+            Action::Timing(rule, reset) => {
+                g.timing.retain(|r| !rule.conflicts(*r));
+                if !reset {
+                    g.timing.push(rule)
+                }
+            }
             Action::Add(kind) => {
                 let id = fresh()?;
                 let name = format!(

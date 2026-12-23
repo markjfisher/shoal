@@ -292,7 +292,7 @@ fn plugin(index: u128, outputs: usize) -> shoal::plugins::Instance {
             label: "counter".into(),
             maker: "Fixture".into(),
             uid: 1,
-            lv2: None,
+            metadata: None,
             sha256: "0".repeat(64),
             ports: (0..=outputs)
                 .map(|i| Port {

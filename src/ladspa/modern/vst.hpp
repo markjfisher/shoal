@@ -220,7 +220,9 @@ struct VstHost : Host,
   tresult restartComponent(int32 f) override {
     if (f & kParamValuesChanged)
       dirty = true;
-    if (active && (f & (kReloadComponent | kIoChanged | kLatencyChanged)))
+    if (active && (f & kLatencyChanged))
+      restart = true;
+    if (active && (f & (kReloadComponent | kIoChanged)))
       invalid = true;
     return kResultOk;
   }
@@ -448,12 +450,21 @@ struct VstHost : Host,
     active = true;
     latency = dsp->getLatencySamples();
   }
-  void stop() {
+  void reactivate() override {
+    stop();
+    check(c->setActive(true) == kResultOk, "VST3 reactivation failed");
+    active = true;
+    latency = dsp->getLatencySamples();
+  }
+  void pauseProcessing() override {
     if (processing)
       dsp->setProcessing(false);
-    if (active)
+    processing = false;
+  }
+  void stop() {
+    pauseProcessing();
+    if (active.exchange(false))
       c->setActive(false);
-    processing = active = false;
   }
   bool process(int n) override {
     if (!processing) {

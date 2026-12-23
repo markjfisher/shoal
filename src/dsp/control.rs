@@ -244,6 +244,22 @@ impl Control {
             self.publish(Update::Parameters(self.catalog.linear())),
         ))
     }
+    /// Preserve tap history when the worker has verified the same routing.
+    pub fn retarget(&mut self, r: &Rack) -> Result<u64, Error> {
+        let (boundary, catalog, _) = compile::compile(r)?;
+        if boundary != self.boundary
+            || catalog.metadata.iter().map(|m| m.address).ne(self
+                .catalog
+                .metadata
+                .iter()
+                .map(|m| m.address))
+        {
+            return Err(Error::BoundaryChanged);
+        }
+        self.reserve()?;
+        self.catalog = catalog;
+        Ok(self.publish(Update::Parameters(self.catalog.linear())))
+    }
     pub fn replace(&mut self, r: &Rack) -> Result<u64, Error> {
         if self.catalog.desired != self.catalog.committed || self.staged.contains(&true) {
             return Err(Error::TransientActive);

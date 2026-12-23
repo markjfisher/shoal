@@ -14,7 +14,7 @@ from lab import Lab, REMOTE
 
 
 class Repatch(Fixture):
-    def __init__(self, stack):
+    def __init__(self, stack, setup=None):
         self.__dict__.update(vars(Lab(stack)))
         self.socket = self.root / REMOTE
         self.session = self.root / "studio.json"
@@ -38,6 +38,8 @@ class Repatch(Fixture):
             racks=[rack],
             nodes=[n for n in studio["nodes"] if n["key"] == rack["plan"]["id"]],
         )
+        if setup:
+            setup(doc, rack["plan"])
         self.session.write_text(json.dumps(doc))
         self.p = self.start(
             *self.base,

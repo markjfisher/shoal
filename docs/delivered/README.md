@@ -11,5 +11,6 @@
 | [005 · Floating LV2 editors](005-native-editors.md) | Owner confirmed RNNoise mono LV2 editing in both directions and recall on reopening. |
 | [006 · VST3 and CLAP effects](006-vst3-clap.md) | Owner accepted the integrated studio kit and rack editing refinements. |
 | [007 · Rack routing and reconnection](007-rack-routing.md) | New racks get conventional mixer sends. Live workers survive cable changes. |
+| [008 · Rack compensation and path measurement](008-latency.md) | Internal Auto alignment and an on-demand path probe. Desktop review pending. |
 
-Append one record per delivery in completion order. Use the next free number and a short name, for example `008-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.
+Append one record per delivery in completion order. Use the next free number and a short name, for example `009-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

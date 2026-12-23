@@ -793,12 +793,17 @@ pub fn duplicate(doc: &mut Session, source: Id) -> Result<Id> {
         }
     }
     for out in &mut r.outputs {
+        let original = out.port.id;
         out.port.id = fresh()?;
+        remap.insert(original, out.port.id);
         out.mute = true;
         out.dry_input = out.dry_input.map(|k| remap[&k]);
         for send in &mut out.sends {
             send.source = remap[&send.source]
         }
+    }
+    for choice in &mut g.timing {
+        choice.remap(|k| remap.get(&k).copied().unwrap_or(k))
     }
     let id = r.id;
     d.name.push_str(" copy");

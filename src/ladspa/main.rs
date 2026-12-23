@@ -2,6 +2,8 @@
 mod abi;
 #[cfg(feature = "lv2")]
 mod lv2;
+#[cfg(feature = "private-d5")]
+mod measure;
 #[cfg(feature = "lv2")]
 mod modern;
 #[cfg(feature = "private-d5")]
@@ -15,7 +17,25 @@ enum Unit {
     #[cfg(feature = "lv2")]
     Lv2(lv2::Unit),
 }
+use shoal::latency::{self, Plan};
 impl Unit {
+    fn initial_latency(&self) -> u32 {
+        match self {
+            #[cfg(feature = "lv2")]
+            Self::Modern(u) => u.latency(),
+            _ => latency::UNREPORTED,
+        }
+    }
+    fn latency(&self, port: Option<usize>) -> u32 {
+        match self {
+            Self::Ladspa(u) => port.map_or(latency::UNREPORTED, |i| u.latency(i)),
+            #[cfg(feature = "lv2")]
+            Self::Lv2(u) => u.latency(port),
+            #[cfg(feature = "lv2")]
+            Self::Modern(u) => u.latency(),
+        }
+    }
+
     fn new(path: &Path, p: &Instance, plan: &dsp::Rack) -> Result<Self> {
         // A graph instance is connected to private ordinal scratch planes.
         // The descriptor order is fixed by its verified signature.
@@ -93,6 +113,8 @@ use std::{
 };
 const LIMIT: usize = 4 * 1024 * 1024;
 struct Engine {
+    timing: Plan,
+    latency: Vec<u32>,
     network: Option<shoal::network::Network>,
     program: Option<shoal::network::Program>,
     control: dsp::Control,
@@ -129,13 +151,17 @@ impl Engine {
             }
         }
         let (control, renderer) = dsp_result(dsp::prepare(&q.plan, RATE))?;
-        let units = q
+        let units: Vec<Unit> = q
             .processors
             .iter()
             .zip(&q.paths)
             .map(|(p, path)| Unit::new(path, p, &q.plan))
             .collect::<Result<_>>()?;
+        let latency = units.iter().map(Unit::initial_latency).collect::<Vec<_>>();
+        let timing = Plan::build(&q.plan, q.network.as_ref(), &q.processors, &latency)?;
         Ok(Self {
+            timing,
+            latency,
             program,
             network: q.network.clone(),
             control,
@@ -224,11 +250,26 @@ impl Engine {
             unit.set(current);
         }
         if q.plan != self.plan {
-            dsp_result(self.control.replace(&q.plan))?;
+            if dsp::same_layout(&self.plan, &q.plan) {
+                dsp_result(self.control.retarget(&q.plan))?;
+            } else {
+                (self.control, self.renderer) = dsp_result(dsp::prepare(&q.plan, RATE))?;
+            }
             self.plan = q.plan;
         }
         self.sequence += u64::from(changed);
         let r = &self.plan;
+        let ports: Vec<_> = self
+            .processors
+            .iter()
+            .map(|p| latency::control(p, latency::rule(self.network.as_ref(), p.id)))
+            .collect();
+        if changed || remap {
+            self.latency = self.units.iter().map(Unit::initial_latency).collect();
+            let mut t = Plan::build(r, self.network.as_ref(), &self.processors, &self.latency)?;
+            t.inherit(&mut self.timing);
+            self.timing = t;
+        }
         let count = r.inputs.len();
         let mut lanes = vec![vec![0.; MAX_FRAMES]; count];
         let mut outputs = vec![vec![0.; MAX_FRAMES]; r.outputs.len()];
@@ -276,6 +317,7 @@ impl Engine {
             let audit = stats_alloc::Region::new(ALLOC);
             let start = Instant::now();
             foreign_ns += render_block(
+                &mut self.timing,
                 &mut self.program,
                 &mut self.units,
                 &mut self.renderer,
@@ -301,6 +343,21 @@ impl Engine {
             #[cfg(test)]
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             let ns = start.elapsed().as_nanos();
+            let mut retime = false;
+            for ((u, &port), v) in self.units.iter().zip(&ports).zip(&mut self.latency) {
+                #[cfg(feature = "lv2")]
+                if let Unit::Modern(effect) = u {
+                    effect.offline_tick()?;
+                }
+                let now = u.latency(port);
+                retime |= *v != now;
+                *v = now;
+            }
+            if retime {
+                let mut t = Plan::build(r, self.network.as_ref(), &self.processors, &self.latency)?;
+                t.inherit(&mut self.timing);
+                self.timing = t;
+            }
             run_ns += ns;
             max_ns = max_ns.max(ns);
             self.control.collect();
@@ -343,7 +400,7 @@ impl Engine {
             .map(|(u, p)| Ok((p.id.to_string(), u.readings(p)?)))
             .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
         #[allow(unused_mut)]
-        let mut result = json!({"scratch_bytes":self.program.as_ref().map(|p|p.bytes()),"generation":self.generation,"offline":true,"frames":self.frame,"meters":meters,"readings":readings,
+        let mut result = json!({"timing":self.timing.summary,"settling":self.timing.settling(),"scratch_bytes":self.program.as_ref().map(|p|p.bytes()),"generation":self.generation,"offline":true,"frames":self.frame,"meters":meters,"readings":readings,
             "sequence":self.sequence,"foreign_ns":foreign_ns,"run_ns":run_ns as u64,"max_ns":max_ns as u64,"sizes":sizes,"wet":wet,"output":final_audio});
         #[cfg(feature = "service-qa")]
         {
@@ -381,6 +438,7 @@ fn invalid_audio_reports_the_failed_processor_and_settings() {
 // supervised processing. Preparation, feedback and collection belong outside.
 #[allow(clippy::too_many_arguments)]
 fn render_block(
+    timing: &mut Plan,
     program: &mut Option<shoal::network::Program>,
     units: &mut [Unit],
     renderer: &mut dsp::Renderer,
@@ -396,7 +454,7 @@ fn render_block(
     if let Some(program) = program {
         let mut failed = None;
         elapsed += program
-            .process(lanes, n, |i, scratch| {
+            .process_timed(lanes, n, Some(timing), |i, scratch| {
                 units[i]
                     .process(scratch, n)
                     .inspect_err(|_| failed = Some(i))
@@ -404,7 +462,9 @@ fn render_block(
             .map_err(|reason| (failed, reason))?;
     } else {
         for (i, unit) in units.iter_mut().enumerate() {
+            timing.legacy_inputs(i, lanes, n);
             elapsed += unit.process(lanes, n).map_err(|reason| (Some(i), reason))?;
+            timing.restore_inputs(i, lanes, n);
         }
     }
     let mut ins = raw
@@ -421,7 +481,14 @@ fn render_block(
             .map_or(Output::Disconnected, |p| Output::Audio(&mut p[..n]))
     });
     renderer
-        .render(RATE, n, true, &ins[..raw.len()], &mut outs[..count])
+        .render_timed(
+            RATE,
+            n,
+            true,
+            &ins[..raw.len()],
+            &mut outs[..count],
+            Some(timing),
+        )
         .map_err(|_| (None, "Mixer safety stop"))?;
     Ok(elapsed)
 }
@@ -450,6 +517,8 @@ fn run() -> Result<()> {
         std::process::exit(native::worker());
     }
     match args.as_slice() {
+        #[cfg(feature = "private-d5")]
+        [op, params @ ..] if op == "measure" => measure::run(params),
         #[cfg(feature = "lv2")]
         [op, path] if op == "parse-value" => modern::parse_value(Path::new(path)),
         #[cfg(feature = "lv2")]
@@ -528,7 +597,6 @@ fn run() -> Result<()> {
                         &json!({"states":states,"state":captured,"readings":frame["readings"]}),
                     );
                 }
-                #[cfg(feature = "lv2")]
                 let frame = {
                     let mut frame = frame;
                     // Optional display data must never push an otherwise valid
@@ -537,6 +605,9 @@ fn run() -> Result<()> {
                         && serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len() >= 65536
                     {
                         frame.as_object_mut().unwrap().remove("display");
+                    }
+                    if serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len() >= 65536 {
+                        frame.as_object_mut().unwrap().remove("timing");
                     }
                     frame
                 };

@@ -1,6 +1,6 @@
 # Latency measurement and rack compensation
 
-**Proposed for review** · [Roadmap](../roadmap.md) · [R04, R06 and R10](../../PROJECT.md#3-product-requirements)
+**Approved design** · [Delivery and evidence](../delivered/008-latency.md) · [Roadmap](../roadmap.md) · [R04, R06 and R10](../../PROJECT.md#3-product-requirements)
 
 Align signals where Shoal combines them inside a rack. Keep independent monitoring, recording and playback paths at their own latency. Measure a complete route separately, on demand.
 
@@ -32,7 +32,7 @@ Align signals where Shoal combines them inside a rack. Keep independent monitori
 
    At each cable sum, mixer return, grouped main input, output sum or dry/wet blend, delay each contributing edge by the latest arrival minus its own arrival. Keep bypass aligned for transitions. Exclude disconnected pins. Preserve declared stereo relationships without aligning every rack output. Keep auxiliary sidechains independent unless explicitly grouped. Apply delay after fan-out, only on the branch entering the join. Never change external links, device buffers or the global quantum.
 
-   **Auto** is the proposed default. If an arrival is unknown, leave that join uncompensated, explain which input is unresolved and propagate uncertainty. Other joins still work. Allow a per-instance latency override including zero, a manual delay per incoming branch, or **Off** per join for intentional offsets. Include manual delays in downstream totals. Mark deliberately unequal sums as mixed timing. Show the reported value alongside overrides. Save only explicit choices using stable IDs in sessions and reusable racks. Reset restores Auto. Opening older files requires no rewrite.
+   **Auto** is the default. If an arrival is unknown, leave that join uncompensated, explain which input is unresolved and propagate uncertainty. Other joins still work. Allow a per-instance latency override including zero, a manual delay per incoming branch, or **Off** per join for intentional offsets. Include manual delays in downstream totals. Mark deliberately unequal sums as mixed timing. Show the reported value alongside overrides. Save only explicit choices using stable IDs in sessions and reusable racks. Reset restores Auto. Opening older files requires no rewrite.
 
 3. **Apply safely (R04).** Coalesce reports, compile off the audio thread and preallocate bounded per-edge delay buffers. Publish a generation-checked plan through the existing block-boundary swap. Preserve unaffected DSP and delay history, prime new buffers and crossfade changed taps. Retire storage off-thread. Show pending versus applied values until settled. If limits are exceeded, flag the affected join as unaligned and explain why. Never silently truncate a delay or allocate, lock or log in the callback.
 
@@ -46,4 +46,4 @@ Align signals where Shoal combines them inside a rack. Keep independent monitori
 - Check live changes for bounded transitions, no callback allocations and no unrelated rack interruption. Compare existing timing and xrun counters before and after.
 - Recover a known digital loop delay within one frame. Cancel a probe and reject an ambiguous return without leaving links or changing the session.
 
-**Review decision.** Enable Auto for existing and new racks wherever all contributing delays are known. This can change an existing parallel mix. Keep manual opt-out local to the join. One integrated studio kit follows approval. System-wide automatic alignment and the plugin laboratory remain outside this delivery.
+**Review decision.** Enable Auto for existing and new racks wherever all contributing delays are known. This can change an existing parallel mix. Keep manual opt-out local to the join. System-wide automatic alignment and the plugin laboratory remain outside this delivery.

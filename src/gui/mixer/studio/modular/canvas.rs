@@ -298,6 +298,7 @@ impl Editor {
         v: &mut View,
         edit: bool,
         action: &mut Option<Action>,
+        timing: Option<&shoal::latency::Summary>,
     ) {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let paint = ui.painter_at(area);
@@ -593,6 +594,19 @@ impl Editor {
                         if bright { MINT } else { *color },
                     ),
                 ));
+                if let Some(b) = sends::branch(timing, e)
+                    && b.delay > 0
+                {
+                    let at = line[line.len() / 3];
+                    paint.rect_filled(Rect::from_center_size(at, vec2(78., 19.)), 4, BG);
+                    paint.text(
+                        at,
+                        Align2::CENTER_CENTER,
+                        format!("+{} fr", b.delay),
+                        FontId::proportional(12.),
+                        MINT,
+                    );
+                }
                 if e.weight != 1. {
                     let at = line[line.len() / 2];
                     paint.rect_filled(Rect::from_center_size(at, vec2(54., 21.)), 4, BG);

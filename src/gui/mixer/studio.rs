@@ -671,7 +671,44 @@ impl Panel {
                 if stopped {
                     ui.small("Offline test signal only. No live audio.");
                 }
-                if let Some(n) = self.shown["readings"][t.id.to_string()]["latency_frames"].as_u64()
+                if let Ok(report) = serde_json::from_value::<shoal::latency::Report>(
+                    self.shown["timing"]["reports"][t.id.to_string()].clone(),
+                ) {
+                    let label = |n: u32| {
+                        format!(
+                            "{n} frames · {:.2} ms",
+                            n as f64 * 1000. / shoal::plugins::RATE as f64
+                        )
+                    };
+                    ui.colored_label(
+                        if report.effective.is_some() {
+                            MINT
+                        } else {
+                            GOLD
+                        },
+                        format!(
+                            "Latency · {} {}",
+                            report.source,
+                            report.frames.map(label).unwrap_or_default()
+                        ),
+                    );
+                    if report.overridden || report.frames != report.effective {
+                        ui.small(format!(
+                            "{} · {}",
+                            if report.overridden {
+                                "Manual override"
+                            } else {
+                                "Used for alignment"
+                            },
+                            report
+                                .effective
+                                .map(label)
+                                .unwrap_or_else(|| "Unknown".into())
+                        ));
+                    }
+                    ui.small("Adjust in Sends · Latency");
+                } else if let Some(n) =
+                    self.shown["readings"][t.id.to_string()]["latency_frames"].as_u64()
                 {
                     ui.colored_label(MINT, format!("Reported latency · {n} frames"));
                 } else if let Some(n) = t.plugin.metadata.as_ref().and_then(|m| m.latency) {

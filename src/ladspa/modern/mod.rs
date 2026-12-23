@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn fx_parse(h: Handle, index: usize, text: *const c_char) -> f64;
     fn fx_display() -> *const c_char;
     fn fx_capture(h: Handle) -> *const c_char;
+    fn fx_offline_tick(h: Handle) -> bool;
     fn fx_run(h: Handle, n: i32) -> bool;
     fn fx_plane(h: Handle, side: i32, index: i32) -> *mut f32;
     fn fx_set(h: Handle, index: i32, x: f32);
@@ -140,6 +141,24 @@ pub struct Unit {
     keys: Vec<(i32, String)>,
 }
 impl Unit {
+    pub(super) fn offline_tick(&self) -> Result<()> {
+        // SAFETY: called synchronously between offline blocks with no editor thread.
+        if unsafe { fx_offline_tick(self.handle.0) } {
+            Ok(())
+        } else {
+            Err("Offline effect restart failed".into())
+        }
+    }
+    pub(super) fn latency(&self) -> u32 {
+        // SAFETY: index -1 reads only the host's atomic latency, never the plugin.
+        let x = unsafe { fx_get(self.handle.0, -1) };
+        if x < 0. {
+            latency::UNREPORTED
+        } else {
+            latency::sample_count(x)
+        }
+    }
+
     fn load(path: &Path, p: &Instance, active: bool) -> Result<Self> {
         p.validate_controls()?;
         let mut handle = None;

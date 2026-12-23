@@ -191,6 +191,8 @@ impl eframe::App for App {
             matches!(self.view.phase, Phase::Live)
                 && self.nav.mixer.is_none()
                 && self.view.graph.is_some(),
+            &self.path,
+            self.view.graph.as_deref(),
         );
         if let Some(g) = self.view.graph.as_deref() {
             self.nav.patch.boundary_dialog(ui.ctx(), g);

@@ -250,3 +250,20 @@ In a rack in Managed edit, choose **+ Plugin** and search by effect name or form
 - Session export includes stored effect state and presets. The destination machine needs matching plugin builds and any external samples or licensed resources. Preserve a compatible session before using newer formats with an older build.
 
 See [M7 delivery notes](../delivered/006-vst3-clap.md) for compatibility boundaries.
+
+## Rack latency and path measurement
+
+**Auto is on for existing and new racks.** When two copies of the same signal are mixed, even a short delay on one can change the sound. Shoal delays the earlier branch at the join when it knows every contributing arrival time. A parallel mix may sound different after upgrading. An independent headphone send keeps its own timing.
+
+Open a rack and choose **Sends**. The Latency section shows output totals, each processor’s report and each join’s incoming and added frames. The graph marks delayed cables. For example, a direct signal meeting a chain of 96 and 32 frames gets 128 frames of delay at that join. The resulting mix is 2.67 ms behind the rack input at 48 kHz. A rack input starts at zero even if it already took time to reach the rack.
+
+- **Unknown** means a delay is missing, invalid or suspect. A reliable reported zero is usable. The [RNNoise measurements](../reports/M6.md) contradict its zero, so Shoal shows the report and leaves its effective delay unknown. The lag varied with settings.
+- In edit mode expand the processor to override its algorithmic latency in frames, including zero. This tells Shoal what delay is already present. For an ambiguous control output, select it only if it reports frames. **Reset** returns to plugin reporting.
+- Choose **Off** at a join to keep deliberate offsets. Applying a manual branch delay replaces Auto at that join and starts other branches at zero. Enter additional delays individually. **Mixed timing** means the contributions have different arrival times. Later joins preserve that uncertainty, including through nested racks. **Auto** clears manual choices at the join.
+- Explicit choices save with the rack. Allow a live change to settle before reading its final delay. A plugin that needs reactivation can briefly fade down and back up. Check overrides again after changing presets or lookahead.
+
+**Performance** shows processing time against the audio cycle budget. A 1,024-frame cycle at 48 kHz allows 21.33 ms for work. It does not imply that each processor delays audio by 21.33 ms.
+
+For a separate end-to-end check, open **Performance → Measure path** in edit mode. Choose the input to inject into and the output to observe. Use a quiet, isolated route. Lower monitoring first. The test signal reaches every downstream send and may reach speakers, calls or recordings. Hardware round trips need a physical return. Avoid feeding the return back into the send.
+
+Choose **Review path…** and check both ports. **Send test signal** sends three short bursts at about −48 dBFS. Cancel or close Performance to stop. Shoal discards captured samples and removes temporary links. It reports the measured delay, spread, correlation and clock settings, with available PipeWire buffering estimates shown separately. A weak, gated or ambiguous return may give no result. The current window covers 0–400 ms at 48 kHz. The result describes the complete selected path. Do not halve a round trip or use it directly as a plugin override.

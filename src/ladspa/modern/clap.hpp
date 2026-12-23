@@ -21,6 +21,13 @@ struct ClapHost : Host {
     return *static_cast<ClapHost *>(h->host_data);
   }
   static const void *extension(const clap_host_t *, const char *k) {
+    static const clap_host_latency_t latencyHost{[](auto h) {
+      // During activation the host reads latency immediately afterwards.
+      if (owner(h).active)
+        owner(h).restart = true;
+    }};
+    if (!strcmp(k, CLAP_EXT_LATENCY))
+      return &latencyHost;
     static const clap_host_thread_check_t tc{
         [](auto h) { return this_thread::get_id() == owner(h).mainThread; },
         [](auto) { return inAudio; }};
@@ -70,7 +77,7 @@ struct ClapHost : Host {
                    "https://localhost",
                    "1",
                    extension,
-                   [](auto h) { owner(h).invalid = true; },
+                   [](auto h) { owner(h).restart = true; },
                    [](auto) {},
                    [](auto h) { owner(h).callback = true; }};
   clap_input_events_t input{
@@ -196,6 +203,32 @@ struct ClapHost : Host {
     active = true;
     if (auto l = (const clap_plugin_latency_t *)p->get_extension(
             p, CLAP_EXT_LATENCY))
+      latency = l->get(p);
+  }
+  void pauseProcessing() override {
+    if (processing) {
+      inAudio = true;
+      p->stop_processing(p);
+      inAudio = processing = false;
+    }
+  }
+  void reactivate() override {
+    active = false;
+    p->deactivate(p);
+    // Retain planes and queues. Refuse a changed layout before resuming.
+    auto ports = (const clap_plugin_audio_ports_t *)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
+    check(ports, "CLAP ports missing");
+    for (int side = 0; side < 2; side++) {
+      check(ports->count(p, !side) == buses[side].size(), "CLAP bus count changed");
+      for (uint32 i = 0; i < buses[side].size(); i++) {
+        clap_audio_port_info_t info{};
+        check(ports->get(p, i, !side, &info) && info.id == buses[side][i].id &&
+              int(info.channel_count) == buses[side][i].channels, "CLAP bus changed");
+      }
+    }
+    check(p->activate(p, rateHz, 1, capacity), "CLAP reactivation failed");
+    active = true;
+    if (auto l = (const clap_plugin_latency_t *)p->get_extension(p, CLAP_EXT_LATENCY))
       latency = l->get(p);
   }
   void event(int i, double x) {

@@ -10,7 +10,7 @@ mod edit;
 mod inspector;
 mod sends;
 use edit::{Action, serial_next, snapshot, spliceable};
-use sends::{matrix, reports};
+use sends::matrix;
 mod library;
 type Positions = BTreeMap<KeyId, [f32; 2]>;
 fn fresh() -> Result<KeyId> {
@@ -443,6 +443,7 @@ impl Editor {
             if click(ui, p, edit, "+ Rack", "child_add") {
                 let create = || -> Result<Network> {
                     Ok(Network {
+                        timing: vec![],
                         id: fresh()?,
                         inputs: vec![shoal::dsp::Port {
                             id: fresh()?,
@@ -564,18 +565,42 @@ impl Editor {
         if !self.notice.is_empty() {
             ui.colored_label(MINT, &self.notice);
         }
+        let timing =
+            serde_json::from_value::<shoal::latency::Summary>(panel.shown["timing"].clone()).ok();
         if self.matrix {
-            let mut info = HashMap::new();
-            reports(
-                root,
+            let preview = if timing.is_none() {
+                shoal::latency::Plan::preview(r, root, &c.processors).ok()
+            } else {
+                None
+            };
+            if timing.is_none() {
+                ui.colored_label(GOLD, "Preview · waiting for live reports");
+            } else if panel.shown["settling"] == true {
+                ui.colored_label(GOLD, "Updating delays · target values shown");
+            }
+            matrix(
+                ui,
+                g,
+                &mut view,
+                edit,
+                &mut action,
+                p,
+                timing.as_ref().or(preview.as_ref()),
+                r,
                 c,
-                &panel.shown,
-                &vec![Some(0.); root.inputs.len()],
-                &mut info,
-            );
-            matrix(ui, g, &mut view, edit, &mut action, p, &info)
+            )
         } else if self.graph {
-            self.canvas(ui, p, r, g, c, &mut view, edit, &mut action);
+            self.canvas(
+                ui,
+                p,
+                r,
+                g,
+                c,
+                &mut view,
+                edit,
+                &mut action,
+                timing.as_ref(),
+            );
         } else {
             ScrollArea::vertical()
                 .id_salt(("cards", scope))

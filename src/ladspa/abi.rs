@@ -2,6 +2,7 @@
 //! All descriptor pointers, strings and callbacks are foreign and trusted
 //! only inside this disposable process. No foreign pointer crosses IPC.
 use libloading::Library;
+use shoal::latency;
 use shoal::{
     dsp::{MAX_FRAMES, Rack},
     plugins::*,
@@ -219,8 +220,13 @@ pub struct Unit {
     outputs: Vec<(usize, usize)>,
     control_in: Vec<(usize, String)>,
     control_out: Vec<(usize, String)>,
+    latency_port: Option<usize>,
 }
 impl Unit {
+    pub(super) fn latency(&self, i: usize) -> u32 {
+        latency::sample_count(self.buffers[i][0] as f64)
+    }
+
     pub fn new(path: &Path, inst: &Instance, plan: &Rack) -> Result<Self> {
         inst.validate(plan)?;
         let module = Module::open(path, &inst.plugin.sha256)?;
@@ -276,6 +282,7 @@ impl Unit {
             outputs,
             control_in,
             control_out,
+            latency_port: latency::control(inst, None),
         })
     }
     pub fn set(&mut self, inst: &Instance) {
@@ -286,6 +293,7 @@ impl Unit {
     pub fn readings(&self) -> std::collections::BTreeMap<String, f32> {
         self.control_out
             .iter()
+            .filter(|(i, _)| self.buffers[*i][0].is_finite())
             .map(|(i, k)| (k.clone(), self.buffers[*i][0]))
             .collect()
     }
@@ -320,7 +328,7 @@ impl Unit {
         if self
             .control_out
             .iter()
-            .any(|(i, _)| !self.buffers[*i][0].is_finite())
+            .any(|(i, _)| Some(*i) != self.latency_port && !self.buffers[*i][0].is_finite())
         {
             return Err("Invalid control output");
         }

@@ -6,6 +6,7 @@ use super::{
     meter::Meter,
     *,
 };
+use crate::latency::Plan;
 use rtrb::{Consumer, Producer, PushError};
 use std::sync::{Arc, atomic::Ordering::*};
 
@@ -85,14 +86,21 @@ impl Engine {
             inputs,
         }
     }
-    fn sum(&self, s: &Sum) -> f64 {
+    fn sum(&self, s: &Sum, mut timing: Option<&mut Plan>) -> f64 {
         let mut y = 0.;
-        for t in &self.program.taps[s.first..s.end] {
-            y += self.slots[t.slot] * self.params[t.gain].current;
+        for i in s.first..s.end {
+            let t = &self.program.taps[i];
+            let x = self.slots[t.slot];
+            let x = if let Some(p) = timing.as_deref_mut() {
+                p.sample(p.taps[i], x)
+            } else {
+                x
+            };
+            y += x * self.params[t.gain].current;
         }
         y
     }
-    fn tick(&mut self, raw: &[f64]) {
+    fn tick(&mut self, raw: &[f64], mut timing: Option<&mut Plan>) {
         for p in &mut self.params {
             p.tick()
         }
@@ -102,22 +110,29 @@ impl Engine {
         for (i, op) in self.program.stages.iter().enumerate() {
             self.slots[self.inputs + i] = match op {
                 Instruction::Gain(t) => self.slots[t.slot] * self.params[t.gain].current,
-                Instruction::Mix(s) => self.sum(s),
+                Instruction::Mix(s) => self.sum(s, timing.as_deref_mut()),
             }
         }
     }
-    fn output(&self, i: usize, raw: &[f64]) -> f64 {
+    fn output(&self, i: usize, raw: &[f64], mut timing: Option<&mut Plan>) -> f64 {
         let o = &self.program.outputs[i];
         let mute = self.params[o.mute].current;
+        let dry = o.dry.map_or(0., |slot| raw[slot]);
+        let dry = if let Some(p) = timing.as_deref_mut() {
+            p.sample(p.dry[i], dry)
+        } else {
+            dry
+        };
+        let wet = self.sum(&o.wet, timing) * self.params[o.trim].current;
         if mute == 1. {
             return 0.;
         }
         let bypass = self.params[o.bypass].current;
-        let dry = o.dry.map_or(0., |slot| raw[slot]);
+
         if bypass == 1. {
             return dry * (1. - mute);
         }
-        let wet = self.sum(&o.wet) * self.params[o.trim].current;
+
         if !wet.is_finite() || wet.abs() > f64::from(f32::MAX) {
             return f64::NAN;
         }
@@ -262,6 +277,17 @@ impl Renderer {
         ins: &[Input],
         outs: &mut [Output],
     ) -> Result<(), Error> {
+        self.render_timed(rate, n, continuous, ins, outs, None)
+    }
+    pub fn render_timed(
+        &mut self,
+        rate: u32,
+        n: usize,
+        continuous: bool,
+        ins: &[Input],
+        outs: &mut [Output],
+        mut timing: Option<&mut Plan>,
+    ) -> Result<(), Error> {
         if let Err(e) = self.check(rate, n, continuous, ins, outs) {
             self.silence(n, outs);
             return Err(e);
@@ -305,17 +331,17 @@ impl Renderer {
             let wet = &*raw;
             #[cfg(feature = "studio")]
             let wet = &wet[..raw.len()];
-            self.active.tick(wet);
+            self.active.tick(wet, timing.as_deref_mut());
             if let Some(old) = &mut self.previous {
-                old.tick(wet)
+                old.tick(wet, None)
             }
             let old_weight = f64::from(self.fade_left.saturating_sub(1)) / f64::from(self.duration);
             for (i, o) in outs.iter_mut().enumerate() {
-                let mut y = self.active.output(i, raw);
+                let mut y = self.active.output(i, raw, timing.as_deref_mut());
                 if old_weight != 0.
                     && let Some(old) = &self.previous
                 {
-                    y = old_weight * old.output(i, raw) + (1. - old_weight) * y;
+                    y = old_weight * old.output(i, raw, None) + (1. - old_weight) * y;
                 }
                 let mut sample = (y * self.start.current) as f32;
                 if !sample.is_finite() {

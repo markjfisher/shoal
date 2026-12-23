@@ -5,6 +5,7 @@
 | Priorities, small improvements or an idea to add | [Roadmap and backlog](roadmap.md) |
 | What shipped and how it was verified | [Numbered deliveries](delivered/README.md) |
 | Installation, upgrades, daily use or recovery | [Owner guide](productionizing/owner.md) |
+| Checking delay, adjusting compensation or measuring a route | [Rack latency](productionizing/owner.md#rack-latency-and-path-measurement) |
 | Creating virtual devices or importing a PipeWire drop-in | [Virtual audio](virtual-audio.md) |
 | UI behaviour for developers and coding assistants | [Interaction conventions](design/ui-conventions.md) |
 | Requirements and original milestones | [Charter](../PROJECT.md) and [milestone specifications](milestones/) |

@@ -6,11 +6,10 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | [Latency measurement and rack compensation](design/latency.md) · Proposal ready for review. | R04, R06, R10 |
-| 2 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
-| 3 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
-| 4 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
-| 5 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
+| Next | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
+| 2 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
+| 3 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
+| 4 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
 
 ## Alongside daily use
 

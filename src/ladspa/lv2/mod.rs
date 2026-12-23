@@ -13,6 +13,7 @@ unsafe extern "C" {
     fn lv_start(h: Handle);
     fn lv_plane(h: Handle, i: u32) -> *mut f32;
     fn lv_run(h: Handle, n: u32) -> i64;
+    fn lv_latency_port(h: Handle) -> u32;
     fn lv_read(h: Handle, i: u32) -> f32;
     fn lv_capture(h: Handle) -> *const c_char;
     fn lv_close(h: Handle);
@@ -54,6 +55,7 @@ pub struct Unit {
     verified: Controls,
     dirty: bool,
     rn: bool,
+    latency_port: Option<usize>,
 }
 impl Drop for Unit {
     fn drop(&mut self) {
@@ -62,6 +64,14 @@ impl Drop for Unit {
     }
 }
 impl Unit {
+    pub(super) fn latency(&self, port: Option<usize>) -> u32 {
+        let Some(i) = port.or(self.latency_port) else {
+            return latency::UNREPORTED;
+        };
+        // SAFETY: the control pin was selected from the verified signature.
+        latency::sample_count(unsafe { lv_read(self.h, i as u32) } as f64)
+    }
+
     pub fn new(path: &Path, p: &Instance, r: &dsp::Rack) -> Result<Self> {
         p.validate(r)?;
         let ds = probe(path, &p.plugin.sha256)?;
@@ -86,6 +96,7 @@ impl Unit {
             verified: Controls::new(),
             dirty: true,
             rn: p.plugin.label == RN,
+            latency_port: None,
         };
         let lane = |id| r.inputs.iter().position(|i| i.port.id == id).unwrap();
         let pins = &p.plugin.metadata.as_ref().unwrap().pins;
@@ -105,6 +116,14 @@ impl Unit {
                 u.feedback.push((index, pin.key.clone()))
             }
         }
+        // SAFETY: live Lilv instance, queried once on the owner thread.
+        let legacy = unsafe { lv_latency_port(h) };
+        u.latency_port = latency::control(p, None).or_else(|| {
+            u.feedback
+                .iter()
+                .find(|(i, _)| *i == legacy)
+                .map(|_| legacy as usize)
+        });
         u.set(p);
         // SAFETY: restore and connections are complete before activation.
         unsafe { lv_start(h) }
@@ -192,6 +211,9 @@ impl Unit {
             // SAFETY: stable output-control index after the last run.
             let x = unsafe { lv_read(self.h, *i) };
             if !x.is_finite() {
+                if Some(*i as usize) == self.latency_port {
+                    continue;
+                }
                 return Err("Invalid LV2 control".into());
             }
             out.insert(key.clone(), x);
