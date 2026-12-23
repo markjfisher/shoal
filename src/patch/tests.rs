@@ -66,7 +66,7 @@ fn fixture() -> Inventory {
 fn hdmi_without_serial_can_patch_once_on_playback_and_monitor_ports() {
     use crate::session::{
         Session,
-        resolve::{Index, MISSING_SERIAL},
+        resolve::{Index, MISSING_HARDWARE_ID},
     };
     let mut inv = fixture();
     add(
@@ -128,7 +128,7 @@ fn hdmi_without_serial_can_patch_once_on_playback_and_monitor_ports() {
         assert_eq!(plan.legs.len(), 2);
         assert_eq!(
             crate::service::canvas::preview(&session, &g, &plan, false, &index).unwrap_err(),
-            MISSING_SERIAL
+            MISSING_HARDWARE_ID
         );
     }
 }

@@ -220,12 +220,20 @@ impl Layout {
                 .cloned()
                 .map_or_else(|| resolve::candidate(g, c), Ok)
                 .and_then(|s| index.unique(&s).map(|_| s));
-            let s = match candidate
-                .map(PositionKey::Verified)
-                .or_else(|e| hints.remove(&k).map(PositionKey::Peripheral).ok_or(e))
-            {
-                Ok(key) => key,
-                Err(e) => {
+            // A newly available PCI selector must not displace a position
+            // saved by an older build. Keep that hint strictly layout-only.
+            let peripheral = hints.remove(&k).map(PositionKey::Peripheral);
+            let s = match (candidate, peripheral) {
+                (
+                    Ok(Selector::Hardware {
+                        device: crate::model::HardwareId::Pci { .. },
+                        ..
+                    }),
+                    Some(key),
+                ) if saved.contains_key(&key) => key,
+                (Ok(selector), _) => PositionKey::Verified(selector),
+                (Err(_), Some(key)) => key,
+                (Err(e), None) => {
                     temporary.push((
                         k,
                         format!(

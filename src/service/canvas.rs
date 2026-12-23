@@ -25,7 +25,7 @@ pub fn projection(g: &Graph) -> Value {
 }
 #[cfg(feature = "gui")]
 pub fn decode(value: Value) -> Result<Graph> {
-    let (mut graph, evidence): (Graph, Vec<Vec<Option<String>>>) =
+    let (mut graph, evidence): (Graph, Vec<Value>) =
         serde_json::from_value(value).map_err(|e| e.to_string())?;
     if evidence.len() != graph.devices.len() + graph.cards.len() {
         return Err("Incomplete identity snapshot".into());
@@ -36,22 +36,20 @@ pub fn decode(value: Value) -> Result<Graph> {
         .chain(graph.cards.iter_mut().map(|c| &mut c.node))
         .zip(evidence)
     {
-        match (&mut item.record.facts, fields.as_slice()) {
-            (Facts::Device { hardware, .. }, [h]) => *hardware = h.clone(),
-            (
-                Facts::Node {
-                    profile,
-                    application,
-                    target,
-                    stream,
-                    ..
-                },
-                [p, a, s, t],
-            ) => {
-                *profile = p.clone();
-                *application = a.clone();
-                *stream = s.clone();
-                *target = t.clone();
+        match &mut item.record.facts {
+            Facts::Device { hardware, .. } => {
+                [*hardware] =
+                    serde_json::from_value::<[_; 1]>(fields).map_err(|e| e.to_string())?;
+            }
+            Facts::Node {
+                profile,
+                application,
+                target,
+                stream,
+                ..
+            } => {
+                [*profile, *application, *stream, *target] =
+                    serde_json::from_value::<[_; 4]>(fields).map_err(|e| e.to_string())?;
             }
             _ => return Err("Invalid identity snapshot".into()),
         }

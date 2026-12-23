@@ -1,4 +1,4 @@
-use crate::model::{Direction, Facts, Inventory, Media, Record, Token};
+use crate::model::{Direction, Facts, HardwareId, Inventory, Media, Record, Token};
 use pipewire as pw;
 use pw::{
     device::Device,
@@ -97,6 +97,26 @@ impl Properties<'_> {
     fn string(&self, key: &str) -> Option<String> {
         self.0?.get(key).map(str::to_owned)
     }
+    fn hardware(&self) -> Option<HardwareId> {
+        if let Some(serial) = self
+            .string("device.serial")
+            .filter(|s| !s.trim().is_empty())
+        {
+            return Some(HardwareId::Serial(serial));
+        }
+        let p = self.0?;
+        if p.get("device.bus") != Some("pci") || p.get("media.class") != Some("Audio/Device") {
+            return None;
+        }
+        let id = HardwareId::Pci {
+            path: self.string("device.bus-path")?.to_ascii_lowercase(),
+            vendor: self.string("device.vendor.id")?.to_ascii_lowercase(),
+            product: self.string("device.product.id")?.to_ascii_lowercase(),
+            name: self.string("device.name")?,
+        };
+        id.valid().then_some(id)
+    }
+
     fn number<T: std::str::FromStr>(&self, key: &str) -> Option<T> {
         parse(key, self.0?.get(key)?)
     }
@@ -353,7 +373,7 @@ fn bind(
                 previous.clone()
             } else {
                 Facts::Device {
-                    hardware: p.string("device.serial"),
+                    hardware: p.hardware(),
                     name: p.string("device.name"),
                     description: p.string("device.description"),
                     class: p.string("media.class"),
@@ -957,6 +977,32 @@ mod tests {
         assert!(retired.consume(0, -2, "unknown resource 241 op:7"));
         assert!(!retired.consume(0, -2, "unknown resource 241 op:7"));
         assert!(!retired.consume(241, -2, "no global 230"));
+    }
+
+    #[test]
+    fn pci_fallback_requires_complete_audio_device_properties_and_prefers_serial() {
+        let mut p = properties! {
+            "device.bus"=>"pci", "media.class"=>"Audio/Device",
+            "device.bus-path"=>"pci-0000:01:00.1",
+            "device.vendor.id"=>"0x10de", "device.name"=>"alsa_card.pci-0000_01_00.1"
+        };
+        assert_eq!(Properties(Some(p.dict())).hardware(), None);
+        p.insert("device.product.id", "0x22bc");
+        assert!(matches!(
+            Properties(Some(p.dict())).hardware(),
+            Some(HardwareId::Pci { .. })
+        ));
+        p.insert("device.bus-path", "pci-0000:01:00.8");
+        assert_eq!(Properties(Some(p.dict())).hardware(), None);
+        p.insert("device.bus-path", "pci-0000:01:00.1");
+        p.insert("device.bus", "usb");
+        assert_eq!(Properties(Some(p.dict())).hardware(), None);
+        p.insert("device.bus", "pci");
+        p.insert("device.serial", "stable");
+        assert_eq!(
+            Properties(Some(p.dict())).hardware(),
+            Some(HardwareId::Serial("stable".into()))
+        );
     }
 
     #[cfg(feature = "service")]

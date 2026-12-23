@@ -214,7 +214,7 @@ fn hardware_profile_remap_preserves_routing_and_missing_positions() {
             name: None,
             class: None,
             description: None,
-            hardware: Some("SHOAL-FIXTURE-01".into()),
+            hardware: Some(crate::model::HardwareId::Serial("SHOAL-FIXTURE-01".into())),
         },
     );
     let mut n = node("capture");
@@ -329,7 +329,9 @@ fn peripheral_layout_survives_reordered_ids_and_never_becomes_a_route() {
                             name: Some(parent.into()),
                             description: None,
                             class: None,
-                            hardware: name.starts_with("hd60").then(|| "shared-serial".into()),
+                            hardware: name
+                                .starts_with("hd60")
+                                .then(|| crate::model::HardwareId::Serial("shared-serial".into())),
                         },
                     );
                     *device = Some(id + 10);
@@ -429,4 +431,104 @@ fn indistinguishable_peripherals_skip_saved_position_until_unique() {
     layout.reconcile(&graph(&inv), &mut ws, size);
     assert_eq!(ws.positions[&inv.token(2)], saved_position);
     assert!(layout.blocked.is_empty());
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn pci_routes_survive_renumbering_but_require_exact_unique_hardware() {
+    use crate::{
+        model::HardwareId,
+        patch::{Pair, gesture},
+        service::canvas,
+    };
+    let device = |product: &str| HardwareId::Pci {
+        path: "pci-0000:01:00.1".into(),
+        vendor: "0x10de".into(),
+        product: product.into(),
+        name: "alsa_card.pci-0000_01_00.1".into(),
+    };
+    let fixture = |base: u32, identity: Option<HardwareId>, duplicate: bool| {
+        let mut inv = Inventory::new(base.into());
+        let parent = Facts::Device {
+            hardware: identity,
+            name: Some("alsa_card.pci-0000_01_00.1".into()),
+            description: None,
+            class: Some("Audio/Device".into()),
+        };
+        insert(&mut inv, base, parent.clone());
+        if duplicate {
+            insert(&mut inv, base + 9, parent);
+        }
+        let mut hdmi = node("alsa_output.pci-0000_01_00.1.hdmi-stereo");
+        if let Facts::Node {
+            device, profile, ..
+        } = &mut hdmi
+        {
+            *device = Some(base);
+            *profile = Some("hdmi-stereo".into());
+        }
+        insert(&mut inv, base + 1, hdmi);
+        insert(&mut inv, base + 2, node("desktop_sink"));
+        for (i, ch) in [(0, "FL"), (1, "FR")] {
+            for (id, parent, name, dir) in [
+                (3, 1, "playback", Direction::Input),
+                (5, 2, "monitor", Direction::Output),
+            ] {
+                let mut p = port(base + parent, &format!("{name}_{ch}"), dir);
+                if let Facts::Port { channel, .. } = &mut p {
+                    *channel = Some(ch.into());
+                }
+                insert(&mut inv, base + id + i, p);
+            }
+        }
+        let g = canvas::decode(canvas::projection(&graph(&inv))).unwrap();
+        (
+            g,
+            Pair(
+                (inv.token(base + 2), inv.token(base + 5)),
+                (inv.token(base + 1), inv.token(base + 3)),
+            ),
+        )
+    };
+    let (old, old_pair) = fixture(10, None, false);
+    let mut layout = Layout::new(Session::new().unwrap());
+    let mut ws = Workspace::default();
+    let size = [1280., 720.];
+    layout.reconcile(&old, &mut ws, size);
+    ws.positions.insert(old_pair.1.0, [123., 456.]);
+    layout.capture(&ws).unwrap();
+    let (g, pair) = fixture(30, Some(device("0x22bc")), false);
+    let mut ws = Workspace::default();
+    layout.reconcile(&g, &mut ws, size);
+    assert_eq!(ws.positions[&pair.1.0], [123., 456.]);
+    let plan = gesture(&g, pair, true).unwrap().unwrap();
+    let s = canvas::addition(&layout.draft, &g, &plan, false, &Index::new(&g)).unwrap();
+    let saved = Session::decode(&s.encode().unwrap()).unwrap();
+    assert_eq!(saved.routes.len(), 2);
+    let nodes = saved
+        .nodes
+        .iter()
+        .map(|n| (n.key.as_str(), &n.selector))
+        .collect();
+    let (again, new_pair) = fixture(50, Some(device("0x22bc")), false);
+    for (i, r) in saved.routes.iter().enumerate() {
+        let (n, p) = Index::new(&again)
+            .endpoint(&nodes, &r.input, false)
+            .unwrap();
+        assert_eq!(n, new_pair.1.0);
+        assert_eq!(p.id, 53 + i as u32);
+    }
+    for (id, duplicate) in [
+        (Some(device("0x22bc")), true),
+        (Some(device("0x22bd")), false),
+        (None, false),
+        (Some(HardwareId::Serial("pci-0000:01:00.1".into())), false),
+    ] {
+        let (other, _) = fixture(70, id, duplicate);
+        assert!(
+            Index::new(&other)
+                .endpoint(&nodes, &saved.routes[0].input, false)
+                .is_err()
+        );
+    }
 }

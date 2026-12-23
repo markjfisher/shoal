@@ -30,7 +30,7 @@ pub enum Selector {
         class: String,
     },
     Hardware {
-        device: String,
+        device: crate::model::HardwareId,
         profile: String,
         role: String,
         class: String,
@@ -60,7 +60,16 @@ impl Selector {
                 role,
                 class,
             } => {
-                text(device)?;
+                match device {
+                    crate::model::HardwareId::Serial(serial) => text(serial)?,
+                    crate::model::HardwareId::Pci { .. }
+                        if !device.valid()
+                            || !matches!(class.as_str(), "Audio/Sink" | "Audio/Source") =>
+                    {
+                        return Err("Invalid PCI audio identity".into());
+                    }
+                    _ => (),
+                }
                 text(profile)?;
                 text(role)?;
                 text(class)?;

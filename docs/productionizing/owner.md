@@ -173,7 +173,11 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 
 ## Hardware without a serial number
 
-In **Managed · edit**, choose **Add** and clear **Remember** to connect once. Select **Stereo** for paired FL and FR ports. Drag an output to a playback input. The monitor outputs on an HDMI card carry a copy of audio sent to it. Turn Remember back on for subsequent saved routes. A device can have a saved position even when Shoal cannot reliably identify it for automatic routing.
+For PCI audio devices such as the NVIDIA AD104, choose **Add** with **Remember** enabled. Select **Stereo** for paired FL and FR ports. Drag an output to a playback input. HDMI monitor outputs carry a copy of audio sent to that card.
+
+Shoal prefers a device serial. Without one, it can remember a PCI audio device by its bus address, vendor and product IDs and PipeWire device name. Restoration requires a unique match with the same profile, node name, media class and ports. Moving the card to another slot can leave a route waiting. An identical replacement in the same slot may match. Older builds cannot read sessions containing the new PCI selectors.
+
+If Shoal cannot identify the device reliably, clear **Remember** to connect once. A saved card position alone never authorizes routing.
 
 ## Normal operation and reversal
 

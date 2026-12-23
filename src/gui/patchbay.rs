@@ -17,8 +17,8 @@ mod volume;
 const REMEMBER: &str =
     "Enable Remember to replace the primary destination, or use Add for a temporary connection.";
 fn preview_error(reason: String, live: bool) -> String {
-    if live && reason == crate::session::resolve::MISSING_SERIAL {
-        "Device has no serial number. Turn off Remember to connect once.".into()
+    if live && reason == crate::session::resolve::MISSING_HARDWARE_ID {
+        "Cannot identify device reliably. Turn off Remember to connect once.".into()
     } else {
         reason
     }
@@ -957,7 +957,7 @@ fn identity(g: &Graph, end: End, out: bool) -> String {
             profile,
             role,
             ..
-        }) => format!("{device} / {profile} / {role}"),
+        }) => format!("{} / {profile} / {role}", device.key().1),
         Ok(Selector::Application { id, stream, .. }) => format!("{id} / {stream}"),
         Err(reason) => reason,
     }

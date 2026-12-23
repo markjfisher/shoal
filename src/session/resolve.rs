@@ -6,7 +6,7 @@ use crate::{
     patch::{self, End, Pair},
 };
 
-pub const MISSING_SERIAL: &str = "Missing device.serial";
+pub const MISSING_HARDWARE_ID: &str = "Missing device serial or complete PCI identity";
 
 pub fn playback_target(c: &Card) -> Option<&str> {
     match &c.node.record.facts {
@@ -93,7 +93,7 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
                 Facts::Device { hardware, .. } if item.key.id == *d => hardware.clone(),
                 _ => None,
             })
-            .ok_or(MISSING_SERIAL)?;
+            .ok_or(MISSING_HARDWARE_ID)?;
         Selector::Hardware {
             device,
             profile: profile.clone().ok_or("Missing device.profile.name")?,
@@ -134,7 +134,7 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
 pub struct Index<'a> {
     map: HashMap<Selector, Vec<&'a Card>>,
     pub weak: Vec<(Token, String)>,
-    devices: HashMap<&'a str, Vec<u32>>,
+    devices: HashMap<(&'static str, &'a str), Vec<u32>>,
 }
 impl<'a> Index<'a> {
     pub fn new(g: &'a Graph) -> Self {
@@ -148,7 +148,7 @@ impl<'a> Index<'a> {
                 hardware: Some(id), ..
             } = &d.record.facts
             {
-                index.devices.entry(id).or_default().push(d.key.id);
+                index.devices.entry(id.key()).or_default().push(d.key.id);
             }
         }
         for c in &g.cards {
@@ -168,10 +168,13 @@ impl<'a> Index<'a> {
             return Err("Blocked · planned rack has no verified worker".into());
         }
         if let Selector::Hardware { device, .. } = s
-            && let Some(ids) = self.devices.get(device.as_str())
+            && let Some(ids) = self.devices.get(&device.key())
             && ids.len() > 1
         {
-            return Err(format!("Ambiguous · device.serial matches devices {ids:?}"));
+            return Err(format!(
+                "Ambiguous · {} matches devices {ids:?}",
+                device.key().0
+            ));
         }
         match self.map.get(s).map(Vec::as_slice).unwrap_or_default() {
             [one] => Ok(*one),

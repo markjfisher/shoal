@@ -18,12 +18,67 @@ pub struct Record {
     pub facts: Facts,
 }
 
+// Existing session selectors store a plain serial string. A structured PCI
+// identity can never collide with a device claiming a similarly formatted serial.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum HardwareId {
+    Serial(String),
+    Pci {
+        path: String,
+        vendor: String,
+        product: String,
+        name: String,
+    },
+}
+
+impl HardwareId {
+    pub fn valid(&self) -> bool {
+        let Self::Pci {
+            path,
+            vendor,
+            product,
+            name,
+        } = self
+        else {
+            return true;
+        };
+        let Some(addr) = path.strip_prefix("pci-") else {
+            return false;
+        };
+        let id = |s: &str| {
+            s.strip_prefix("0x")
+                .is_some_and(|v| v.len() == 4 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        // Domain:bus:slot.function, with a five-bit slot and three-bit function.
+        addr.len() == 12
+            && addr.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b':',
+                10 => b == b'.',
+                8 => matches!(b, b'0' | b'1'),
+                11 => matches!(b, b'0'..=b'7'),
+                _ => b.is_ascii_hexdigit(),
+            })
+            && id(vendor)
+            && id(product)
+            && !name.trim().is_empty()
+            && name.len() <= 4096
+            && !name.chars().any(char::is_control)
+    }
+    pub fn key(&self) -> (&'static str, &str) {
+        match self {
+            Self::Serial(s) => ("device.serial", s),
+            Self::Pci { path, .. } => ("device.bus-path", path),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(tag = "type")]
 pub enum Facts {
     Device {
         #[serde(skip)]
-        hardware: Option<String>,
+        hardware: Option<HardwareId>,
         name: Option<String>,
         description: Option<String>,
         class: Option<String>,
