@@ -169,7 +169,7 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 - Deleting a wire matching a saved route also forgets that channel's rule, including restoration for future matching streams. Other live wires remain connected. Use **Routes → Forget** to leave an external match connected while removing the rule.
 - For one confirmation per selection containing external wires, click the session name in the footer, then **Settings → Confirm before disconnecting external connections**. This defaults off and saves across sessions in `$XDG_CONFIG_HOME/shoal/interface.json` (normally `~/.config/shoal/interface.json`). An unreadable preference prompts for confirmation.
 - The service checks all selected identities before starting, then removes wires individually. If a wire changes or an operation fails, check the result for completed and unattempted removals. Layout undo does not restore routing.
-- **Temporary positions** identifies moved nodes whose identity is weak or ambiguous. The session panel lists their names and reasons. Other positions and views can still be saved.
+- **Peripheral positions** are saved with Ctrl+S alongside named views. Move previously temporary cards into place once and save. Shoal can restore them by unique node and device details even if PipeWire renumbers them. These hints cannot authorize connections. Indistinguishable cards are placed automatically. Sessions → Diagnostics lists skipped moves. **Saved** means all persistable changes are saved. Existing sessions open unchanged. Older builds with strict JSON readers cannot load the optional `placements` field once saved, so retain a compatible session copy for downgrades.
 
 ## Normal operation and reversal
 

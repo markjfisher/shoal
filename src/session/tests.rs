@@ -296,3 +296,137 @@ fn only_moved_ambiguous_nodes_warn_until_undo_or_departure() {
     layout.reconcile(&Graph::default(), &mut ws, size);
     assert!(layout.blocked.is_empty());
 }
+
+#[test]
+fn peripheral_layout_survives_reordered_ids_and_never_becomes_a_route() {
+    let cards = [
+        ("Dummy-Driver", None, None),
+        ("Freewheel-Driver", None, None),
+        ("Midi-Bridge", Some("Midi/Bridge"), None),
+        ("bluez_midi.server", Some("Midi/Bridge"), None),
+        ("hdmi-stereo", Some("Audio/Sink"), Some("pci-hdmi")),
+        ("hd60-analog", Some("Audio/Source"), Some("usb-audio")),
+        ("hd60-video", Some("Video/Source"), Some("usb-video")),
+    ];
+    let fixture = |generation, reverse| {
+        let mut inv = Inventory::new(generation);
+        for (i, (name, media, parent)) in cards.iter().copied().enumerate() {
+            let id = if reverse { 7 - i as u32 } else { 1 + i as u32 };
+            let mut n = node(name);
+            if let Facts::Node {
+                class,
+                device,
+                profile,
+                ..
+            } = &mut n
+            {
+                *class = media.map(str::to_owned);
+                if let Some(parent) = parent {
+                    insert(
+                        &mut inv,
+                        id + 10,
+                        Facts::Device {
+                            name: Some(parent.into()),
+                            description: None,
+                            class: None,
+                            hardware: name.starts_with("hd60").then(|| "shared-serial".into()),
+                        },
+                    );
+                    *device = Some(id + 10);
+                    if name != "hd60-video" {
+                        *profile = Some("stereo".into());
+                    }
+                }
+            }
+            insert(&mut inv, id, n);
+        }
+        inv
+    };
+    let base = example();
+    let mut layout = Layout::new(base.clone());
+    let mut ws = Workspace::default();
+    let size = [1700., 900.];
+    let inv = fixture(1, false);
+    let g = graph(&inv);
+    layout.reconcile(&g, &mut ws, size);
+    ws.select(crate::workspace::Target::node(inv.token(1)), false);
+    ws.move_start([0., 0.]);
+    ws.motion([32., 50.]);
+    layout.reconcile(&g, &mut ws, size);
+    ws.release();
+    layout.capture(&ws).unwrap();
+    assert!(layout.changed(&base));
+    ws.undo();
+    layout.capture(&ws).unwrap();
+    assert!(!layout.changed(&base));
+    ws.redo();
+    layout.capture(&ws).unwrap();
+    assert!(layout.changed(&base));
+    for id in 1..=7 {
+        ws.positions
+            .insert(inv.token(id), [-450. * id as f32, 123.]);
+    }
+    layout.capture(&ws).unwrap();
+    assert!(layout.blocked.is_empty());
+    let saved = Session::decode(&layout.draft.encode().unwrap()).unwrap();
+    assert_eq!(saved.placements.len(), 7);
+    assert!(base.layout_only(&saved));
+    assert_eq!(saved.nodes, base.nodes);
+    assert_eq!(saved.bookmarks, base.bookmarks);
+    let mut reopened = Layout::new(saved.clone());
+    let inv = fixture(2, true);
+    let g = graph(&inv);
+    assert_eq!(Index::new(&g).eligible().count(), 0);
+    for _ in 0..2 {
+        let mut fresh = Workspace::default();
+        reopened.reconcile(&g, &mut fresh, size);
+        for id in 1..=7 {
+            assert_eq!(
+                fresh.positions[&inv.token(8 - id)],
+                [-450. * id as f32, 123.]
+            );
+        }
+        reopened.capture(&fresh).unwrap();
+        assert!(!reopened.changed(&saved));
+        reopened.reconcile(&Graph::default(), &mut fresh, size);
+        reopened.capture(&fresh).unwrap();
+        assert_eq!(reopened.draft, saved);
+    }
+    let mut bad = saved.clone();
+    bad.placements.push(saved.placements[0].clone());
+    assert!(bad.validate().is_err());
+    let mut bad = saved;
+    bad.placements[0].position[1] = f32::INFINITY;
+    assert!(bad.validate().is_err());
+}
+
+#[test]
+fn indistinguishable_peripherals_skip_saved_position_until_unique() {
+    let mut inv = Inventory::new(1);
+    let mut n = node("driver");
+    if let Facts::Node { class, .. } = &mut n {
+        *class = None;
+    }
+    insert(&mut inv, 1, n.clone());
+    let size = [1200., 900.];
+    let mut ws = Workspace::default();
+    let mut layout = Layout::new(example());
+    layout.reconcile(&graph(&inv), &mut ws, size);
+    let saved_position = [-4000., -4000.];
+    ws.positions.insert(inv.token(1), saved_position);
+    layout.capture(&ws).unwrap();
+    let saved = layout.draft;
+    let mut layout = Layout::new(saved.clone());
+    insert(&mut inv, 2, n);
+    let mut ws = Workspace::default();
+    layout.reconcile(&graph(&inv), &mut ws, size);
+    assert!(!ws.positions.values().any(|p| *p == saved_position));
+    ws.positions.insert(inv.token(2), [20., 15.]);
+    layout.capture(&ws).unwrap();
+    assert_eq!(layout.blocked.len(), 1);
+    assert!(!layout.changed(&saved));
+    inv.remove(1);
+    layout.reconcile(&graph(&inv), &mut ws, size);
+    assert_eq!(ws.positions[&inv.token(2)], saved_position);
+    assert!(layout.blocked.is_empty());
+}

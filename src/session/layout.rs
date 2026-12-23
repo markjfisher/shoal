@@ -2,7 +2,7 @@
 use super::{resolve::Index, *};
 use crate::{
     graph::Graph,
-    model::Token,
+    model::{Facts, Token},
     workspace::{Camera, Workspace},
 };
 
@@ -22,11 +22,125 @@ impl CameraView {
     }
 }
 
+// Deliberately outside Selector and Node. No route can reference a placement.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    name: Option<String>,
+    class: Option<String>,
+    device: Option<String>,
+    description: Option<String>,
+}
+
+impl Hint {
+    pub(super) fn validate(&self) -> Result<()> {
+        if self.name.is_none() && self.description.is_none() {
+            return Err("Missing layout hint".into());
+        }
+        for value in [&self.name, &self.class, &self.device, &self.description]
+            .into_iter()
+            .flatten()
+        {
+            text(value)?;
+        }
+        Ok(())
+    }
+
+    fn from_node(facts: &Facts, devices: &HashMap<u32, &String>) -> Option<Self> {
+        let Facts::Node {
+            name,
+            description,
+            class,
+            device,
+            ..
+        } = facts
+        else {
+            return None;
+        };
+        // Application titles may contain private or transient media names.
+        // Workers must always use a verified rack binding.
+        if class
+            .as_deref()
+            .is_some_and(|c| c.starts_with("Stream/") || c == "Filter" || c == "Audio/Filter")
+            || name.as_deref().is_some_and(|n| n.starts_with("shoal-"))
+        {
+            return None;
+        }
+        let hint = Self {
+            name: name.clone(),
+            class: class.clone(),
+            device: device.and_then(|id| devices.get(&id).map(|s| (*s).clone())),
+            // Prefer a stable node name over a display label that can change.
+            description: if name.is_none() {
+                description.clone()
+            } else {
+                None
+            },
+        };
+        hint.validate().ok()?;
+        Some(hint)
+    }
+}
+
+fn unique_hints(g: &Graph) -> HashMap<Token, Hint> {
+    let devices = g
+        .devices
+        .iter()
+        .filter_map(|d| match &d.record.facts {
+            Facts::Device {
+                name: Some(name), ..
+            } => Some((d.key.id, name)),
+            _ => None,
+        })
+        .collect();
+    // Count across the whole graph, including cards with stronger selectors.
+    let mut unique = HashMap::new();
+    for c in &g.cards {
+        if let Some(hint) = Hint::from_node(&c.node.record.facts, &devices) {
+            unique
+                .entry(hint)
+                .and_modify(|one| *one = None)
+                .or_insert(Some(c.node.key));
+        }
+    }
+    unique
+        .into_iter()
+        .filter_map(|(hint, key)| Some((key?, hint)))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub hint: Hint,
+    pub position: Point,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum PositionKey {
+    Verified(Selector),
+    Peripheral(Hint),
+}
+
+fn positions(session: &Session) -> HashMap<PositionKey, Point> {
+    session
+        .nodes
+        .iter()
+        .filter_map(|n| Some((PositionKey::Verified(n.selector.clone()), n.position?)))
+        .chain(
+            session
+                .placements
+                .iter()
+                .map(|p| (PositionKey::Peripheral(p.hint.clone()), p.position)),
+        )
+        .collect()
+}
+
 pub struct Layout {
     pub draft: Session,
-    bound: HashMap<Token, Selector>,
+    bound: HashMap<Token, PositionKey>,
     known: Option<HashSet<Token>>,
-    automatic: HashMap<Selector, Point>,
+    automatic: HashMap<PositionKey, Point>,
     // Temporary positions are never persisted. Keep an origin for undo.
     temporary: HashMap<Token, (Point, String)>,
     pub blocked: Vec<String>,
@@ -95,7 +209,8 @@ impl Layout {
             .filter(|(s, _)| matches!(s, Selector::Rack { .. }))
             .map(|(s, k)| (k, s.clone()))
             .collect();
-        let saved = self.draft.layouts();
+        let saved = positions(&self.draft);
+        let mut hints = unique_hints(g);
         let mut bound = HashMap::new();
         let mut temporary = Vec::new();
         for c in &g.cards {
@@ -105,8 +220,11 @@ impl Layout {
                 .cloned()
                 .map_or_else(|| resolve::candidate(g, c), Ok)
                 .and_then(|s| index.unique(&s).map(|_| s));
-            let s = match candidate {
-                Ok(s) => s,
+            let s = match candidate
+                .map(PositionKey::Verified)
+                .or_else(|e| hints.remove(&k).map(PositionKey::Peripheral).ok_or(e))
+            {
+                Ok(key) => key,
                 Err(e) => {
                     temporary.push((
                         k,
@@ -128,7 +246,7 @@ impl Layout {
             }
             bound.insert(k, s);
         }
-        self.bound = bound;
+        let previous = std::mem::replace(&mut self.bound, bound);
         if ws.positions.is_empty() {
             self.temporary.clear();
         }
@@ -143,12 +261,19 @@ impl Layout {
         self.track_temporary(ws);
         // An arrival without a saved position is not a user edit. Remember
         // its original placement so undo can return to that same clean state.
-        self.automatic.retain(|s, _| saved.contains_key(s));
+        let mut automatic = std::mem::take(&mut self.automatic);
         for (k, s) in &self.bound {
-            if !saved.contains_key(s) {
+            // A graph refresh during a drag must not move the undo baseline.
+            if (previous.get(k) == Some(s) || saved.contains_key(s))
+                && let Some(origin) = automatic.remove(s)
+            {
+                self.automatic.insert(s.clone(), origin);
+            } else if !saved.contains_key(s) {
                 self.automatic.insert(s.clone(), ws.positions[k]);
             }
         }
+        self.automatic
+            .extend(automatic.into_iter().filter(|(s, _)| saved.contains_key(s)));
     }
     fn track_temporary(&mut self, ws: &Workspace) {
         self.blocked = self
@@ -164,11 +289,11 @@ impl Layout {
             return true;
         }
         // The common clean case should not allocate on every painted frame.
-        if self.draft.nodes == base.nodes {
+        if self.draft.nodes == base.nodes && self.draft.placements == base.placements {
             return false;
         }
-        let mut current = self.draft.layouts();
-        for (selector, pos) in base.layouts() {
+        let mut current = positions(&self.draft);
+        for (selector, pos) in positions(base) {
             if current.remove(&selector) != Some(pos) {
                 return true;
             }
@@ -205,11 +330,32 @@ impl Layout {
             .enumerate()
             .map(|(i, n)| (n.selector.clone(), i))
             .collect();
+        let hints: HashMap<_, _> = self
+            .draft
+            .placements
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.hint.clone(), i))
+            .collect();
         let mut keys: Vec<_> = self.bound.iter().collect();
         keys.sort_by_key(|(k, _)| k.id);
         for (k, s) in keys {
             let Some(&p) = ws.positions.get(k) else {
                 continue;
+            };
+            let s = match s {
+                PositionKey::Verified(s) => s,
+                PositionKey::Peripheral(hint) => {
+                    if let Some(&i) = hints.get(hint) {
+                        self.draft.placements[i].position = p;
+                    } else {
+                        self.draft.placements.push(Placement {
+                            hint: hint.clone(),
+                            position: p,
+                        });
+                    }
+                    continue;
+                }
             };
             if let Some(&i) = table.get(s) {
                 self.draft.nodes[i].position = Some(p);

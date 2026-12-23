@@ -153,6 +153,7 @@ impl Library {
             if d.editor.conflict
                 || old.uuid != next.uuid
                 || old.layouts() != next.layouts()
+                || old.placements != next.placements
                 || old.bookmarks != next.bookmarks
             {
                 if d.dirty() {
@@ -368,6 +369,10 @@ impl Library {
                 ui.label(format!("#{}   {x:.1}, {y:.1}   {s:?}", k.id));
             }
         });
+        ui.label(format!(
+            "{} peripheral positions in this layout",
+            doc.layout.draft.placements.len()
+        ));
         for reason in &doc.layout.blocked {
             ui.colored_label(Color32::LIGHT_YELLOW, format!("Not saved · {reason}"));
         }
@@ -490,8 +495,6 @@ impl Library {
             if let Err(e) = d.save(nav) {
                 self.sessions();
                 self.message = e;
-            } else if !d.layout.blocked.is_empty() {
-                self.sessions();
             }
         }
     }
@@ -540,8 +543,6 @@ impl Library {
                     d.name,
                     if d.dirty() {
                         "Unsaved changes"
-                    } else if !d.layout.blocked.is_empty() {
-                        "Temporary positions"
                     } else {
                         "Saved"
                     }
@@ -691,12 +692,6 @@ impl Library {
                 );
             }
             ui.label("Save node positions and named views before closing?");
-            for reason in &doc.layout.blocked {
-                ui.colored_label(
-                    Color32::LIGHT_YELLOW,
-                    format!("Position is temporary · {reason}"),
-                );
-            }
             ui.label(if self.attached {
                 "Audio continues. Routing and processing changes are already saved."
             } else {
@@ -793,18 +788,11 @@ impl Library {
                 format!(
                     "{}   ·   {}",
                     doc.name,
-                    if dirty {
-                        "Unsaved changes"
-                    } else if !doc.layout.blocked.is_empty() {
-                        "Temporary positions"
-                    } else {
-                        "Saved"
-                    }
+                    if dirty { "Unsaved changes" } else { "Saved" }
                 ),
             );
-            let can_save = dirty || !doc.layout.blocked.is_empty();
             ui.horizontal_wrapped(|ui| {
-                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", can_save) {
+                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
                     self.save(nav);
                 }
                 if action(ui, nav, "Discard layout changes", "discard", dirty) {
@@ -822,11 +810,8 @@ impl Library {
                 }
             });
             ui.label("Save includes positions and named views. The camera saves automatically.");
-            for reason in &self.active.as_ref().unwrap().layout.blocked {
-                ui.colored_label(
-                    Color32::LIGHT_YELLOW,
-                    format!("Position is temporary · {reason}"),
-                );
+            if !self.active.as_ref().unwrap().layout.blocked.is_empty() {
+                ui.small("Some cards will be placed automatically. See Diagnostics for details.");
             }
         } else {
             ui.label("Create a session to keep this arrangement or open a saved layout.");

@@ -157,6 +157,8 @@ pub struct Session {
     pub nodes: Vec<Node>,
     pub routes: Vec<Route>,
     pub bookmarks: Vec<Bookmark>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placements: Vec<layout::Placement>,
 }
 fn chains<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -174,6 +176,7 @@ impl Session {
             nodes: vec![],
             routes: vec![],
             bookmarks: vec![],
+            placements: vec![],
         })
     }
     pub fn validate(&self) -> Result<()> {
@@ -208,9 +211,14 @@ impl Session {
         {
             return Err("Invalid session UUID".into());
         }
-        if [self.nodes.len(), self.routes.len(), self.bookmarks.len()]
-            .into_iter()
-            .any(|n| n > ITEMS)
+        if [
+            self.nodes.len(),
+            self.routes.len(),
+            self.bookmarks.len(),
+            self.placements.len(),
+        ]
+        .into_iter()
+        .any(|n| n > ITEMS)
         {
             return Err("Collection exceeds 16384 entries".into());
         }
@@ -321,6 +329,14 @@ impl Session {
                 if chain.network.is_none() {
                     i.validate(plan)?;
                 }
+            }
+        }
+        let mut hints = HashSet::new();
+        for placement in &self.placements {
+            placement.hint.validate()?;
+            coordinates(placement.position)?;
+            if !hints.insert(&placement.hint) {
+                return Err("Duplicate layout hint".into());
             }
         }
         let mut names = HashSet::new();
