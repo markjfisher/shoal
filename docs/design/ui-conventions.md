@@ -9,9 +9,11 @@ Use this guide when changing the desktop UI, including changes by coding assista
 | Inspect or adjust the selected card, wire or port | Right-hand Inspector | Follow selection. Put familiar names first, use aligned key/value rows and collapse technical details. |
 | Compare or manage a collection | Movable, resizable window inside Shoal | Preserve canvas size, zoom, selection and the Inspector when opening. Use tabs for related inventories and tables for repeated fields. |
 | Monitor while patching | Independent floating window | Keep graph interaction available outside the window. Release optional monitoring when closed. |
-| Act on a particular item | Row control or More menu | Keep frequent actions visible. Put identifiers and occasional actions in More. Label destructive actions explicitly. |
+| Act on a particular item | Row control or More menu | Show frequent actions directly on rows when space permits. Put identifiers in details or tooltips and use More for occasional group actions. Label destructive actions explicitly. |
 | Review consequences or follow several steps | Dedicated view in the originating window | Keep the target, scope, consequences and cancellation clear. Reserve a blocking modal for decisions that must finish before other work can proceed. |
 | Choose a file on disk | Desktop file chooser | Open directly from the initiating action, then return to Shoal for validation and confirmation. |
+
+Left-align names under the column heading. Share extra width across columns as the window grows. Keep a readable minimum and allow horizontal scrolling in compact windows. Check the rendered text positions after widening and shrinking.
 
 Use the same navigation in View and Edit. Gate changes at the point of action. Let a user locate a live item by its displayed name. Selecting it deliberately focuses the graph and can close the management window. Keep internal names available for disambiguation and full paths accessible even when truncated. Use words alongside colours for state.
 

@@ -37,14 +37,22 @@ pub(super) fn preview(
         }
         choose = ui.button("Choose another file…").clicked();
     });
-    let width = ui.available_width();
+    let widths = column_widths(
+        ui.available_width(),
+        [20., 150., 86., 110., 115.],
+        [0., 0.36, 0.20, 0.22, 0.22],
+    );
     ScrollArea::both()
         .id_salt(("preview", v["digest"].as_str()))
         .max_height((ui.available_height() - 150.).max(80.))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             grid("preview_rows").show(ui, |ui| {
-                headings(ui, &["", "Device", "Type", "Monitor volume", "Status"]);
+                headings(
+                    ui,
+                    &["", "Device", "Type", "Monitor volume", "Status"],
+                    widths,
+                );
                 for d in rows {
                     let name = d["name"].as_str().unwrap();
                     let allowed = choices.contains(name);
@@ -59,10 +67,7 @@ pub(super) fn preview(
                             selected.remove(name);
                         }
                     }
-                    let label = Label::new(d["label"].as_str().unwrap())
-                        .halign(Align::Min)
-                        .truncate();
-                    ui.add_sized([(width - 450.).max(150.), 24.], label)
+                    device_name(ui, widths[1], d["label"].as_str().unwrap(), false)
                         .on_hover_text(name);
                     ui.label(kind(d));
                     ui.label(monitor(d));
@@ -87,6 +92,11 @@ pub(super) fn preview(
     if choices.is_empty() {
         ui.label("All device names are already in your library.");
     } else if v["drop_in"] == true {
+        if let Some(loaded) = v["configured_path"].as_str()
+            && v["source"] != loaded
+        {
+            ui.label(format!("PipeWire loads this file through {loaded}"));
+        }
         if skipped > 0 {
             let warning = format!(
                 "Keep {skipped} unselected devices in a separate PipeWire file before disabling this one."

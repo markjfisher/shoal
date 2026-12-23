@@ -46,15 +46,41 @@ pub(super) fn validate_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-// An exported copy can stay in place. A drop-in could recreate the same
-// devices at login even if none are visible on the current server.
-pub(super) fn drop_in(path: &Path) -> bool {
-    path.parent().is_some_and(|dir| {
-        dir.ends_with("pipewire.conf.d")
-            || dir
-                .canonicalize()
-                .is_ok_and(|p| p.ends_with("pipewire.conf.d"))
-    })
+// A checkout can mirror the entire XDG tree. Only files selected by PipeWire
+// matter, including aliases with a different directory or filename.
+pub(super) fn configured_path(path: &Path) -> Result<Option<PathBuf>> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let output = std::process::Command::new("/usr/bin/pw-config")
+        .args(["-N", "paths"])
+        .output()
+        .map_err(|e| format!("Cannot check PipeWire configuration with pw-config · {e}"))?;
+    if !output.status.success() {
+        return Err("Cannot check PipeWire configuration · run pw-config paths".into());
+    }
+    match_paths(path, &output.stdout)
+}
+
+fn match_paths(path: &Path, bytes: &[u8]) -> Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
+    let paths: std::collections::BTreeMap<String, PathBuf> =
+        serde_json::from_slice(bytes).map_err(|e| format!("Cannot read pw-config paths · {e}"))?;
+    if !paths.contains_key("config.path") {
+        return Err("No base configuration reported by pw-config".into());
+    }
+    let source = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    for (key, entry) in paths {
+        if !key.ends_with("config.path") {
+            continue;
+        }
+        let loaded = std::fs::metadata(&entry)
+            .map_err(|e| format!("Cannot check {} · {e}", entry.display()))?;
+        if (source.dev(), source.ino()) == (loaded.dev(), loaded.ino()) {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
 }
 
 fn parse(data: &[u8], path: &Path) -> Result<Library> {
@@ -109,7 +135,10 @@ pub(super) fn read(path: &Path) -> Result<(Library, String)> {
 pub(super) fn preview(path: &Path) -> Result<Value> {
     let (batch, digest) = read(path)?;
 
-    Ok(json!({"source":path,"drop_in":drop_in(path),"digest":digest,"devices":batch.devices}))
+    let configured = configured_path(path)?;
+    Ok(
+        json!({"source":path,"drop_in":configured.is_some(),"configured_path":configured,"digest":digest,"devices":batch.devices}),
+    )
 }
 
 // Match names from the digest-verified file. Preview UUIDs are ephemeral.
@@ -128,6 +157,23 @@ pub(super) fn selected(mut batch: Library, names: Option<Vec<String>>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn device_import_uses_loaded_files_including_symlinks() {
+        let root = std::env::temp_dir().join(session::uuid().unwrap());
+        let copy = root.join("dotfiles/pipewire.conf.d/buses.conf");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, "").unwrap();
+        let base = root.join("pipewire.conf");
+        std::fs::write(&base, "").unwrap();
+        let alias = root.join("99-loaded.conf");
+        std::os::unix::fs::symlink(&copy, &alias).unwrap();
+        let paths = json!({"config.path":base}).to_string();
+        assert_eq!(match_paths(&copy, paths.as_bytes()).unwrap(), None);
+        let paths = json!({"config.path":base,"override.3.0.config.path":alias}).to_string();
+        assert_eq!(match_paths(&copy, paths.as_bytes()).unwrap(), Some(alias));
+        assert!(match_paths(&copy, b"{}").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn selected_virtual_devices() {
         let batch = Library {

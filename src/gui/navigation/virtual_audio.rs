@@ -539,7 +539,11 @@ impl Panel {
                 });
             return;
         }
-        let width = ui.available_width();
+        let widths = column_widths(
+            ui.available_width(),
+            [150., 86., 110., 105., 185.],
+            [0.34, 0.16, 0.18, 0.16, 0.16],
+        );
         ScrollArea::both()
             .id_salt("audio_devices")
             .auto_shrink([false, false])
@@ -548,9 +552,13 @@ impl Panel {
                     ui.label("No Shoal devices yet. Create a device or import a configuration.");
                 } else {
                     grid("audio").show(ui, |ui| {
-                        headings(ui, &["Device", "Type", "Monitor volume", "Status", ""]);
+                        headings(
+                            ui,
+                            &["Device", "Type", "Monitor volume", "Status", "Actions"],
+                            widths,
+                        );
                         for d in devices {
-                            if let Some(action) = self.row(ui, g, s, d, width, enabled) {
+                            if let Some(action) = self.row(ui, g, s, d, widths[0], enabled) {
                                 *send = Some(action);
                             }
                             ui.end_row();
@@ -611,24 +619,14 @@ impl Panel {
             _ if d["enabled"] == false => "Inactive",
             _ => "Unavailable",
         };
-        let name = ui.add_sized(
-            [(width - 440.).max(145.), 24.],
-            Label::new(label)
-                .sense(if c.is_some() {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                })
-                .halign(Align::Min)
-                .truncate(),
-        );
+        let name = device_name(ui, width, label, c.is_some());
         if let Some(c) = c
             && name.clicked()
         {
             self.locate = Some(Target::node(c.node.key));
         }
         name.on_hover_text(format!(
-            "{}  ·  {}",
+            "{}  ·  {}\n{id}",
             d["name"].as_str().unwrap(),
             if c.is_some() {
                 "Locate on graph"
@@ -658,32 +656,27 @@ impl Panel {
         }
         ui.colored_label(if state == "Live" { MINT } else { DIM }, state);
         ui.push_id(id, |ui| {
-            ui.menu_button("More", |ui| {
-                ui.label(d["name"].as_str().unwrap());
-                ui.small(id);
-                ui.separator();
-                ui.add_enabled_ui(enabled && !removing, |ui| {
-                    if ui.button("Rename…").clicked() {
-                        self.label = label.into();
-                        self.form = Form::Rename(id.into());
-                        ui.close();
-                    }
-                    if c.is_none() && d["enabled"] == true && ui.button("Retry").clicked() {
-                        send = Some(json!({"action":"retry","uuid":id}));
-                        ui.close();
-                    }
-                    if ui
-                        .button(if c.is_some() {
-                            "Remove…"
-                        } else {
-                            "Forget…"
-                        })
-                        .clicked()
-                    {
-                        self.review(s, json!({"action":"remove","uuid":id}));
-                        ui.close();
-                    }
-                });
+            ui.horizontal(|ui| {
+                if !enabled || removing {
+                    ui.disable();
+                }
+                if ui.button("Rename…").clicked() {
+                    self.label = label.into();
+                    self.form = Form::Rename(id.into());
+                }
+                if ui
+                    .button(if c.is_some() {
+                        "Remove…"
+                    } else {
+                        "Forget…"
+                    })
+                    .clicked()
+                {
+                    self.review(s, json!({"action":"remove","uuid":id}));
+                }
+                if c.is_none() && d["enabled"] == true && ui.button("Retry").clicked() {
+                    send = Some(json!({"action":"retry","uuid":id}));
+                }
             });
         });
         send
@@ -707,17 +700,47 @@ impl Panel {
     }
 }
 
+const GAP: f32 = 12.;
+
+fn column_widths(width: f32, min: [f32; 5], share: [f32; 5]) -> [f32; 5] {
+    let extra = (width - 4. * GAP - min.iter().sum::<f32>()).max(0.);
+    std::array::from_fn(|i| (min[i] + extra * share[i]).floor())
+}
 fn grid(id: &str) -> Grid {
     Grid::new(id)
         .striped(true)
-        .spacing([18., 6.])
+        .min_col_width(0.)
+        .spacing([GAP, 6.])
         .min_row_height(26.)
 }
-fn headings(ui: &mut Ui, labels: &[&str]) {
-    for label in labels {
-        ui.colored_label(DIM, *label);
+fn headings(ui: &mut Ui, labels: &[&str; 5], widths: [f32; 5]) {
+    for (label, width) in labels.iter().zip(widths) {
+        ui.allocate_ui_with_layout(
+            vec2(width, 24.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(width);
+                ui.colored_label(DIM, *label);
+            },
+        );
     }
     ui.end_row();
+}
+
+// add_sized centres the child even when the label itself is left-aligned.
+fn device_name(ui: &mut Ui, width: f32, label: &str, locate: bool) -> Response {
+    ui.allocate_ui_with_layout(
+        vec2(width, 24.),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.add(Label::new(label).truncate().sense(if locate {
+                Sense::click()
+            } else {
+                Sense::hover()
+            }))
+        },
+    )
+    .inner
 }
 fn kind(d: &Value) -> &'static str {
     if d["class"] == "Audio/Sink" {
@@ -734,5 +757,66 @@ fn monitor(d: &Value) -> &'static str {
         Some(true) => "Linked",
         Some(false) => "Separate",
         None => "Default",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_tables_align_and_share_resized_width() {
+        let row = json!({"uuid":"a","name":"test_bus","class":"Audio/Sink","label":"Test Bus","enabled":false,"imported":true});
+        let state = State {
+            doc: crate::session::Session::new().unwrap(),
+            volumes: Default::default(),
+            racks: None,
+            data: json!({"virtual_devices":{"devices":[row]}}),
+        };
+        let graph = Graph::default();
+        let devices = state.data["virtual_devices"]["devices"].as_array().unwrap();
+        let v = json!({"source":"/tmp/test.conf","devices":devices,"digest":"abc"});
+        for importing in [false, true] {
+            let ctx = Context::default();
+            let mut panel = Panel::default();
+            for width in [760., 1100., 760.] {
+                let mut positions = BTreeMap::new();
+                for _ in 0..4 {
+                    let mut out = ctx.run_ui(
+                        RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 500.))),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            if importing {
+                                preview(ui, &graph, &[], &v, &mut BTreeSet::new(), &mut None);
+                            } else {
+                                panel.list(ui, &graph, &state, devices, true, &mut None);
+                            }
+                        },
+                    );
+                    out.textures_delta.clear();
+                    positions.clear();
+                    for shape in out.shapes {
+                        if let eframe::egui::epaint::Shape::Text(t) = shape.shape {
+                            positions.insert(t.galley.text().to_string(), t.pos.x);
+                        }
+                    }
+                }
+                assert!(
+                    (positions["Device"] - positions["Test Bus"]).abs() < 2.,
+                    "{positions:?}"
+                );
+                assert!(positions["Type"] < width * 0.45, "{positions:?}");
+                let last = if importing { "Status" } else { "Actions" };
+                assert!(
+                    positions[last] > width * 0.68 && positions[last] < width * 0.9,
+                    "{positions:?}"
+                );
+                if !importing {
+                    assert!(positions["Forget…"] < width - 50., "{positions:?}");
+                }
+            }
+        }
     }
 }

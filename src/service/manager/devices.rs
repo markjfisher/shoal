@@ -374,10 +374,10 @@ impl Devices {
             }
             Edit::Activate { source } => {
                 migration::validate_path(&source)?;
-                if migration::drop_in(&source) && source.try_exists().map_err(|e| e.to_string())? {
+                if let Some(loaded) = migration::configured_path(&source)? {
                     return Err(format!(
                         "Back up and disable {} and reload PipeWire first",
-                        source.display()
+                        loaded.display()
                     ));
                 }
                 for d in next
