@@ -454,13 +454,25 @@ mod tests {
         let first = apply(&devices, &Action::restore(&devices));
         assert_eq!(first.owned.len(), 2);
         std::thread::sleep(Duration::from_millis(500));
-        assert!(
-            std::process::Command::new("python3")
-                .arg("tests/production/device_samples.py")
-                .status()
-                .unwrap()
-                .success()
-        );
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        let mut player = Command::new("python3")
+            .arg("tests/production/device_samples.py")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = BufReader::new(player.stdout.take().unwrap()).lines();
+        loop {
+            let line = output
+                .next()
+                .expect("private playback setup failed")
+                .unwrap();
+            if line == "ready" {
+                break;
+            }
+            println!("{line}");
+        }
         let second = apply(&devices, &Action::restore(&devices));
         assert_eq!(first.owned, second.owned);
         let mut stale = Action::default();
@@ -474,14 +486,19 @@ mod tests {
             .is_err()
         );
         assert_eq!(apply(&devices, &Action::default()).owned, first.owned);
-        let mut remove = Action {
-            remove: first.owned,
-            ..Default::default()
-        };
+        let mut remove = Action::default();
         let mut ds = devices;
-        for d in &mut ds {
-            d.enabled = false;
-        }
+        ds[0].enabled = false;
+        remove
+            .remove
+            .insert(ds[0].uuid.clone(), first.owned[&ds[0].uuid]);
+        let after = apply(&ds, &remove);
+        writeln!(player.stdin.take().unwrap(), "removed").unwrap();
+        assert!(player.wait().unwrap().success());
+        assert!(after.issues.is_empty(), "{:?}", after.issues);
+        assert_eq!(after.owned.len(), 1);
+        ds[1].enabled = false;
+        remove.remove = after.owned;
         assert!(apply(&ds, &remove).owned.is_empty());
         remove.remove.clear();
         let gone = apply(&ds, &remove);

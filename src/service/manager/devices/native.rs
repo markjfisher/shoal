@@ -108,6 +108,7 @@ fn run(
         Ok(())
     };
     let live = Rc::new(RefCell::new(HashMap::new()));
+    let links = Rc::new(RefCell::new(HashMap::new()));
     let bindings = Rc::new(RefCell::new(HashMap::new()));
     let names = devices
         .iter()
@@ -119,7 +120,18 @@ fn run(
             let registry = registry.downgrade();
             let live = live.clone();
             let bindings = bindings.clone();
+            let links = links.clone();
+            let track_links = !action.remove.is_empty();
             move |obj| {
+                if track_links && obj.type_ == ObjectType::Link {
+                    let endpoints = obj.props.and_then(|p| {
+                        Some((
+                            p.get("link.output.node")?.parse::<u32>().ok()?,
+                            p.get("link.input.node")?.parse::<u32>().ok()?,
+                        ))
+                    });
+                    links.borrow_mut().insert(obj.id, endpoints);
+                }
                 if obj.type_ != ObjectType::Node {
                     return;
                 }
@@ -165,7 +177,9 @@ fn run(
         })
         .global_remove({
             let live = live.clone();
+            let links = links.clone();
             move |id| {
+                links.borrow_mut().remove(&id);
                 live.borrow_mut().remove(&id);
             }
         })
@@ -189,7 +203,7 @@ fn run(
     let previous = receipts.clone();
     receipts.retain(|uuid, _| devices.iter().any(|d| d.uuid == *uuid));
     let mut proxies = Vec::new();
-    let mut removals = Vec::new();
+    let mut removals = HashMap::new();
     let mut result = Observed::default();
     {
         let nodes = live.borrow();
@@ -201,7 +215,7 @@ fn run(
                     && receipts.get(&d.uuid) == Some(expected)
                     && node.serial == Some(*expected)
                 {
-                    removals.push(**id);
+                    removals.insert(**id, (d, *expected));
                 } else if !matched.is_empty() {
                     return Err(format!(
                         "{} changed · no permission to remove the replacement",
@@ -224,8 +238,47 @@ fn run(
             }
         }
     }
-    for id in removals {
-        registry.destroy_global(id).into_result()?;
+    if !removals.is_empty() {
+        // Detach both directions before retiring the adapter. Destroying a
+        // connected sink can stop a client even when it has another output.
+        let attached = || -> Result<Vec<u32>> {
+            let mut ids = Vec::new();
+            for (&id, endpoints) in links.borrow().iter() {
+                let (from, to) = endpoints.ok_or("Cannot verify PipeWire link endpoints")?;
+                if removals.contains_key(&from) || removals.contains_key(&to) {
+                    ids.push(id);
+                }
+            }
+            Ok(ids)
+        };
+        let ids = attached()?;
+        if !ids.is_empty() {
+            for id in ids {
+                registry.destroy_global(id).into_result()?;
+            }
+            sync()?;
+            if !attached()?.is_empty() || !errors.borrow().is_empty() {
+                return Err(
+                    "Could not confirm disconnection · review live connections and retry".into(),
+                );
+            }
+        }
+        // A sync can dispatch node removals and ID reuse. Validate the
+        // entire batch again before destroying any of its nodes.
+        let nodes = live.borrow();
+        for (id, (d, serial)) in &removals {
+            if !nodes
+                .get(id)
+                .is_some_and(|n| n.matches(d) && n.serial == Some(*serial))
+            {
+                return Err(
+                    format!("{} changed during disconnection · review devices", d.name).into(),
+                );
+            }
+        }
+        for id in removals.keys() {
+            registry.destroy_global(*id).into_result()?;
+        }
     }
     sync()?;
     sync()?;

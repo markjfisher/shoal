@@ -23,7 +23,7 @@ nodes = {
 }
 
 
-def check(name, inp, out):
+def check(name, inp, out, *, remove_branch=False):
     for side in ("FL", "FR"):
         assert {f"{name}:{prefix}_{side}" for prefix in (inp, out)} <= ports
     with contextlib.ExitStack() as stack:
@@ -61,6 +61,36 @@ def check(name, inp, out):
         for side in ("FL", "FR"):
             run("pw-link", f"send:output_{side}", f"{name}:{inp}_{side}")
             run("pw-link", f"{name}:{out}_{side}", f"read:input_{side}")
+        if remove_branch:
+            # Same player feeding two sinks, with a downstream monitor on
+            # the temporary one. Keep the external stereo path running.
+            for side in ("FL", "FR"):
+                run("pw-link", f"send:output_{side}", f"demo:playback_{side}")
+                run("pw-link", f"demo:monitor_{side}", f"mic:input_{side}")
+            time.sleep(0.3)
+
+            def link_serials():
+                return {
+                    x["info"]["props"]["object.serial"]
+                    for x in json.loads(run("pw-dump"))
+                    if x["type"].endswith(":Link")
+                    and nodes["external"]
+                    in (x["info"]["output-node-id"], x["info"]["input-node-id"])
+                }
+
+            original = link_serials()
+            assert len(original) == 4
+            before = target.tell()
+            print("ready", flush=True)
+            assert input() == "removed"
+            time.sleep(0.25)
+            assert "demo:" not in run("pw-link", "-io")
+            assert link_serials() == original
+            size = target.tell() - before
+            assert size > 8192
+            samples = struct.iter_unpack("ff", os.pread(target.fileno(), size, before))
+            assert all(pair == (0.25, -0.125) for pair in samples)
+            return
         for params, expected in (
             ("{ mute: false, channelVolumes: [ 1.0, 1.0 ] }", 1),
             ("{ channelVolumes: [ 0.5, 0.5 ] }", 0.5),
@@ -84,3 +114,4 @@ def check(name, inp, out):
 
 check("demo", "playback", "monitor")
 check("mic", "input", "capture")
+check("external", "playback", "monitor", remove_branch=True)
