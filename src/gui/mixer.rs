@@ -221,6 +221,11 @@ impl Navigation {
                 }
                 if state.diagnostic() && worker.fault.is_some() {
                     ui.colored_label(Color32::LIGHT_RED, "Worker failed · restart required");
+                } else if state.data["live_studio"].is_object() && worker.state == "stopped" {
+                    ui.colored_label(
+                        GOLD,
+                        "Stopped · processor edits save automatically. Restart to hear them.",
+                    );
                 } else if state.diagnostic() && worker.binding.is_some() {
                     st.native_levels(ui, plan, state.native_label());
                 } else {

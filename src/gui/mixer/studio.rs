@@ -33,6 +33,7 @@ pub(crate) struct Panel {
     pub shown: Value,
     remove: Option<KeyId>,
     message: String,
+    operation_error: Option<String>,
 }
 fn send(p: &mut Patchbay, edit: Edit) {
     let op = if matches!(
@@ -253,8 +254,24 @@ impl Panel {
         {
             self.candidate = None;
         }
+        // Managed completions are delivered for one frame only.
         if p.status.failed || p.status.unknown {
-            main.colored_label(GOLD, p.status.lines.first().cloned().unwrap_or_default());
+            self.operation_error =
+                Some(p.status.lines.first().cloned().unwrap_or_else(|| {
+                    "Change unconfirmed. Check the rack before retrying.".into()
+                }));
+        } else if p.status.id != 0 || p.status.pending {
+            self.operation_error = None;
+        }
+        if let Some(error) = &self.operation_error
+            && main
+                .horizontal_wrapped(|ui| {
+                    ui.colored_label(GOLD, error);
+                    ui.small_button("Dismiss").clicked()
+                })
+                .inner
+        {
+            self.operation_error = None;
         }
         if !self.message.is_empty() {
             main.colored_label(GOLD, &self.message);

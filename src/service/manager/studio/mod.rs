@@ -385,7 +385,7 @@ impl Manager {
                 *c = expected;
                 let upgrade = draft.schema < 5;
                 draft.schema = draft.schema.max(5);
-                self.validate_paths(&draft, id, PathEdit::Structure)?;
+                self.validate_paths(&draft, id, PathEdit::SavedProcessor)?;
                 if upgrade {
                     if let Err(e) = self.editor.stage(&draft) {
                         self.active = false;
@@ -446,7 +446,7 @@ impl Manager {
             } else {
                 None
             };
-            self.validate_paths(&draft, id, PathEdit::Structure)?;
+            self.validate_paths(&draft, id, PathEdit::SavedProcessor)?;
             if let Some(job) = job {
                 self.studio.as_mut().unwrap().capture = Some(Capture {
                     runner: Runner::prepare(job)?,
@@ -666,15 +666,7 @@ impl Manager {
             None
         };
         chains.retain(|c| c.network.is_some() || !c.processors.is_empty());
-        self.validate_paths(
-            &draft,
-            id,
-            if structural {
-                PathEdit::Structure
-            } else {
-                PathEdit::SavedControl
-            },
-        )?;
+        self.validate_paths(&draft, id, PathEdit::SavedProcessor)?;
         if let Some((key, job)) = job {
             self.studio.as_mut().unwrap().capture = Some(Capture {
                 runner: Runner::prepare(job)?,
@@ -734,15 +726,7 @@ impl Manager {
                     .unwrap()
                     .state = states.remove(&key).ok_or("Missing state confirmation")?;
             }
-            self.validate_paths(
-                &draft,
-                rack,
-                if structural {
-                    PathEdit::Structure
-                } else {
-                    PathEdit::SavedControl
-                },
-            )?;
+            self.validate_paths(&draft, rack, PathEdit::SavedProcessor)?;
             self.save_chain(draft, rack, structural)
         })();
         self.sequence = published + 1;

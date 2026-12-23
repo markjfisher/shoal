@@ -31,19 +31,26 @@ pub(super) enum PathEdit {
     Mixer,
     Structure,
     #[cfg(feature = "studio")]
-    SavedControl,
+    SavedProcessor,
 }
 
 impl PathEdit {
-    fn allowed_stopped(self, _production: bool, held: bool, failed: bool) -> bool {
+    fn allowed_stopped(
+        self,
+        _production: bool,
+        held: bool,
+        failed: bool,
+        _rack_changed: bool,
+    ) -> bool {
         if !held && !failed {
             return self != Self::Temporary;
         }
-        // A held rack cannot auto-bind. Saving processor settings on it
+        // A held rack cannot auto-bind. Editing its processor graph
         // leaves the hold in place, including across asynchronous capture.
         match self {
             #[cfg(feature = "studio")]
-            Self::SavedControl => _production && held,
+            // A processor request can also create a rack or add mixer sends.
+            Self::SavedProcessor => _production && held && !_rack_changed,
             _ => false,
         }
     }
@@ -1115,6 +1122,7 @@ impl Manager {
                 sup.production(),
                 sup.held.contains(&id),
                 sup.failures.contains_key(&id),
+                base.racks != draft.racks,
             ) {
                 return Err("Restart the rack before making this change".into());
             }
@@ -1183,15 +1191,16 @@ impl Supervisor {
 
 #[cfg(all(test, feature = "studio"))]
 #[test]
-fn held_rack_accepts_only_saved_processor_settings() {
+fn held_rack_accepts_saved_processor_edits_only() {
     for failed in [false, true] {
-        assert!(PathEdit::SavedControl.allowed_stopped(true, true, failed));
-        assert!(!PathEdit::SavedControl.allowed_stopped(false, true, failed));
+        assert!(PathEdit::SavedProcessor.allowed_stopped(true, true, failed, false));
+        assert!(!PathEdit::SavedProcessor.allowed_stopped(true, true, failed, true));
+        assert!(!PathEdit::SavedProcessor.allowed_stopped(false, true, failed, false));
         for edit in [PathEdit::Structure, PathEdit::Temporary, PathEdit::Mixer] {
-            assert!(!edit.allowed_stopped(true, true, failed));
+            assert!(!edit.allowed_stopped(true, true, failed, false));
         }
     }
-    assert!(!PathEdit::SavedControl.allowed_stopped(true, false, true));
-    assert!(!PathEdit::Temporary.allowed_stopped(true, false, false));
-    assert!(PathEdit::Structure.allowed_stopped(true, false, false));
+    assert!(!PathEdit::SavedProcessor.allowed_stopped(true, false, true, false));
+    assert!(!PathEdit::Temporary.allowed_stopped(true, false, false, false));
+    assert!(PathEdit::Structure.allowed_stopped(true, false, false, false));
 }
