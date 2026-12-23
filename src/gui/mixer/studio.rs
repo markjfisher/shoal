@@ -2,6 +2,8 @@
 use super::*;
 mod card;
 mod modular;
+#[cfg(feature = "lv2")]
+mod native_editor;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
 use shoal::plugins::{Catalog, Edit, Instance, can_map};
@@ -13,6 +15,8 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
+    #[cfg(feature = "lv2")]
+    native: native_editor::Windows,
     pub(super) modular: modular::Editor,
     pub(super) draft: Option<card::Draft>,
     expanded: std::collections::HashSet<KeyId>,
@@ -465,6 +469,15 @@ impl Panel {
         let id = t.id;
         ui.heading(&t.plugin.name);
         ui.colored_label(DIM, &t.plugin.maker);
+        #[cfg(feature = "lv2")]
+        if t.plugin.lv2.is_some() {
+            self.native.button(
+                ui,
+                state,
+                t,
+                ready && state.data["studio"]["temporary"][rack.to_string()].is_null(),
+            );
+        }
         ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
             ui.label(format!(
                 "{}   /   {}\n{id}",

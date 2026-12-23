@@ -388,6 +388,10 @@ fn run() -> Result<()> {
     }
     match args.as_slice() {
         #[cfg(feature = "lv2")]
+        [op, path, hash, uri, scale] if op == "editor" => {
+            lv2::editor::run(Path::new(path), hash, uri, scale)
+        }
+        #[cfg(feature = "lv2")]
         [op, path, hash] if op == "probe" && Path::new(path).is_dir() => {
             send(&json!(lv2::probe(Path::new(path), hash)?))
         }

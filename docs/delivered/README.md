@@ -7,6 +7,7 @@
 | [001 · Previous deliveries](001-previous-deliveries.md) | The daily studio, routing, processing, controls and monitoring. |
 | [002 · PipeWire restart recovery](002-pipewire-restart.md) | The owner watched Shoal rebuild the graph and confirmed audio returned after a forced server restart. |
 | [003 · Virtual audio devices](003-virtual-audio-devices.md) | Owner accepted the handover of eight playback buses and three microphones to Shoal. |
-| [004 · Devices window and file selection](004-devices-window.md) | Floating inventory, selective import and shared desktop chooser. Candidate for desktop review. |
+| [004 · Devices window and file selection](004-devices-window.md) | Floating inventory, selective import and shared desktop chooser. Owner confirmed the corrected import. |
+| [005 · Floating LV2 editors](005-native-editors.md) | Isolated X11 plugin windows through XWayland. Candidate for desktop review. |
 
-Append one record per delivery in completion order. Use the next free number and a short name, for example `005-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.
+Append one record per delivery in completion order. Use the next free number and a short name, for example `006-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

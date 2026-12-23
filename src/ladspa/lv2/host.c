@@ -264,6 +264,8 @@ Host *lv_open(const char *path, const char *name, const char *state) {
   if (!meta)
     goto error;
   json_object_put(meta);
+  if (!state) // Control-only editor needs metadata and features, no DSP.
+    return h;
   h->i = lilv_plugin_instantiate(h->p, 48000, h->features);
   if (!h->i) {
     fail("LV2 instantiation failed");
@@ -319,3 +321,4 @@ int64_t lv_run(Host *h, uint32_t n) {
   h->dirty = false;
   return (b.tv_sec - a.tv_sec) * 1000000000LL + b.tv_nsec - a.tv_nsec;
 }
+#include "editor.h"

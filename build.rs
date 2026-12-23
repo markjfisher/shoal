@@ -7,7 +7,7 @@ fn main() {
     compile(
         "src/ladspa/lv2/host.c",
         "host.o",
-        &["lilv-0", "serd-0", "json-c"],
+        &["lilv-0", "serd-0", "json-c", "x11"],
     );
     if std::env::var_os("CARGO_FEATURE_PRIVATE_D5").is_some() {
         println!("cargo:rerun-if-changed=src/service/worker");
@@ -24,7 +24,10 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
         .args(libs)
         .output()
         .expect("pkg-config");
-    assert!(flags.status.success(), "lv2 requires lilv, serd and json-c");
+    assert!(
+        flags.status.success(),
+        "lv2 requires lilv, serd, json-c and X11"
+    );
     let obj = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(name);
     let mut cc = std::process::Command::new("cc");
     cc.args([

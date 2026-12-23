@@ -1,0 +1,361 @@
+//! One floating editor owned by the open rack. Only validated scalar changes
+//! enter the same revision-checked transaction path as the generic inspector.
+use super::*;
+use shoal::plugins::{Descriptor, RN};
+use std::{
+    collections::BTreeMap,
+    io::ErrorKind,
+    os::{fd::OwnedFd, unix::net::UnixDatagram},
+    process::{Child, Command, Stdio},
+};
+
+#[derive(Default)]
+pub(super) struct Windows {
+    open: Option<Editor>,
+    error: Option<String>,
+}
+
+struct Editor {
+    child: Child,
+    socket: UnixDatagram,
+    id: KeyId,
+    plugin: Descriptor,
+    service: Value,
+    seen: BTreeMap<usize, f32>,
+    queued: BTreeMap<usize, f32>,
+    waiting: Option<(usize, f32, Instant)>,
+    last_change: Instant,
+    heartbeat: Instant,
+    ready: bool,
+    exited: bool,
+    rejected: Option<usize>,
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.socket.send(b"close");
+        // Keep plugin cleanup off the GUI thread, including wedged UIs.
+        if !self.exited {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Windows {
+    pub(super) fn button(&mut self, ui: &mut Ui, state: &State, t: &Instance, ready: bool) {
+        if self.open.is_some() {
+            return;
+        }
+        let help = "Changes save after each adjustment.";
+        if ui
+            .add_enabled(ready, Button::new("Open native editor…"))
+            .on_hover_text(help)
+            .clicked()
+        {
+            match Editor::open(state, t, ui.ctx().pixels_per_point()) {
+                Ok(editor) => {
+                    self.open = Some(editor);
+                    self.error = None;
+                }
+                Err(e) => self.error = Some(e),
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+impl Panel {
+    pub(in crate::gui::mixer) fn poll_editor(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Patchbay,
+        s: &State,
+        rack: KeyId,
+        current: bool,
+        back: &mut bool,
+    ) {
+        let windows = &mut self.native;
+        if let Some(e) = &mut windows.open {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    MINT,
+                    format!(
+                        "{} · {}",
+                        e.plugin.name,
+                        if e.exited || e.waiting.is_some() || !e.queued.is_empty() {
+                            "Saving…"
+                        } else if e.ready {
+                            "Native editor · auto-save"
+                        } else {
+                            "Opening editor…"
+                        }
+                    ),
+                );
+                if ui.button("Close editor").clicked() {
+                    let _ = e.socket.send(b"close");
+                }
+                if let Some(i) = e.rejected {
+                    ui.colored_label(
+                        GOLD,
+                        format!(
+                            "{} · outside the supported range. Kept the last valid value.",
+                            e.plugin.ports[i].name
+                        ),
+                    );
+                }
+                if e.plugin.label == RN {
+                    ui.small(
+                        "Editor statistics use a private copy. See Shoal meters for live audio.",
+                    );
+                }
+            });
+            match e.poll(s, p, rack, current, &self.shown) {
+                Ok(true) => {
+                    if e.waiting.is_some() || !e.queued.is_empty() {
+                        *back = false;
+                    }
+                }
+                Ok(false) => windows.open = None,
+                Err(error) => {
+                    windows.open = None;
+                    windows.error = Some(error);
+                }
+            }
+        }
+        if let Some(error) = &windows.error {
+            let mut dismiss = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    GOLD,
+                    format!("Native editor · {error}. Generic controls remain available."),
+                );
+                dismiss = ui.small_button("Dismiss").clicked();
+            });
+            if dismiss {
+                windows.error = None;
+            }
+        }
+    }
+}
+
+impl Editor {
+    fn open(s: &State, t: &Instance, scale: f32) -> Result<Self, String> {
+        let catalog: Catalog = serde_json::from_value(s.data["studio"]["catalog"].clone())
+            .map_err(|e| e.to_string())?;
+        let path = catalog.resolve(&t.plugin)?;
+        let (socket, remote) = UnixDatagram::pair().map_err(|e| e.to_string())?;
+        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
+        socket
+            .send(&serde_json::to_vec(&t.controls).unwrap())
+            .map_err(|e| e.to_string())?;
+        let helper = std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("shoal-ladspa");
+        let child = Command::new(helper)
+            .arg("editor")
+            .arg(path)
+            .arg(&t.plugin.sha256)
+            .arg(&t.plugin.label)
+            .arg(scale.to_string())
+            .env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
+            .env_remove("SHOAL_D5_CHILD")
+            .env_remove("SHOAL_SESSION_FILE")
+            .stdin(Stdio::from(OwnedFd::from(remote)))
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let seen = (0..t.plugin.ports.len())
+            .filter_map(|i| Some((i, *t.controls.get(&t.plugin.key(i))?)))
+            .collect();
+        Ok(Self {
+            child,
+            socket,
+            id: t.id,
+            plugin: t.plugin.clone(),
+            service: s.data["instance"].clone(),
+            seen,
+            queued: BTreeMap::new(),
+            waiting: None,
+            last_change: Instant::now(),
+            heartbeat: Instant::now(),
+            ready: false,
+            exited: false,
+            rejected: None,
+        })
+    }
+    fn poll(
+        &mut self,
+        s: &State,
+        p: &mut Patchbay,
+        rack: KeyId,
+        current: bool,
+        shown: &Value,
+    ) -> Result<bool, String> {
+        if !current
+            || !p.enabled
+            || self.service != s.data["instance"]
+            || !s.data["studio"]["temporary"][rack.to_string()].is_null()
+        {
+            return Err("Editing context changed".into());
+        }
+        let t = s
+            .doc
+            .chains
+            .iter()
+            .flatten()
+            .find(|c| c.rack == rack)
+            .and_then(|c| {
+                c.processors
+                    .iter()
+                    .find(|t| t.id == self.id && t.plugin == self.plugin)
+            })
+            .ok_or("Processor changed")?;
+        if !self.exited {
+            let exit = self.child.try_wait().map_err(|e| e.to_string())?;
+            let mut buf = [0; 1024];
+            for _ in 0..256 {
+                let n = match self.socket.recv(&mut buf) {
+                    Ok(n) => n,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(e.to_string()),
+                };
+                let msg = &buf[..n];
+                if msg == b"ready" {
+                    self.ready = true;
+                    self.heartbeat = Instant::now();
+                    continue;
+                }
+                if let Some(text) = msg.strip_prefix(b"!") {
+                    return Err(String::from_utf8_lossy(text).into_owned());
+                }
+                let (i, x) = control(&self.plugin, msg)?;
+                if !self.ready {
+                    return Err("Unexpected control during editor startup".into());
+                }
+                let Some(x) = x else {
+                    // Some editors overshoot their declared range during a drag.
+                    self.rejected = Some(i);
+                    let last = self
+                        .queued
+                        .get(&i)
+                        .copied()
+                        .or_else(|| self.waiting.filter(|(j, _, _)| *j == i).map(|(_, v, _)| v))
+                        .unwrap_or(t.controls[&t.plugin.key(i)]);
+                    if exit.is_none() {
+                        self.socket
+                            .send(json!([i, last]).to_string().as_bytes())
+                            .map_err(|e| e.to_string())?;
+                    }
+                    continue;
+                };
+                self.rejected = None;
+                self.queued.insert(i, x);
+                self.last_change = Instant::now();
+            }
+            if let Some(status) = exit {
+                self.exited = true;
+                if !status.success() || !self.ready {
+                    return Err(format!("Window exited ({status})"));
+                }
+            } else if self.heartbeat.elapsed() > Duration::from_secs(5) {
+                return Err("Window stopped responding".into());
+            }
+        }
+        if let Some((i, x, at)) = self.waiting {
+            if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(5) {
+                return Err("Change unconfirmed. Check saved controls before reopening".into());
+            }
+            if t.controls[&t.plugin.key(i)] == x {
+                self.seen.insert(i, x);
+                self.waiting = None;
+            }
+        }
+        if self.ready && !self.exited {
+            let readings = &shown["readings"][self.id.to_string()];
+            for (i, port) in self.plugin.ports.iter().enumerate() {
+                if port.audio || self.plugin.lv2.as_ref().unwrap().pins[i].kind == "sequence" {
+                    continue;
+                }
+                let key = self.plugin.key(i);
+                let value = if port.input {
+                    t.controls.get(&key).copied()
+                } else {
+                    readings[&key].as_f64().map(|x| x as f32)
+                };
+                if let Some(x) = value
+                    && x.is_finite()
+                    && self.seen.get(&i) != Some(&x)
+                {
+                    if self.queued.contains_key(&i) || self.waiting.is_some_and(|(j, _, _)| j == i)
+                    {
+                        return Err("Parameter changed elsewhere".into());
+                    }
+                    self.socket
+                        .send(json!([i, x]).to_string().as_bytes())
+                        .map_err(|e| e.to_string())?;
+                    self.seen.insert(i, x);
+                }
+            }
+        }
+        if self.waiting.is_none()
+            && !p.status.pending
+            && !p.busy()
+            && p.managed.as_ref().is_some_and(|a| a.action.is_none())
+            && (self.exited || self.last_change.elapsed() >= Duration::from_millis(120))
+        {
+            while let Some((i, value)) = self.queued.pop_first() {
+                let key = self.plugin.key(i);
+                if t.controls[&key] == value {
+                    continue;
+                }
+                send(
+                    p,
+                    Edit::Set {
+                        rack,
+                        id: self.id,
+                        key,
+                        value,
+                        temporary: false,
+                    },
+                );
+                self.waiting = Some((i, value, Instant::now()));
+                break;
+            }
+        }
+        Ok(!self.exited || self.waiting.is_some() || !self.queued.is_empty())
+    }
+}
+
+fn control(plugin: &Descriptor, data: &[u8]) -> Result<(usize, Option<f32>), String> {
+    let (i, x): (usize, f32) = serde_json::from_slice(data).map_err(|_| "Malformed control")?;
+    if i >= plugin.ports.len() || !plugin.editable(i) || !x.is_finite() {
+        return Err("Invalid or read-only control".into());
+    }
+    Ok((i, plugin.valid(i, x).then_some(x)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_valid_input_parameters_can_cross_the_editor_socket() {
+        let mut plugin: Descriptor = serde_json::from_value(json!({
+            "format":"LV2","name":"Gain","label":"urn:test","maker":"Shoal",
+            "uid":0,"sha256":"", "ports":[{"name":"Gain","audio":false,"input":true,
+            "integer":false,"toggle":false,"logarithmic":false,"min":0.0,"max":1.0,"default":0.5}],
+            "lv2":{"factory":{},"stateful":false,"pins":[{"key":"gain","kind":"control",
+            "designation":"","group":"","unit":"","choices":[]}]}
+        }))
+        .unwrap();
+        assert_eq!(control(&plugin, b"[0,0.75]").unwrap(), (0, Some(0.75)));
+        assert_eq!(control(&plugin, b"[0,1.5]").unwrap(), (0, None));
+        for invalid in ["[1,0.5]", "[0,null]", "[0,1e100]", "[0,0.2,0.3]"] {
+            assert!(control(&plugin, invalid.as_bytes()).is_err());
+        }
+        plugin.ports[0].input = false;
+        assert!(control(&plugin, b"[0,0.75]").is_err());
+    }
+}

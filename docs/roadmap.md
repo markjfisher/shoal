@@ -6,13 +6,12 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | Review before implementation. Floating native editors for supported LV2 plugins under Wayland and XWayland. Retain generic controls, state synchronisation, fault isolation and headless operation. | R05–08, R12 |
-| 2 | VST3 and CLAP discovery, hosting, controls, presets, state and editors. | R05–07, R11–12 |
-| 3 | Measure end-to-end latency separately from buffer timing and plugin reports. Compensate parallel paths as the graph changes. | R04, R06, R10 |
-| 4 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
-| 5 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
-| 6 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
-| 7 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
+| Next | Review before implementation. VST3 and CLAP discovery, hosting, controls, presets, state and editors. | R05–07, R11–12 |
+| 2 | Measure end-to-end latency separately from buffer timing and plugin reports. Compensate parallel paths as the graph changes. | R04, R06, R10 |
+| 3 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
+| 4 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
+| 5 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
+| 6 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
 
 ## Alongside daily use
 
