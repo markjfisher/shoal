@@ -433,8 +433,26 @@ impl<'a> Scene<'a> {
         for (card, r) in front {
             self.card(ui, card, r, s, &connected, nav);
         }
-        if let Some((end, _)) = &nav.patch.invalid {
+        if let Some((end, reason)) = &nav.patch.invalid {
             let point = self.pins[end];
+            // Keep the reason in sight even on a wide desktop.
+            let text = p.layout(
+                reason.clone(),
+                FontId::proportional(14.),
+                TEXT,
+                320_f32.min((area.width() - 24.).max(1.)),
+            );
+            let size = text.size() + vec2(16., 10.);
+            let mut tip = Rect::from_center_size(point - vec2(0., 24. + size.y / 2.), size);
+            if tip.top() < area.top() {
+                tip = tip.translate(vec2(0., size.y + 48.));
+            }
+            let tip = tip.translate(vec2(
+                (area.left() - tip.left()).max(0.) - (tip.right() - area.right()).max(0.),
+                0.,
+            ));
+            p.rect_filled(tip, 5., PANEL);
+            p.galley(tip.min + vec2(8., 5.), text, TEXT);
             let radius = (9. * s).max(9.);
             p.circle(point, radius, BG, Stroke::new(2., RED));
             for sign in [-1., 1.] {
@@ -869,6 +887,39 @@ mod tests {
 
     fn project(inv: &Inventory) -> Graph {
         Graph::project(inv, inv.snapshot().unwrap())
+    }
+
+    #[test]
+    fn only_portless_internal_drivers_leave_the_canvas() {
+        let mut inv = Inventory::new(1);
+        for (id, title) in [
+            (1, "Dummy-Driver"),
+            (2, "Freewheel-Driver"),
+            (3, "Unknown"),
+            (4, "Dummy-Driver"),
+            (5, "Freewheel-Driver"),
+        ] {
+            let mut n = node();
+            if let Facts::Node { name, class, .. } = &mut n {
+                *name = Some(title.into());
+                if id == 5 {
+                    *class = Some("Audio/Sink".into());
+                }
+            }
+            add(&mut inv, id, n);
+        }
+        add(&mut inv, 6, port(4, Direction::Input, 0));
+        let raw = project(&inv);
+        assert_eq!(raw.cards.len(), 5);
+        let canvas = raw.for_canvas();
+        assert_eq!(
+            canvas
+                .cards
+                .iter()
+                .map(|c| c.node.key.id)
+                .collect::<Vec<_>>(),
+            [3, 4, 5]
+        );
     }
 
     #[test]

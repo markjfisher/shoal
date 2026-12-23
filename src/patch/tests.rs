@@ -61,6 +61,78 @@ fn fixture() -> Inventory {
     }
     inv
 }
+#[cfg(feature = "gui")]
+#[test]
+fn hdmi_without_serial_can_patch_once_on_playback_and_monitor_ports() {
+    use crate::session::{
+        Session,
+        resolve::{Index, MISSING_SERIAL},
+    };
+    let mut inv = fixture();
+    add(
+        &mut inv,
+        50,
+        Facts::Device {
+            hardware: None,
+            name: Some("pci-hdmi".into()),
+            description: None,
+            class: Some("Audio/Device".into()),
+        },
+    );
+    let mut g = graph(&inv).for_canvas();
+    for c in &mut g.cards {
+        let hdmi = c.node.key.id == 2;
+        if let Facts::Node {
+            name,
+            class,
+            device,
+            profile,
+            ..
+        } = &mut c.node.record.facts
+        {
+            *name = Some(if hdmi { "hdmi-stereo" } else { "desktop_sink" }.into());
+            *class = Some("Audio/Sink".into());
+            if hdmi {
+                *device = Some(50);
+                *profile = Some("hdmi-stereo".into());
+            }
+        }
+        for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+            if let Facts::Port {
+                name,
+                channel,
+                direction,
+                monitor,
+                physical,
+                ..
+            } = &mut p.record.facts
+            {
+                let out = *direction == Direction::Output;
+                *monitor = Some(out);
+                *physical = Some(hdmi && !out);
+                *name = Some(format!(
+                    "{}_{}",
+                    if out { "monitor" } else { "playback" },
+                    channel.as_deref().unwrap()
+                ));
+            }
+        }
+    }
+    let session = Session::new().unwrap();
+    let index = Index::new(&g);
+    for pair in [
+        pair(&inv),
+        Pair((inv.token(2), inv.token(20)), (inv.token(1), inv.token(12))),
+    ] {
+        let plan = gesture(&g, pair, true).unwrap().unwrap();
+        assert_eq!(plan.legs.len(), 2);
+        assert_eq!(
+            crate::service::canvas::preview(&session, &g, &plan, false, &index).unwrap_err(),
+            MISSING_SERIAL
+        );
+    }
+}
+
 fn link(inv: &mut Inventory, i: u32) -> Token {
     add(
         inv,

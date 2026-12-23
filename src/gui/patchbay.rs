@@ -16,6 +16,14 @@ mod volume;
 
 const REMEMBER: &str =
     "Enable Remember to replace the primary destination, or use Add for a temporary connection.";
+fn preview_error(reason: String, live: bool) -> String {
+    if live && reason == crate::session::resolve::MISSING_SERIAL {
+        "Device has no serial number. Turn off Remember to connect once.".into()
+    } else {
+        reason
+    }
+}
+
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
 #[derive(Default)]
 pub struct Patchbay {
@@ -283,13 +291,8 @@ impl Patchbay {
             if state.data["live_studio"].is_object() && self.temporary {
                 return Ok(plan);
             }
-            crate::service::canvas::preview(
-                &a.state.as_ref().ok_or("Disconnected")?.doc,
-                g,
-                p,
-                false,
-                &self.rack_index(g),
-            )?;
+            crate::service::canvas::preview(&state.doc, g, p, false, &self.rack_index(g))
+                .map_err(|reason| preview_error(reason, state.data["live_studio"].is_object()))?;
         }
         Ok(plan)
     }

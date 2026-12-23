@@ -35,7 +35,7 @@ Deliver with the remaining P1 dialog work during evaluation. Verify stacking and
 
 ### Implemented · Peripheral positions awaiting desktop confirmation
 
-Revision 523 saved the studio layout but reported seven temporary positions (HDMI, BLE MIDI, Dummy-Driver, Freewheel-Driver, HD60 X video and audio, Midi-Bridge). The layout now saves unique peripheral matches separately from routing selectors. Private tests cover reconnect, reordered IDs, duplicate devices, named view retention, undo and service restart. On the desktop move the seven cards, save with Ctrl+S, close and reopen the GUI, then check the positions and Fit all. Indistinguishable cards should be placed automatically with skipped edits listed in Diagnostics and no repeated save prompt.
+Revision 523 saved the studio layout but reported seven temporary positions (HDMI, BLE MIDI, Dummy-Driver, Freewheel-Driver, HD60 X video and audio, Midi-Bridge). The layout now saves unique peripheral matches separately from routing selectors. Private tests cover reconnect, reordered IDs, duplicate devices, named view retention, undo and service restart. The canvas now omits the portless PipeWire timing nodes Dummy-Driver and Freewheel-Driver from layout and Fit all. On the desktop move the five remaining cards, save with Ctrl+S, close and reopen the GUI, then check the positions and Fit all. Indistinguishable cards should be placed automatically with skipped edits listed in Diagnostics and no repeated save prompt.
 
 ## Original verification cases · M2 Slice B
 

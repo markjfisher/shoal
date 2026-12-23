@@ -6,6 +6,8 @@ use crate::{
     patch::{self, End, Pair},
 };
 
+pub const MISSING_SERIAL: &str = "Missing device.serial";
+
 pub fn playback_target(c: &Card) -> Option<&str> {
     match &c.node.record.facts {
         Facts::Node {
@@ -91,7 +93,7 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
                 Facts::Device { hardware, .. } if item.key.id == *d => hardware.clone(),
                 _ => None,
             })
-            .ok_or("Missing device.serial")?;
+            .ok_or(MISSING_SERIAL)?;
         Selector::Hardware {
             device,
             profile: profile.clone().ok_or("Missing device.profile.name")?,

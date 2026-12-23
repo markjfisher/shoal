@@ -101,6 +101,19 @@ impl Graph {
         graph
     }
 
+    // PipeWire scheduling helpers have nothing to patch. Keep unknown nodes
+    // visible if they have ports, a parent device or a declared media class.
+    pub fn for_canvas(mut self) -> Self {
+        self.cards.retain(|card| {
+            !card.inputs.is_empty()
+                || !card.outputs.is_empty()
+                || !matches!(&card.node.record.facts, Facts::Node {
+                name: Some(name), class: None, device: None, ..
+            } if matches!(name.as_str(), "Dummy-Driver" | "Freewheel-Driver"))
+        });
+        self
+    }
+
     /// Group directed layers, keeping unlinked endpoints separate. Break cycles
     /// deterministically for placement only. Never discard or infer a connection.
     pub fn columns(&self) -> (Vec<Vec<&Card>>, Vec<&Card>) {

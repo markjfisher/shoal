@@ -190,7 +190,16 @@ impl Observer for Publisher {
         inventory: &Inventory,
         records: Vec<&Record>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        self.current.graph = Some(Arc::new(Graph::project(inventory, records)));
+        let graph = Graph::project(inventory, records);
+        // Only standalone GUI feeds use the canvas projection here. The
+        // service keeps the complete inventory until GUI attachment.
+        #[cfg(feature = "gui")]
+        let graph = if self.pid.is_none() {
+            graph.for_canvas()
+        } else {
+            graph
+        };
+        self.current.graph = Some(Arc::new(graph));
         self.send(Phase::Live);
         self.last = Some(Instant::now());
         Ok(())

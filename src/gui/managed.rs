@@ -144,7 +144,7 @@ impl State {
             generation: v["generation"].as_u64().ok_or("Missing generation")?,
             revision: v["sequence"].as_u64().ok_or("Missing sequence")?,
             phase,
-            graph: Some(Arc::new(graph)),
+            graph: Some(Arc::new(graph.for_canvas())),
         };
         let volumes = v["volumes"]
             .as_array_mut()
