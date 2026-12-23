@@ -6,11 +6,32 @@ The instructions below cover initial installation and future handovers. Obtain s
 
 ## Upgrade the existing daily installation after approval
 
-For systemd-managed installations follow [Automatic startup at login](#automatic-startup-at-login) instead of the manual start and stop commands below.
-
 Build from the chosen Git revision with `scripts/package-studio` in the checkout. This prepares `target/studio-kit/install` and prints its payload ID without changing the installation. Compare with `readlink -f "$HOME/.local/bin/shoal"`. If the IDs match there is no upgrade to install. Ignore older named kit directories.
 
-When ready to change versions, save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
+When ready to change versions, save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error. Choose the workflow that matches how you started Shoal.
+
+### Upgrade under systemd
+
+Use systemd for both stop and start. Stopping the unit preserves login enablement. Run these commands from the checkout with the new kit ready.
+
+```bash
+systemctl --user stop shoal.service
+shoal status
+```
+
+Confirm `shoal status` reports `Stopped` before replacing the installed version.
+
+```bash
+target/studio-kit/install
+systemctl --user daemon-reload
+systemctl --user start shoal.service
+shoal status
+systemctl --user is-enabled shoal.service
+```
+
+Check that the expected studio and racks are active. If login startup was enabled before the upgrade, the last command should still print `enabled`. The installer keeps your XDG files. No migration or repeat enable step is needed. Run `shoal` to reopen the GUI whenever you like.
+
+### Upgrade a manually started studio
 
 ```bash
 shoal stop
@@ -46,7 +67,7 @@ shoal status
 
 To enable only for future logins, omit `--now`. The user manager starts enabled units when it starts, normally at first login. No lingering or automatic restart loop is required. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
 
-**While supervised**, use `systemctl --user restart shoal.service` to restart with the configured session. For upgrades use `systemctl --user stop shoal.service`, the same `target/studio-kit/install`, then `systemctl --user daemon-reload` and `systemctl --user start shoal.service`. A direct `shoal start` while the unit is stopped creates a manually managed instance. Stop it before starting the unit.
+**While supervised**, use `systemctl --user restart shoal.service` to restart with the configured session. For a new kit, follow [Upgrade under systemd](#upgrade-under-systemd). A direct `shoal start` while the unit is stopped creates a manually managed instance. Stop it before starting the unit.
 
 **Disable login startup** with `systemctl --user disable shoal.service` to keep audio running for now. To stop as well, including before uninstalling, use
 
