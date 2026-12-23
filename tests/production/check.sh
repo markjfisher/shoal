@@ -31,6 +31,7 @@ python tests/production/migrate.py "$cli" "$backup"
 python tests/production/attach.py "$cli"
 python tests/production/lifecycle.py "$cli"
 python tests/production/retirement.py "$cli"
+python tests/production/restart.py
 python tests/production/degraded.py
 python tests/production/routing.py
 python tests/production/headroom.py

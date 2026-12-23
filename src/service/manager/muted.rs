@@ -138,22 +138,77 @@ impl Supervisor {
             false
         }
     }
-    pub fn replacement(&mut self, remote: &Path) -> bool {
+    // A server outage retires a whole generation. Do not turn that into
+    // independent rack failures or clear genuine faults and explicit stops.
+    pub fn retire_server(&mut self) {
+        self.workers.clear();
+        // A worker can lose its socket before the observer reports EOF.
+        // Verified rack faults are held by flush_faults. A launch or channel
+        // failure on an unavailable server applies only to that generation.
+        self.failures.retain(|id, _| self.held.contains(id));
+        self.reviewed = None;
+        self.map_review = None;
+        #[cfg(feature = "production")]
+        if let Some(gate) = &mut self.live_gate {
+            gate.generations.clear();
+        }
+    }
+    pub(super) fn verify_connection(&self, remote: &Path, peer: i32) -> bool {
+        if peer != self.pid {
+            return false;
+        }
+        #[cfg(feature = "production")]
+        if let Some(server) = &self.server {
+            return server.verify(remote).is_ok();
+        }
+        self.verified_socket(remote).is_ok()
+    }
+    fn listener_pid(remote: &Path) -> Result<i32> {
+        let stream = UnixStream::connect(remote).map_err(|e| e.to_string())?;
+        let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
+        Ok(peer.pid.as_raw_pid())
+    }
+    pub fn replacement(&mut self, remote: &Path) -> Result<bool> {
+        #[cfg(feature = "production")]
+        if let Some(gate) = &mut self.live_gate {
+            // Socket activation can retain the listener and peer PID across a
+            // restart. Rediscover the actual process off the command loop so
+            // neither a full socket queue nor systemctl can block shutdown.
+            if let Some(job) = &gate.discovery {
+                if !job.is_finished() {
+                    return Ok(false);
+                }
+                let (pid, server) = gate
+                    .discovery
+                    .take()
+                    .unwrap()
+                    .join()
+                    .map_err(|_| "PipeWire discovery failed")??;
+                self.server = server;
+                self.pid = pid;
+                return Ok(true);
+            }
+            let path = remote.to_owned();
+            gate.discovery = Some(
+                std::thread::Builder::new()
+                    .name("pipewire-discovery".into())
+                    .spawn(move || {
+                        let pid = Self::listener_pid(&path)?;
+                        let mut candidate = Self::new(&path, pid, true, true)?;
+                        candidate.live_authorize(&path)?;
+                        Ok((pid, candidate.server))
+                    })
+                    .map_err(|e| e.to_string())?,
+            );
+            return Ok(false);
+        }
         if self.diagnostic {
-            return false;
+            return Err("Diagnostic grant expired".into());
         }
-        let Ok(stream) = UnixStream::connect(remote) else {
-            return false;
-        };
-        let Ok(peer) = rustix::net::sockopt::socket_peercred(&stream) else {
-            return false;
-        };
-        let pid = peer.pid.as_raw_pid();
-        if Self::new(remote, pid, true, false).is_err() {
-            return false;
-        }
+        let pid = Self::listener_pid(remote)?;
+        Self::new(remote, pid, true, false)?;
         self.pid = pid;
-        true
+        Ok(true)
     }
     pub fn review(&mut self, ticket: &str) {
         self.reviewed = Some(ticket.to_owned())

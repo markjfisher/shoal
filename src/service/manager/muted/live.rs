@@ -1,8 +1,11 @@
 //! Native authority is tied to one verified service invocation and worker generation.
 use super::*;
 use sha2::{Digest, Sha256};
+type Discovery = std::thread::JoinHandle<Result<(i32, Option<desktop::Server>)>>;
+
 #[derive(Default)]
 pub(super) struct Gate {
+    pub(super) discovery: Option<Discovery>,
     pub(super) generations: HashMap<Id, u64>,
 }
 impl Supervisor {

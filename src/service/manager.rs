@@ -409,6 +409,10 @@ impl Manager {
         })
     }
     fn receive(&mut self) {
+        // Once retired, no further observation from this feed is authoritative.
+        if matches!(self.view.phase, Phase::Disconnected(_)) {
+            return;
+        }
         if let Some((view, skipped)) = self.feed.observations() {
             self.history_gap |= self.fixture_routing()
                 && self.live()
@@ -428,10 +432,8 @@ impl Manager {
                 self.reconnect = Instant::now() + Duration::from_millis(200);
                 self.owned.clear();
                 if let Some(j) = self.pending.take() {
-                    // A live service cannot reconnect to a replacement server.
-                    // Its non-lingering automatic links expire with the old
-                    // connection. Replan approved intent on the next explicit
-                    // start. Newly edited routes retain their review fence.
+                    // Non-lingering automatic links expire with this connection.
+                    // Replan saved intent, retaining review for uncertain edits.
                     let automatic = j.ticket.starts_with("auto-") || j.ticket.starts_with("scope-");
                     if !automatic || !self.muted.as_ref().is_some_and(|s| s.production()) {
                         self.hold_unconfirmed(&j.keys);
@@ -440,6 +442,21 @@ impl Manager {
                         self.last.insert(key, "Unknown · server lost".into());
                     }
                     self.finish_batch(j.ticket, "Unknown · server lost".into(), Outcome::Unknown);
+                }
+                if let Some(s) = self.muted.as_mut().filter(|s| s.production()) {
+                    s.retire_server();
+                    // Finish pending level changes as unconfirmed, never replay them.
+                    self.feed.1.volume.lock().unwrap().levels.clear();
+                    self.bindings.clear();
+                    self.replaced.clear();
+                    self.history_gap = false;
+                    self.verified = 0;
+                    self.view.graph = None;
+                    if let Phase::Disconnected(reason) = &mut self.view.phase {
+                        eprintln!("PipeWire disconnected · {reason}");
+                        *reason =
+                            format!("Waiting for PipeWire · retrying automatically · {reason}");
+                    }
                 }
             }
         }
@@ -472,18 +489,45 @@ impl Manager {
             && matches!(self.view.phase, Phase::Disconnected(_))
             && Instant::now() >= self.reconnect
         {
-            if let Some(s) = &mut self.muted
-                && !s.replacement(&self.remote)
-            {
-                self.reconnect = Instant::now() + Duration::from_millis(200);
-                return;
+            if let Some(s) = &mut self.muted {
+                match s.replacement(&self.remote) {
+                    Ok(true) => (),
+                    Ok(false) => return,
+                    Err(e) => {
+                        self.reconnect = Instant::now() + Duration::from_millis(500);
+                        if s.production() {
+                            let phase = Phase::Disconnected(format!(
+                                "Waiting for PipeWire · {e} · check pipewire.service · retrying automatically"
+                            ));
+                            if self.view.phase != phase {
+                                self.view.phase = phase;
+                                self.dirty = true;
+                            }
+                        }
+                        return;
+                    }
+                }
             }
             (self.feed, self.view, self.peer) = connect(&self.remote, self.view.generation + 1);
             self.dirty = true;
         }
         if self.live() {
             let pid = self.peer.load(Ordering::Acquire);
-            if self.muted.as_ref().is_some_and(|s| s.pid != pid) {
+            if self.connected != self.view.generation
+                && self
+                    .muted
+                    .as_ref()
+                    .is_some_and(|s| s.production() && !s.verify_connection(&self.remote, pid))
+            {
+                // The server changed again between discovery and registry sync.
+                self.view.phase = Phase::Disconnected(
+                    "PipeWire identity changed during connection · retrying automatically".into(),
+                );
+                self.view.graph = None;
+                self.reconnect = Instant::now() + Duration::from_millis(500);
+                self.dirty = true;
+                return;
+            } else if self.muted.as_ref().is_some_and(|s| s.pid != pid) {
                 self.active = false;
                 self.fault = Some("Fixture peer mismatch".into());
             }
@@ -1508,7 +1552,7 @@ impl Manager {
         if msg.op == "rack-preview"
             && msg.release
             && arg.is_none()
-            && matches!(self.view.phase, Phase::Disconnected(_))
+            && !self.live()
             && self.muted.as_ref().is_some_and(|s| s.production())
         {
             let ticket = self.expect();
@@ -1623,7 +1667,7 @@ impl Manager {
             && !s.reviewed(&ticket)
             && !(msg.op == "stop"
                 && msg.release
-                && matches!(self.view.phase, Phase::Disconnected(_))
+                && !self.live()
                 && s.reviewed(&format!("stop:{ticket}")))
         {
             return error(3, "Run rack-preview before authorising");

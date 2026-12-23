@@ -49,6 +49,14 @@ shoal
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
+## If PipeWire restarts
+
+With the restart recovery update installed, leave Shoal running. Audio will be interrupted while the server is down. The service waits for the configured PipeWire server, verifies it again and restores eligible racks and saved routes. An attached graph shows the interruption and should return to Live automatically. Closing the GUI or pressing **R** is unnecessary.
+
+Run `shoal status` to see which racks are rendering. Missing applications can stay waiting until they reopen. A rack can remain muted until its required device and links return. Deliberate stops, paused routes and fault holds remain in effect. Review any unconfirmed edit before retrying it. External applications are responsible for recreating their own streams and temporary connections.
+
+If Shoal keeps waiting, check `systemctl --user status pipewire.service wireplumber.service pipewire-pulse.service` and the reason in `shoal status`. Once those services are healthy, inspect **Routes** and **Racks** for a specific missing endpoint or hold. If recovery still fails, capture the status before restarting Shoal with `systemctl --user restart shoal.service` for a systemd studio or `shoal stop` followed by `shoal start` for a manual studio. Normal stop also works while waiting. The next start revalidates the session.
+
 ## Open Shoal from the desktop
 
 On Omarchy press **Super+Space**, type **Shoal** and press **Enter**. The standard installer adds a user-local application entry and the graph waveform icon. The launcher runs `shoal gui` without a terminal. It attaches to a running studio or opens the standalone graph when the studio is stopped. Opening and closing the window leaves the service state unchanged.

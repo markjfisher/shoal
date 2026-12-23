@@ -235,6 +235,11 @@ pub fn incomplete_rack_view(v: &Value) -> Option<&str> {
         && v["expect"].is_string()
         && v["sequence"].is_u64()
     {
+        if v["live_studio"].is_object()
+            && matches!(v["phase"].as_str(), Some("Connecting" | "Synchronizing"))
+        {
+            return Some("Synchronizing with PipeWire");
+        }
         let reason = v["phase"]["Incomplete"]
             .as_str()
             .or(v["phase"]["Disconnected"].as_str());
@@ -290,10 +295,17 @@ pub(crate) fn parameter(msg: &Message) -> Result<(Value, UnixStream)> {
     Ok((value, reader.into_inner()))
 }
 
-pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
-    let mut reader = connect(&msg)?;
+pub fn exchange(msg: Message, receive: impl FnMut(Value) -> Result<()>) -> Result<u8> {
+    replies(connect(&msg)?, &msg.op, receive)
+}
+
+fn replies(
+    mut reader: BufReader<UnixStream>,
+    op: &str,
+    mut receive: impl FnMut(Value) -> Result<()>,
+) -> Result<u8> {
     let watch = matches!(
-        msg.op.as_str(),
+        op,
         "watch"
             | "canvas"
             | "rack-adjust"
@@ -301,7 +313,7 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
             | "studio-watch"
             | "rack-plugin-adjust"
     );
-    let mut last = None;
+    let mut last: Option<(u64, Option<String>)> = None;
     loop {
         let value: Value =
             serde_json::from_slice(&read(&mut reader)?).map_err(|e| e.to_string())?;
@@ -310,17 +322,24 @@ pub fn exchange(msg: Message, mut receive: impl FnMut(Value) -> Result<()>) -> R
         }
         let code = value["code"].as_u64().ok_or("Missing outcome")? as u8;
         if let Some(seq) = value["sequence"].as_u64() {
-            if let Some(prev) = last
+            // A canvas publishes live volume changes between graph revisions.
+            // Only that stream may repeat a revision with the same edit ticket.
+            let ticket = value["expect"].as_str();
+            if let Some((prev, old_ticket)) = &last
                 && prev + 1 != seq
+                && !(op == "canvas"
+                    && *prev == seq
+                    && ticket.is_some()
+                    && ticket == old_ticket.as_deref())
             {
                 receive(error(3, "Revision gap · resync"))?;
                 return Ok(3);
             }
-            last = Some(seq);
+            last = Some((seq, ticket.map(str::to_owned)));
         }
-        let provisional = msg.op == "canvas" && incomplete_rack_view(&value).is_some();
+        let provisional = op == "canvas" && incomplete_rack_view(&value).is_some();
         receive(value)?;
-        if matches!(msg.op.as_str(), "rack-adjust" | "rack-plugin-adjust") && code == 0 {
+        if matches!(op, "rack-adjust" | "rack-plugin-adjust") && code == 0 {
             // One request per socket. Keep the adjustment lease until the
             // manager releases it, the caller disconnects or the service exits.
             use std::io::Write;
@@ -343,6 +362,35 @@ pub fn client(msg: Message, json: bool) -> Result<u8> {
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn canvas_tracks_reconnect_and_volume_updates_but_rejects_a_gap() {
+        let (rx, mut tx) = UnixStream::pair().unwrap();
+        for (seq, phase) in [
+            (1, json!({"Disconnected":"waiting"})),
+            (2, json!("Connecting")),
+            (2, json!("Connecting")),
+            (3, json!("Synchronizing")),
+            (4, json!("Live")),
+            (6, json!("Live")),
+        ] {
+            let code = if phase == "Live" { 0 } else { 4 };
+            tx.write_all(&frame(&json!({"version":1, "phase":phase, "code":code,
+                "expect":seq.to_string(), "sequence":seq, "live_studio":{}, "muted_workers":[]})))
+                .unwrap();
+        }
+        drop(tx);
+        let mut seen = Vec::new();
+        let code = replies(BufReader::new(rx), "canvas", |v| {
+            seen.push(v["sequence"].as_u64().unwrap_or_default());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(code, 3);
+        assert_eq!(seen, [1, 2, 2, 3, 4, 0]);
+    }
+
     #[test]
     fn uid_gate() {
         assert!(super::verify_uid(101, 100).is_err());

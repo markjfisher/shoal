@@ -114,6 +114,10 @@ static void command(void *data, int fd, uint32_t mask)
         exit(0);
     switch (c) {
 #ifdef SHOAL_D5_AUDIT
+    case '~':
+        // Restart the private daemon with its originally granted PID.
+        execl("/proc/self/exe", "server", "--await-restart", (char *)NULL);
+        exit(1);
     case 'D':
         observations();
         break;
@@ -266,6 +270,15 @@ static void command(void *data, int fd, uint32_t mask)
 
 int main(int argc, char **argv)
 {
+#ifdef SHOAL_D5_AUDIT
+    if (argc == 2 && !strcmp(argv[1], "--await-restart")) {
+        char resume;
+        if (read(STDIN_FILENO, &resume, 1) != 1 || resume != '!')
+            return 1;
+        argc = 1;
+        argv[1] = NULL;
+    }
+#endif
     pw_init(&argc, &argv);
     struct pw_main_loop *loop = pw_main_loop_new(NULL);
     struct pw_loop *l = pw_main_loop_get_loop(loop);
