@@ -124,6 +124,17 @@ struct VstHost : Host,
   IComponent *c = nullptr;
   IAudioProcessor *dsp = nullptr;
   IEditController *ctl = nullptr;
+  vector<string> displayUnits;
+  string formatValue(size_t i, double x) override {
+    String128 buf{};
+    if (ctl->getParamStringByValue(params[i].id, x, buf) != kResultOk)
+      return {};
+    auto value = text(buf);
+    const auto &unit = displayUnits[i];
+    if (!value.empty() && !unit.empty() && !value.ends_with(unit))
+      value += " " + unit;
+    return value;
+  }
   IConnectionPoint *a = nullptr, *b = nullptr;
   IPlugView *view = nullptr;
   bool separate = false, processing = false;
@@ -365,6 +376,7 @@ struct VstHost : Host,
     for (int i = 0; i < n; i++) {
       ParameterInfo p{};
       check(ctl->getParameterInfo(i, p) == kResultOk, "Invalid VST3 parameter");
+      displayUnits.push_back(text(p.units));
       params.push_back(
           {p.id, text(p.title), p.stepCount == 1 ? "" : "normalised", 0, 1,
            p.defaultNormalizedValue, bool(p.flags & ParameterInfo::kIsReadOnly),
@@ -448,7 +460,7 @@ struct VstHost : Host,
         if (!q)
           return false;
         q->addPoint(0, pending[i], index);
-        applied[i] = previous[i] = pending[i];
+        appliedInputs[i] = applied[i] = previous[i] = pending[i];
       }
     if (dsp->process(p) != kResultOk)
       return false;

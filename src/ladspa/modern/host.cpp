@@ -174,7 +174,13 @@ struct Host {
   vector<float *> planes[2];
   vector<vector<float>> buffers[2];
   vector<double> pending, previous;
-  unique_ptr<atomic<double>[]> feedback;
+  unique_ptr<atomic<double>[]> feedback, appliedInputs;
+  struct DisplayValue {
+    double raw = NAN;
+    string text;
+  };
+  vector<DisplayValue> labels;
+  virtual string formatValue(size_t index, double value) = 0;
   atomic<bool> dirty{false}, invalid{false};
   bool editor = false, stateful = false, active = false;
   int latency = -1;
@@ -244,10 +250,13 @@ struct Host {
       }
     }
     check(params.size() <= 1024, "Too many parameters");
+    labels.resize(params.size());
+    appliedInputs = make_unique<atomic<double>[]>(params.size());
     feedback = make_unique<atomic<double>[]>(params.size());
     for (size_t i = 0; i < params.size(); i++) {
       pending.push_back(params[i].def);
       previous.push_back(NAN);
+      appliedInputs[i] = NAN;
       feedback[i] = params[i].def;
     }
     hosts.push_back(this);
@@ -660,4 +669,42 @@ extern "C" const char *fx_levels() {
   }
   result = encode(root.get());
   return result.c_str();
+}
+
+// Control thread only. Display strings are advisory and never enter plugin
+// signatures, saved controls, or the real-time processing path.
+extern "C" const char *fx_display() {
+  if (hosts.empty())
+    return nullptr;
+  auto root = object(json_object_new_object());
+  int budget = 128;
+  for (auto h : hosts) {
+    auto row = json_object_new_object();
+    put(root.get(), h->identity.substr(0, h->identity.find(':')).c_str(), row);
+    for (size_t i = 0; i < h->params.size() && budget > 0; i++) {
+      const auto &p = h->params[i];
+      double x = p.ro ? h->feedback[i].load() : h->appliedInputs[i].load();
+      if (!isfinite(x))
+        continue;
+      budget--;
+      auto &label = h->labels[i];
+      if (x != label.raw) {
+        label.raw = x;
+        label.text.clear();
+        try {
+          auto value = h->formatValue(i, x);
+          if (value.size() <= 64 && value.find_first_of("\r\n\t") == string::npos)
+            label.text = value;
+        } catch (...) {
+          // A plugin may decline to format a value.
+        }
+      }
+      auto pair = json_object_new_array();
+      json_object_array_add(pair, json_object_new_double(x));
+      json_object_array_add(pair, json_object_new_string(label.text.c_str()));
+      put(row, ("param-" + to_string(p.id)).c_str(), pair);
+    }
+  }
+  result = encode(root.get());
+  return result.size() <= 12288 ? result.c_str() : nullptr;
 }

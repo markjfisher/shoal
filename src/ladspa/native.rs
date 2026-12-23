@@ -314,7 +314,7 @@ impl Owner {
             "foreign_ns":s.foreign.load(Relaxed), "peak_render_ns":s.max_ns.load(Relaxed),
             "late":s.late.load(Relaxed), "invalid_inputs":status.invalid_inputs,
             "ramping":status.ramping, "meters":m,
-            "readings":modern::levels(),
+            "readings":modern::levels(), "display":modern::display(),
             "queue_peak":status.queue_peak,"retired_peak":status.retired_peak
         }))
     }
@@ -874,7 +874,15 @@ fn effect_handover() {
         owner.next.publish(*swap);
         let after = render(&mut audio);
         assert!((before - after).abs() > 0.01, "{file} {before} {after}");
-        assert_eq!(owner.feedback().unwrap()["applied"], 2);
+        let frame = owner.feedback().unwrap();
+        assert_eq!(frame["applied"], 2);
+        let labels = &frame["display"][p.id.to_string()];
+        assert_eq!(labels[&key][0].as_f64().unwrap() as f32, x);
+        assert!(!labels[&key][1].as_str().unwrap().is_empty());
+        if file == "ZamComp.vst3" {
+            assert!(labels["param-3"][1].as_str().unwrap().ends_with("ms"));
+            assert!(labels["param-7"][1].as_str().unwrap().ends_with("dB"));
+        }
         assert_ne!(p.controls, p.presets["Original"].controls);
         assert_eq!(p.state, p.presets["Original"].state);
     }

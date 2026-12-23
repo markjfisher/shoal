@@ -480,11 +480,15 @@ impl Editor {
                 {
                     view.align()
                 }
-                if p.status.pending {
-                    ui.colored_label(GOLD, "Saving…");
-                } else {
-                    ui.colored_label(DIM, "Drag pins   ·   middle pan   ·   wheel zoom");
-                }
+                ui.colored_label(DIM, "Drag pins   ·   middle pan   ·   wheel zoom");
+                let pending = p.status.pending;
+                #[cfg(feature = "lv2")]
+                let pending = pending && !panel.native.is_open();
+                ui.add_sized(
+                    [82., 20.],
+                    Label::new(RichText::new(if pending { "Saving…" } else { "" }).color(GOLD))
+                        .truncate(),
+                );
             });
         }
         if !self.error.is_empty() {

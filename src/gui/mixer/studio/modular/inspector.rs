@@ -109,9 +109,17 @@ impl Editor {
         }
         if let Some(n) = selected {
             ui.heading(&n.name);
-            if click(ui, p, edit, "Rename…", "rename") {
-                self.rename = n.name.clone();
-            }
+            ui.horizontal_wrapped(|ui| {
+                if click(ui, p, edit, "Rename…", "rename") {
+                    self.rename = n.name.clone();
+                }
+                if click(ui, p, edit, "Duplicate", "duplicate") {
+                    *action = Some(Action::Duplicate(n.id))
+                }
+                if click(ui, p, edit, "Remove…", "graph_delete") {
+                    self.delete = true
+                }
+            });
             if !self.rename.is_empty() {
                 p.clicked(ui.text_edit_singleline(&mut self.rename), "rename_field");
                 if click(ui, p, edit, "Apply name", "rename_apply") {
@@ -168,55 +176,64 @@ impl Editor {
                     }
                 }
             }
-            if click(ui, p, edit, "Duplicate", "duplicate") {
-                *action = Some(Action::Duplicate(n.id))
-            }
-            if click(ui, p, edit, "Remove…", "graph_delete") {
-                self.delete = true
-            }
-
             ui.separator();
         }
         if let Some(t) = inspect.take() {
-            panel.controls(ui, p, state, r.id, t, ready);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 5.;
+                panel.controls(
+                    ui,
+                    p,
+                    state,
+                    r.id,
+                    t,
+                    ready,
+                    selected.map(|n| n.name.as_str()),
+                );
+            });
         }
         ui.separator();
-        ui.strong("Patch by name");
-        select_pin(ui, c, g, true, &mut self.source);
-        select_pin(ui, c, g, false, &mut self.sink);
-        if let (Some(a), Some(b)) = (self.source, self.sink) {
-            if click(ui, p, edit, "Connect", "connect") {
-                *action = Some(Action::Connect(vec![(a, b)]))
-            }
-            if let Some(i) = view.wire
-                && let Some(e) = g.cables.get(i)
-            {
-                ui.label(format!(
-                    "Replace {} to {} with {} to {} at × {}",
-                    title(g, e.from, true),
-                    title(g, e.to, false),
-                    title(g, a, true),
-                    title(g, b, false),
-                    e.weight
-                ));
-                if click(ui, p, edit, "Replace selected cable", "rewire") {
-                    *action = Some(Action::Replace(i, a, b))
+        ui.collapsing("Patch by name", |ui| {
+            select_pin(ui, c, g, true, &mut self.source);
+            select_pin(ui, c, g, false, &mut self.sink);
+            if let (Some(a), Some(b)) = (self.source, self.sink) {
+                if click(ui, p, edit, "Connect", "connect") {
+                    *action = Some(Action::Connect(vec![(a, b)]))
+                }
+                if let Some(i) = view.wire
+                    && let Some(e) = g.cables.get(i)
+                {
+                    ui.label(format!(
+                        "Replace {} to {} with {} to {} at × {}",
+                        title(g, e.from, true),
+                        title(g, e.to, false),
+                        title(g, a, true),
+                        title(g, b, false),
+                        e.weight
+                    ));
+                    if click(ui, p, edit, "Replace selected cable", "rewire") {
+                        *action = Some(Action::Replace(i, a, b))
+                    }
                 }
             }
-        }
+        });
         if scope == r.id {
+            ui.strong("Rack outputs");
             if can_map(r) && click(ui, p, edit, "Connect returns 1:1 to outputs", "map_returns") {
                 *unity = true
             }
             for (i, o) in r.outputs.iter().enumerate() {
-                ui.horizontal_wrapped(|ui|{
-                        ui.label(&o.port.label);
-                        if click(ui,p,edit,if o.mute{"Unmute"}else{"Mute"},&format!("graph_mute{i}")){
-                            let arg=json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
-                            p.managed.as_mut().unwrap().action=Some(("rack-commit",arg.to_string(),false))
-                        }
-                        if let Some(x)=panel.shown["meters"]["outputs"][i]["peak"].as_f64(){ui.colored_label(MINT,format!("Peak {x:.4}"));}
-                    });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(&o.port.label);
+                    if click(ui, p, edit, if o.mute { "Unmute" } else { "Mute" }, &format!("graph_mute{i}")) {
+                        let arg = json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
+                        p.managed.as_mut().unwrap().action = Some(("rack-commit",arg.to_string(),false))
+                    }
+                    if panel.shown["source"] == "private-native"
+                        && let Some(x) = panel.shown["meters"]["outputs"][i]["peak"].as_f64() {
+                        ui.colored_label(MINT, format!("Peak {x:.4}"));
+                    }
+                });
             }
         }
         self.library(ui, p, edit, action);

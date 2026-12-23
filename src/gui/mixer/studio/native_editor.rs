@@ -46,6 +46,17 @@ impl Drop for Editor {
 }
 
 impl Windows {
+    pub(super) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub(super) fn pending(&self, id: KeyId, index: usize) -> bool {
+        self.open.as_ref().is_some_and(|e| {
+            e.id == id
+                && (e.queued.contains_key(&index) || e.waiting.is_some_and(|(i, _, _)| i == index))
+        })
+    }
+
     pub(super) fn button(&mut self, ui: &mut Ui, state: &State, t: &Instance, ready: bool) {
         if self.open.is_some() {
             return;
@@ -82,23 +93,23 @@ impl Panel {
         if let Some(e) = &mut windows.open {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    MINT,
-                    format!(
-                        "{} · {}",
-                        e.plugin.name,
-                        if e.exited || e.waiting.is_some() || !e.queued.is_empty() {
-                            "Saving…"
-                        } else if e.ready {
-                            "Native editor · auto-save"
-                        } else {
-                            "Opening editor…"
-                        }
-                    ),
-                );
+                ui.colored_label(MINT, format!("{} · Native editor", e.plugin.name));
                 if ui.button("Close editor").clicked() {
                     let _ = e.socket.send(b"close");
                 }
+                let saving =
+                    e.exited || e.snapshot.is_some() || e.waiting.is_some() || !e.queued.is_empty();
+                let (text, color) = if saving {
+                    ("Saving…", GOLD)
+                } else if e.ready {
+                    ("Auto-save", DIM)
+                } else {
+                    ("Opening…", DIM)
+                };
+                ui.add_sized(
+                    [100., 22.],
+                    Label::new(RichText::new(text).color(color)).truncate(),
+                );
                 if let Some(i) = e.rejected {
                     ui.colored_label(
                         GOLD,
@@ -108,16 +119,8 @@ impl Panel {
                         ),
                     );
                 }
-                if s.racks
-                    .as_ref()
-                    .is_some_and(|r| r.workers.iter().any(|w| w.id == rack && w.restart_required))
-                {
-                    ui.colored_label(GOLD, "Rack stopped · saved changes apply on restart");
-                }
                 if e.worker.is_some() {
                     ui.small("Live rack instance");
-                } else if e.plugin.modern() {
-                    ui.small("Stopped rack · no live audio");
                 }
                 if e.plugin.label == RN {
                     ui.small(

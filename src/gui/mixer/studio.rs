@@ -4,6 +4,7 @@ mod card;
 mod modular;
 #[cfg(feature = "lv2")]
 mod native_editor;
+mod values;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
 use shoal::plugins::{Catalog, Edit, Instance, can_map};
@@ -34,6 +35,8 @@ pub(crate) struct Panel {
     remove: Option<KeyId>,
     message: String,
     operation_error: Option<String>,
+    // Only cache text for the exact saved value, never a meter or confirmation.
+    formatted: std::collections::HashMap<(KeyId, usize), (f32, String)>,
 }
 fn send(p: &mut Patchbay, edit: Edit) {
     let op = if matches!(
@@ -81,15 +84,24 @@ impl Panel {
         } else {
             (t.plugin.ports[i].name.as_str(), "")
         };
-        let value = self.shown["readings"][t.id.to_string()][t.plugin.key(i)].as_f64();
-        let (text, color) = match (pending, value) {
-            (true, _) => ("Pending".into(), GOLD),
-            (false, Some(x)) => (format!("{x:.2}{suffix}"), MINT),
-            _ => ("No current reading".into(), DIM),
+        let key = t.plugin.key(i);
+        let id = t.id.to_string();
+        let raw = self.shown["readings"][&id][&key].as_f64();
+        let display = &self.shown["display"][&id][&key];
+        let text = display[1].as_str().unwrap_or("").trim();
+        let (text, color) = if name.eq_ignore_ascii_case("Sample Rate") && t.plugin.modern() {
+            (format!("{} Hz", shoal::plugins::RATE), MINT)
+        } else if !text.is_empty() && !pending {
+            (values::pretty(name, text), MINT)
+        } else if let Some(x) = raw
+            && !pending
+        {
+            (format!("{x:.2}{suffix}"), MINT)
+        } else {
+            ("—".into(), DIM)
         };
         ui.add(Label::new(RichText::new(format!("{name}   {text}")).color(color)).truncate());
     }
-
     pub fn new(ctx: &Context, a: &Attachment) -> Self {
         let panel = Self::default();
         let slot = Arc::downgrade(&panel.slot);
@@ -467,13 +479,14 @@ impl Panel {
         });
         ScrollArea::vertical().id_salt("controls").show(side, |ui| {
             if let Some(t) = target {
-                self.controls(ui, p, state, rack, t, ready)
+                self.controls(ui, p, state, rack, t, ready, None)
             } else {
                 ui.heading("Inspector");
                 ui.label("Choose a processor to edit its saved controls.");
             }
         });
     }
+    #[allow(clippy::too_many_arguments)]
     fn controls(
         &mut self,
         ui: &mut Ui,
@@ -482,10 +495,13 @@ impl Panel {
         rack: KeyId,
         t: &Instance,
         ready: bool,
+        title: Option<&str>,
     ) {
         let id = t.id;
-        ui.heading(&t.plugin.name);
-        ui.colored_label(DIM, &t.plugin.maker);
+        if title != Some(t.plugin.name.as_str()) {
+            ui.heading(&t.plugin.name);
+        }
+        ui.colored_label(DIM, format!("{}   ·   {}", t.plugin.format, t.plugin.maker));
         #[cfg(feature = "lv2")]
         if t.plugin
             .metadata
@@ -549,14 +565,6 @@ impl Panel {
             }
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
-        if let Some(n) = self.shown["readings"][t.id.to_string()]["latency_frames"].as_u64() {
-            ui.colored_label(MINT, format!("Reported latency · {n} frames"));
-        } else if let Some(n) = t.plugin.metadata.as_ref().and_then(|m| m.latency) {
-            ui.colored_label(MINT, format!("Initial latency · {n} frames"));
-        } else if !(0..t.plugin.ports.len()).any(|i| latency(t, i)) {
-            ui.colored_label(DIM, "Latency unreported");
-        }
-        ui.separator();
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
         let running = !state.data["studio"]["runners"][rack.to_string()].is_null()
             || state.racks.as_ref().is_some_and(|rs| {
@@ -564,7 +572,23 @@ impl Panel {
                     .iter()
                     .any(|w| w.id == rack && w.binding.is_some())
             });
-        for (i, b) in t.plugin.ports.iter().enumerate().filter(|(_, b)| !b.audio) {
+        let stopped = state.data["live_studio"].is_object()
+            && state.racks.as_ref().is_some_and(|rs| {
+                rs.workers
+                    .iter()
+                    .any(|w| w.id == rack && w.binding.is_none())
+            });
+        ui.separator();
+        self.formatted.retain(|(owner, _), _| *owner == id);
+        values::row(ui, "Parameter", "Value", None, None);
+        let owner = id.to_string();
+        for (i, b) in t
+            .plugin
+            .ports
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.audio && b.input)
+        {
             let key = t.plugin.key(i);
             if t.plugin
                 .metadata
@@ -574,29 +598,64 @@ impl Panel {
                 continue;
             }
             let (label, scale, unit) = card::units(t, i);
-            if !b.input {
-                self.feedback_row(ui, t, i, p.status.pending);
-                continue;
-            }
             if !t.plugin.editable(i) {
                 continue;
             }
             let value = card::display(t.controls[&key], scale);
-            let confirmed = self.shown["readings"][id.to_string()][&key]
+            let raw = t.controls[&key];
+            let report = &self.shown["display"][&owner][&key];
+            let actual = self.shown["readings"][&owner][&key]
                 .as_f64()
-                .map_or("—".into(), |v| card::display(v as f32, scale).to_string());
+                .or_else(|| report[0].as_f64())
+                .map(|v| v as f32);
+            let mismatch = actual.filter(|v| !stopped && values::different(raw, *v));
+            let status = mismatch.map(|_| "Differs");
+            #[cfg(feature = "lv2")]
+            let status = if self.native.pending(id, i) {
+                Some("Saving…")
+            } else {
+                status
+            };
+            if let Some(text) = report[1].as_str().filter(|s| !s.trim().is_empty())
+                && let Some(x) = report[0].as_f64()
+                && x as f32 == raw
+            {
+                self.formatted
+                    .insert((id, i), (raw, values::pretty(label, text)));
+            }
+            let shown = if b.toggle {
+                if raw == 0. { "Off".into() } else { "On".into() }
+            } else if let Some((x, text)) = self.formatted.get(&(id, i))
+                && *x == raw
+            {
+                text.clone()
+            } else if unit == "normalised" && self.shown.is_null() && running {
+                "…".into()
+            } else if unit == "normalised" {
+                values::summary(value, "norm.")
+            } else {
+                values::summary(value, unit)
+            };
             let editing = self
                 .field
                 .as_ref()
                 .is_some_and(|(a, k, _, token)| *a == id && k == &key && *token == state.token());
-            if p.clicked(
-                ui.selectable_label(editing, format!("{label}    {value} {unit}")),
-                &format!("control{i}"),
-            ) {
-                self.field = Some((id, key.clone(), value.to_string(), state.token()));
+            let row = values::row(ui, label, &shown, status, Some(editing)).on_hover_ui(|ui| {
+                ui.strong(label);
+                ui.label(format!("Saved   {value} {unit}"));
+                if let Some(v) = mismatch {
+                    ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));
+                }
+                ui.small("Select to edit the exact value");
+            });
+            if p.clicked(row, &format!("control{i}")) {
+                self.field =
+                    (!editing).then(|| (id, key.clone(), value.to_string(), state.token()));
             }
-            ui.small(format!("Saved {value}   /   Confirmed {confirmed} {unit}"));
             if editing && let Some((_, _, text, _)) = &mut self.field {
+                if unit == "normalised" {
+                    ui.small("Exact input uses the normalised 0–1 scale.");
+                }
                 let mut x = text.parse().unwrap_or(value);
                 if b.toggle {
                     let mut on = x != 0.;
@@ -679,9 +738,36 @@ impl Panel {
                 },
             );
         }
-        ui.colored_label(
-            DIM,
-            "Select a control for precise entry or a temporary test.",
+        ui.separator();
+        ui.collapsing(
+            if stopped {
+                "Offline diagnostics"
+            } else {
+                "Processor readings"
+            },
+            |ui| {
+                if stopped {
+                    ui.small("Offline test signal only. No live audio.");
+                }
+                if let Some(n) = self.shown["readings"][t.id.to_string()]["latency_frames"].as_u64()
+                {
+                    ui.colored_label(MINT, format!("Reported latency · {n} frames"));
+                } else if let Some(n) = t.plugin.metadata.as_ref().and_then(|m| m.latency) {
+                    ui.colored_label(MINT, format!("Initial latency · {n} frames"));
+                } else if !(0..t.plugin.ports.len()).any(|i| latency(t, i)) {
+                    ui.colored_label(DIM, "Latency unreported");
+                }
+                ui.separator();
+                for (i, _) in t
+                    .plugin
+                    .ports
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| !b.audio && !b.input)
+                {
+                    self.feedback_row(ui, t, i, p.status.pending);
+                }
+            },
         );
         if state.doc.schema >= 4 {
             ui.add_enabled_ui(ready && tmp.is_null(), |ui| self.presets(ui, p, t, rack));

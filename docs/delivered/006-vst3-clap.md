@@ -29,7 +29,7 @@ State is inline, versioned hex with a SHA-256 integrity check. This keeps sessio
 - Private copies of ZamPlugins 4.5-1 ZamComp and ZamCompX2 and DPF 1.7-3 MVerb passed discovery, processing, changed audio, retained-instance and restore checks. The worker regression also rejects a changed hash and corrupted state. Use `SHOAL_EFFECT_FIXTURES` pointing to a private folder with these three modules to run `native::effect_handover`.
 - A private Xvfb display exercised the host and packaged editor relay. ZamComp's output LEDs changed with incoming audio. ZamComp and MVerb gestures returned parameter values. Their stopped editors opened and closed independently. The glBars view opened but its animation was not verified. No owner's desktop, hardware or service cutover was used.
 - The session codec test covers binary controller, component and CLAP streams and a different saved preset. No claim of compatibility with every vendor's non-parameter state, custom messaging or resource files. The desktop workflow, compositor behaviour and third-party program changes still need owner review.
-- The implementation uses the current default bus layout, bounded parameter banks and X11 child views. Dynamic I/O or processing restarts can require rack recovery. Vendor-specific display formatting, continuous preview for every gesture, vendor preset browsing and automatic compatibility migration between builds remain limited. Use generic controls if a view is unavailable.
+- The implementation uses the current default bus layout, bounded parameter banks and X11 child views. Dynamic I/O or processing restarts can require rack recovery. Continuous preview for every gesture, vendor preset browsing and automatic compatibility migration between builds remain limited. Use generic controls if a view is unavailable.
 
 ### Editing a stopped rack
 
@@ -38,3 +38,9 @@ Editor Test exposed a gap in the stopped-rack rules. The service allowed saved p
 The studio now accepts saved processor graph edits on a held rack, including after asynchronous plugin preparation. The hold stays in place. Changes to the mixer or rack definition still require their usual checks. The rack window keeps rejected edits visible until dismissal or the next operation.
 
 A private copy of Editor Test on a separate PipeWire server verified removing RNNoise LV2, inserting ZamComp VST3 off the cable, removing it and adding RNNoise again. The saved session validated and the rack remained stopped and held throughout. ZamComp includes a sidechain input, so use **Place off the cable instead** if a single cable is selected, then patch the main pins.
+
+### Processor Inspector
+
+The owner opened the ZamComp VST3 window on stopped Editor Test and verified that changing Attack updated Shoal. Live desktop processing remains unverified.
+
+The header reserves space for save status. Saved controls use fixed-height rows with differences flagged individually. The helper queries VST3 controller strings and units or CLAP value text on the control thread. It caches text by raw value and bounds feedback to 128 parameters per rack, 64 bytes per label and 12 KiB per display report. The Inspector falls back to the underlying scale when formatting is unavailable. No display strings enter saved state. The rack rate supplies the sample rate in Hz because ZamComp reports the wrong unit for that field.

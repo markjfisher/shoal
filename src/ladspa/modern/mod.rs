@@ -19,6 +19,7 @@ unsafe extern "C" {
         frames: i32,
         active: bool,
     ) -> bool;
+    fn fx_display() -> *const c_char;
     fn fx_capture(h: Handle) -> *const c_char;
     fn fx_run(h: Handle, n: i32) -> bool;
     fn fx_plane(h: Handle, side: i32, index: i32) -> *mut f32;
@@ -43,6 +44,16 @@ pub fn levels() -> Value {
             return Value::Null;
         }
         serde_json::from_slice(CStr::from_ptr(p).to_bytes()).unwrap_or_default()
+    }
+}
+pub fn display() -> Value {
+    // SAFETY: only called on the helper control thread, copying before another FFI call.
+    unsafe {
+        let ptr = fx_display();
+        if ptr.is_null() {
+            return Value::Null;
+        }
+        serde_json::from_slice(CStr::from_ptr(ptr).to_bytes()).unwrap_or_default()
     }
 }
 fn error() -> String {

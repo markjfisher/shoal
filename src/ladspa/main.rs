@@ -334,6 +334,10 @@ impl Engine {
         {
             result["trace"] = json!(self.trace);
         }
+        #[cfg(feature = "lv2")]
+        if self.units.iter().any(|u| matches!(u, Unit::Modern(_))) {
+            result["display"] = modern::display();
+        }
         Ok(result)
     }
 }
@@ -477,6 +481,18 @@ fn run() -> Result<()> {
                         &json!({"states":states,"state":captured,"readings":frame["readings"]}),
                     );
                 }
+                #[cfg(feature = "lv2")]
+                let frame = {
+                    let mut frame = frame;
+                    // Optional display data must never push an otherwise valid
+                    // studio report over the runner's 64 KiB response limit.
+                    if frame.get("display").is_some()
+                        && serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len() >= 65536
+                    {
+                        frame.as_object_mut().unwrap().remove("display");
+                    }
+                    frame
+                };
                 send(&frame)?;
             }
         }

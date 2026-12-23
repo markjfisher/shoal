@@ -222,7 +222,7 @@ struct ClapHost : Host {
     for (size_t i = 0; i < params.size(); i++)
       if (!params[i].ro && pending[i] != previous[i]) {
         event(i, pending[i]);
-        previous[i] = pending[i];
+        appliedInputs[i] = previous[i] = pending[i];
       }
     clap_process_t block{-1,
                          uint32(n),
@@ -241,6 +241,13 @@ struct ClapHost : Host {
         if (b.constant_mask & (uint64_t(1) << i))
           fill_n(b.data32[i], n, b.data32[i][0]);
     return status != CLAP_PROCESS_ERROR;
+  }
+  string formatValue(size_t i, double x) override {
+    char buf[128]{};
+    if (!pa || !pa->value_to_text ||
+        !pa->value_to_text(p, params[i].id, x, buf, sizeof(buf)))
+      return {};
+    return string(buf, strnlen(buf, sizeof(buf)));
   }
   double current(int i) override {
     double x;
