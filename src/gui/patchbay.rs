@@ -25,6 +25,25 @@ fn preview_error(reason: String, live: bool) -> String {
 }
 
 const LIFE: &str = "Temporary · removed when Shoal disconnects";
+#[derive(Clone, Copy)]
+pub struct CableDrag {
+    pub start: End,
+    pub revision: u64,
+    pub origin: Pos2,
+    pub from_input: bool,
+}
+
+impl CableDrag {
+    // Keep the pointer anchor fixed, but always plan and draw output first.
+    pub fn pair(self, target: End) -> Pair {
+        if self.from_input {
+            Pair(target, self.start)
+        } else {
+            Pair(self.start, target)
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Patchbay {
     pub created: Option<shoal::dsp::Id>,
@@ -38,7 +57,7 @@ pub struct Patchbay {
     pub status: Status,
     #[cfg(feature = "gui-qa")]
     pub completed: Status,
-    pub drag: Option<(End, u64, Pos2)>,
+    pub drag: Option<CableDrag>,
     pub review: Option<(u64, Plan)>,
     pub hovered: Option<Token>,
     pub revision: u64,
@@ -533,7 +552,7 @@ impl Patchbay {
         } else if self.enable_prompt {
             ui.heading("Enable temporary patching?");
             ui.label(format!("PipeWire socket   {}", self.socket));
-            ui.label("Drag an audio output to an input. Release to connect immediately. Select a wire to see disconnection options.");
+            ui.label("Drag between an audio input and output, starting at either end. Release to connect immediately. Select a wire to see disconnection options.");
             ui.colored_label(MINT, LIFE);
             ui.label("Returning to read-only keeps existing temporary links until disconnect.");
             if self.clicked(ui.button("Enable for this connection"), "enable") {

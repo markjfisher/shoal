@@ -455,17 +455,14 @@ impl Navigation {
             .input(|i| i.pointer.hover_pos())
             .filter(|p| clip.contains(*p))
             .and_then(|p| self.target_at(graph, p));
-        if let Some((start, rev, origin)) = self.patch.drag
+        if let Some(drag) = self.patch.drag
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
-            && origin.distance(pos) > 5.
+            && drag.origin.distance(pos) > 5.
             && let Some(t) = self.hover
             && let Some(port) = t.port
         {
             let end = (t.node, port);
-            match self
-                .patch
-                .candidate(graph, crate::patch::Pair(start, end), rev)
-            {
+            match self.patch.candidate(graph, drag.pair(end), drag.revision) {
                 Ok(plan) => self.patch.preview = plan,
                 Err(reason) => {
                     self.patch.invalid = Some((end, reason));

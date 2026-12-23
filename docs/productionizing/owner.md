@@ -94,6 +94,8 @@ Resume manual operation with `shoal start`. For startup failures inspect `system
 
 ## Rack connections
 
+Start a cable at either port. Shoal always routes audio from output to input. For example, dragging a mono rack input to **Voice → Out FL** makes the same single connection as dragging from **Out FL** to that input.
+
 A new rack starts muted. Shoal connects mono to mono, duplicates a mono return to both stereo outputs and matches named channels even when their order differs. Each send starts at unity. A custom pair of unlabelled outputs with a single input also gets the mono signal on both sides. Ambiguous layouts stay unmapped.
 
 A cable to **Mixer returns** brings the processed signal into the mixer. The output sends select which returns reach each output. If the graph reports **No mixer sends**, choose **Open Mixer → Edit output map…**, select each destination and add the desired source under **Wet sum**. Review and save the map. Check the output level before unmuting. Existing racks keep their saved mix, including deliberately empty outputs.
@@ -215,7 +217,7 @@ Rack meters use existing output readings. Other cards need an audio output or mo
 
 ## Hardware without a serial number
 
-For PCI audio devices such as the NVIDIA AD104, choose **Add** with **Remember** enabled. Select **Stereo** for paired FL and FR ports. Drag an output to a playback input. HDMI monitor outputs carry a copy of audio sent to that card.
+For PCI audio devices such as the NVIDIA AD104, choose **Add** with **Remember** enabled. Select **Stereo** for paired FL and FR ports. Drag between an output and a playback input in either direction. HDMI monitor outputs carry a copy of audio sent to that card.
 
 Shoal prefers a device serial. Without one, it can remember a PCI audio device by its bus address, vendor and product IDs and PipeWire device name. Restoration requires a unique match with the same profile, node name, media class and ports. Moving the card to another slot can leave a route waiting. An identical replacement in the same slot may match. Older builds cannot read sessions containing the new PCI selectors.
 

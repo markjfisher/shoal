@@ -417,15 +417,20 @@ impl<'a> Scene<'a> {
                     dashed(self.pins[&l.pair.0], self.pins[&l.pair.1], GOLD);
                 }
             }
-        } else if let Some((e, _, origin)) = nav.patch.drag
+        } else if let Some(drag) = nav.patch.drag
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
-            && origin.distance(pos) > 5.
+            && drag.origin.distance(pos) > 5.
         {
-            let start = self.pins.get(&e).copied().unwrap_or(origin);
-            if let Some((end, _)) = &nav.patch.invalid {
-                dashed(start, self.pins[end], RED);
+            let start = self.pins.get(&drag.start).copied().unwrap_or(drag.origin);
+            let (end, ink) = nav
+                .patch
+                .invalid
+                .as_ref()
+                .map_or((pos, GOLD), |(end, _)| (self.pins[end], RED));
+            if drag.from_input {
+                dashed(end, start, ink);
             } else {
-                dashed(start, pos, GOLD);
+                dashed(start, end, ink);
             }
         }
         let split = cards.partition_point(|(card, _)| !nav.ws.foreground.contains(&card.node.key));

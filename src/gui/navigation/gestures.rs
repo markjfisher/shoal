@@ -239,7 +239,12 @@ impl Navigation {
             ) = target
         {
             self.ws.select(t, false);
-            self.patch.drag = Some(((node, k), self.patch.revision, pos));
+            self.patch.drag = Some(crate::gui::patchbay::CableDrag {
+                start: (node, k),
+                revision: self.patch.revision,
+                origin: pos,
+                from_input: crate::patch::endpoint(g, (node, k), false).is_ok(),
+            });
         }
     }
     fn motion(&mut self, pos: Pos2) {
@@ -297,7 +302,7 @@ impl Navigation {
             return;
         }
         let hit = self.target_at(g, pos);
-        if let Some((start, rev, _)) = self.patch.drag.take()
+        if let Some(drag) = self.patch.drag.take()
             && p.moved
         {
             if p.clip.contains(pos)
@@ -306,13 +311,11 @@ impl Navigation {
                     port: Some(port),
                 }) = hit
             {
-                match self
-                    .patch
-                    .candidate(g, crate::patch::Pair(start, (node, port)), rev)
-                {
+                let pair = drag.pair((node, port));
+                match self.patch.candidate(g, pair, drag.revision) {
                     Ok(Some(_)) if self.patch.replace => {
                         self.patch
-                            .review_destination(ui.ctx(), g, start.0, Some(node))
+                            .review_destination(ui.ctx(), g, pair.0.0, Some(pair.1.0))
                     }
                     Ok(Some(plan)) => self.patch.queue(plan),
                     Ok(None) => {}

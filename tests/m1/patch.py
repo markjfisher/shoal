@@ -221,6 +221,36 @@ def run_test(stack, mode):
         d.close()
         print("PASS loss", d.view["phase"])
         return
+    if mode == "reverse":
+        a, b = coords()
+        d.pointer("down", b)
+        d.pointer("move", d.point(src, 0, 62))
+        assert "direction" in d.view["invalid"] and not d.view["preview"]
+        d.pointer("move", d.point(dst, 362, 62))
+        assert "feedback" in d.view["invalid"] and not d.view["preview"]
+        d.pointer("move", a)
+        assert d.view["preview"] == [list(pair[0])]
+        d.pointer("up", a)
+        d.finish(time.monotonic())
+        assert set(check(pair[:1])) == set(d.view["owned"])
+        audit("+")
+        seq = d.view["submitted"]
+        d.drag(b, a)
+        assert d.view["submitted"] == seq
+        audit()
+        d.close()
+        time.sleep(0.15)
+        check()
+        audit("-")
+        d = launch()
+        d.pairing(True)
+        a, b = coords()
+        d.finish(d.drag(b, a, expected=pair))
+        assert set(check(pair)) == set(d.view["owned"])
+        audit("+", "+")
+        d.close()
+        print("PASS input-first single and stereo patching, duplicate and invalid targets")
+        return
     if mode == "cross":
         d.pairing(True)
         a, b = coords()
@@ -491,6 +521,7 @@ if __name__ == "__main__":
         raise RuntimeError("assertions required")
     for mode in sys.argv[1:] or [
         "cycles",
+        "reverse",
         "cross",
         "fanout",
         "failure",

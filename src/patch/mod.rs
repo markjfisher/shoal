@@ -50,7 +50,7 @@ pub fn endpoint(g: &Graph, e: End, out: bool) -> Result<(&Card, &Item), String> 
     let p = ports
         .iter()
         .find(|p| p.key == e.1)
-        .ok_or("Wrong direction or changed port. Drag an output to an input.")?;
+        .ok_or("Wrong direction or changed port. Connect one output and one input.")?;
     Ok((c, p))
 }
 pub fn describe(g: &Graph, e: End, out: bool) -> String {
