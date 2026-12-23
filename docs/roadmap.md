@@ -6,7 +6,7 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | Review before implementation. VST3 and CLAP discovery, hosting, controls, presets, state and editors. | R05–07, R11–12 |
+| Next | [VST3 and CLAP effects](design/vst3-clap.md) · Proposed approach awaiting review. | R04–08, R10–13 |
 | 2 | Measure end-to-end latency separately from buffer timing and plugin reports. Compensate parallel paths as the graph changes. | R04, R06, R10 |
 | 3 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
 | 4 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
