@@ -1,6 +1,6 @@
 # 003 · Shoal-managed virtual audio devices
 
-23 December 2026 · R01–03, R08–10, R12–13 · Candidate ready for owner review
+23 December 2026 · R01–03, R08–10, R12–13 · Functionally accepted on the owner desktop
 
 [Operating guide and optional migration](../virtual-audio.md) · [Original design](../design/virtual-audio-devices.md) · [Delivery index](README.md)
 
@@ -43,6 +43,8 @@ The opt-in `tests/production/devices chromium` regression uses a temporary profi
 
 **Desktop pass** · On build `51ff167309e566cc` the owner removed a connected secondary playback device during YouTube playback in Chromium. Audio continued uninterrupted and the owner accepted the delay and messaging. After removal the managed device list was empty, both Chromium channels were active on Chrome Audio and the playback and capture defaults remained Null Audio and Clarett.
 
-## Optional migration evaluation pending
+## Desktop handover accepted
 
-The running desktop has not been migrated. After an optional handover, check desktop defaults, login order, GUI-independent restoration, application choices, stereo routes, positions and ordinary upgrades. Include Chrome, WoW, Omaview, Discord, recording, transcription and Carla fallback as used. Apps starting before Shoal may need to reopen a stream. This delivery leaves [public qualification and historical timing findings](../qualification.md) unchanged.
+On build `97124873666b8a1d` the owner selected the existing drop-in, staged eight playback buses and three microphones and enabled linked monitor volume for Null Audio. After backup, only the configuration symlink was removed. The original dotfile remained intact. Shoal stayed running across the PipeWire, Pulse and WirePlumber restart.
+
+Activation produced exactly one instance per staged UUID with all 44 ports. All five racks resumed rendering. Studio revision 580 and the previous route count were preserved, with 35 of 37 satisfied and the Omaview pair waiting. Null Audio and Clarett returned as the playback and capture defaults. Device volumes matched the backup. The owner accepted the result. Login order and individual application behaviour after migration remain observations for daily use. This delivery leaves [public qualification and historical timing findings](../qualification.md) unchanged.

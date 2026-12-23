@@ -16,6 +16,7 @@
 
 ## Alongside daily use
 
+- Refine Devices and import. Proposed layout uses a compact everyday list and a resizable import window with per-device selection, visible conflicts and a summary of any devices left behind when disabling a drop-in. Keep group deactivation available for rollback.
 - Investigate pointer and meter redraw costs under hardware acceleration. Check focus, scaling, clipboard, file dialogs and peripheral positions during ordinary use.
 - Refine routing and rack workflows where confusing labels, missing glyphs, alignment or repeated steps cause friction. Track plugin compatibility and device return as encountered.
 - Confirm transcription of both speakers and exclusion of unrelated playback when convenient.
