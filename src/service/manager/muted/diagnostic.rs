@@ -323,6 +323,7 @@ impl Worker {
         link.plan = Some(job.clone());
         link.sent += 1;
         link.io.send(&Request {
+            idle: !self.running,
             job,
             sequence: link.sent,
             inputs,

@@ -9,7 +9,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::*},
+        atomic::{AtomicPtr, AtomicU64, Ordering::*},
     },
 };
 use timing::{Cycle, Progress};
@@ -85,11 +85,40 @@ struct Swap {
     processors: Vec<Instance>,
     sequence: u64,
 }
+// A suspended rack has no consumer callbacks. Either control reclaims an
+// unconsumed update or audio takes it, never both. Only control allocates
+// and frees boxes. Audio returns the old schedule via the retirement ring.
+#[derive(Default)]
+struct Pending(AtomicPtr<Swap>);
+impl Pending {
+    fn is_empty(&self) -> bool {
+        self.0.load(Acquire).is_null()
+    }
+    fn take(&self) -> Option<Box<Swap>> {
+        if self.is_empty() {
+            return None;
+        }
+        let ptr = self.0.swap(std::ptr::null_mut(), AcqRel);
+        // SAFETY: publish transfers a unique Box. The exchange removes
+        // ownership atomically, with no references retained by the sender.
+        (!ptr.is_null()).then(|| unsafe { Box::from_raw(ptr) })
+    }
+    fn publish(&self, update: Swap) {
+        // Single publisher always claims the previous slot before publishing.
+        debug_assert!(self.0.load(Acquire).is_null());
+        self.0.store(Box::into_raw(Box::new(update)), Release);
+    }
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
+}
 struct Audio {
     renderer: dsp::Renderer,
     active: Swap,
-    next: Consumer<Swap>,
-    retired: Producer<Swap>,
+    next: Arc<Pending>,
+    retired: Producer<Box<Swap>>,
     raw: Vec<Vec<f32>>,
     lanes: Vec<Vec<f32>>,
     outs: Vec<Vec<f32>>,
@@ -100,8 +129,9 @@ struct Audio {
 struct Owner {
     control: dsp::Control,
     request: Request,
-    next: Producer<Swap>,
-    retired: Consumer<Swap>,
+    next: Arc<Pending>,
+    base: Option<Job>,
+    retired: Consumer<Box<Swap>>,
     stats: Arc<Stats>,
     target: u64,
     mixer: bool,
@@ -113,7 +143,7 @@ struct Owner {
 impl Owner {
     fn prepare(r: Request) -> Result<(Self, Audio)> {
         let e = Engine::new(&r.job)?;
-        let (tx, rx) = RingBuffer::new(1);
+        let next = Arc::new(Pending::default());
         let (back, collect) = RingBuffer::new(1);
         let stats = Arc::new(Stats::default());
         let schedule = Swap {
@@ -131,7 +161,7 @@ impl Owner {
             renderer: e.renderer,
 
             active: schedule,
-            next: rx,
+            next: next.clone(),
             retired: back,
             lanes: raw.clone(),
             raw,
@@ -145,7 +175,8 @@ impl Owner {
             target: r.sequence,
             mixer: false,
             request: r,
-            next: tx,
+            next,
+            base: None,
             retired: collect,
             stats,
             reports: reader,
@@ -179,7 +210,17 @@ impl Owner {
                 .as_ref()
                 .map(|g| g.compile(&q.plan, &q.processors).map(|c| c.allocate()))
                 .transpose()?;
-            let mut remaining: Vec<_> = (0..old.processors.len()).collect();
+            // A superseded schedule never ran. Reuse indices must therefore
+            // refer to its original audio-side predecessor, even after many edits.
+            if !r.idle && !self.next.is_empty() {
+                return Err("Schedule busy".into());
+            }
+            let superseded = self.next.take();
+            if superseded.is_none() {
+                self.base = Some(old.clone());
+            }
+            let base = self.base.as_ref().expect("queued schedule has a base");
+            let mut remaining: Vec<_> = (0..base.processors.len()).collect();
             let mut prepared = Vec::new();
             let mut moves = Vec::new();
             for (p, path) in q.processors.iter().zip(&q.paths) {
@@ -189,13 +230,13 @@ impl Owner {
                     p.validate_controls()?
                 }
                 let reuse = remaining.iter().position(|&i| {
-                    let prev = &old.processors[i];
+                    let prev = &base.processors[i];
                     prev.id == p.id
                         && prev.plugin == p.plugin
                         && prev.inputs == p.inputs
                         && prev.outputs == p.outputs
                         && prev.state == p.state
-                        && old.paths[i] == *path
+                        && base.paths[i] == *path
                         && !q.restart.contains(&p.id)
                 });
                 if let Some(i) = reuse {
@@ -208,21 +249,20 @@ impl Owner {
             prepared.reverse();
             // When both change, publish both as one schedule, so no block
             // sees a new mixer paired with the previous processor graph.
-            let replacement = (q.plan != old.plan)
-                .then(|| dsp_result(dsp::prepare(&q.plan, RATE)))
-                .transpose()?;
+            let replacement = (q.plan != old.plan
+                || superseded.is_some_and(|s| s.renderer.is_some()))
+            .then(|| dsp_result(dsp::prepare(&q.plan, RATE)))
+            .transpose()?;
             let (control, renderer) = replacement.unzip();
-            self.next
-                .push(Swap {
-                    program,
-                    processors: q.processors.clone(),
-                    sequence: r.sequence,
-                    units: Vec::with_capacity(moves.len()),
-                    prepared,
-                    moves,
-                    renderer,
-                })
-                .map_err(|_| "Schedule busy")?;
+            self.next.publish(Swap {
+                program,
+                processors: q.processors.clone(),
+                sequence: r.sequence,
+                units: Vec::with_capacity(moves.len()),
+                prepared,
+                moves,
+                renderer,
+            });
             if let Some(control) = control {
                 self.control = control;
             }
@@ -287,7 +327,7 @@ impl Audio {
             return false;
         }
         if !self.retired.is_full()
-            && let Ok(mut swap) = self.next.pop()
+            && let Some(mut swap) = self.next.take()
         {
             for (index, p) in swap.moves.iter().zip(&swap.processors) {
                 let mut unit = match index {
@@ -300,7 +340,7 @@ impl Audio {
             if let Some(renderer) = swap.renderer.as_mut() {
                 std::mem::swap(renderer, &mut self.renderer);
             }
-            std::mem::swap(&mut swap, &mut self.active);
+            std::mem::swap(&mut *swap, &mut self.active);
             // Single producer reserved a slot above. No RT drop even on violation.
             if let Err(e) = self.retired.push(swap) {
                 std::mem::forget(e);
@@ -459,6 +499,7 @@ fn native_pcm() {
     let input = pcm("input.f32");
     for n in [256, 1024] {
         let request = |sequence| Request {
+            idle: false,
             sequence,
             inputs: 1,
             outputs: 1,
@@ -567,6 +608,7 @@ fn native_pcm() {
 fn irregular_handover() {
     let job = std::fs::read("target/d5/job.json").unwrap();
     let request = |sequence| Request {
+        idle: false,
         sequence,
         inputs: 1,
         outputs: 1,
@@ -660,4 +702,61 @@ fn float_publication_preserves_headroom_and_rejects_invalid_blocks() {
         assert_eq!(validate_output(&planes, MAX_FRAMES - 1), 0);
         assert_eq!(validate_output(&planes, MAX_FRAMES), reason);
     }
+}
+
+#[test]
+fn idle_rack_applies_latest_edit_on_first_callback() {
+    use dsp::{Id, Inlet, Outlet, Port, Rack};
+    let port = |n| Port {
+        id: Id(n),
+        label: n.to_string(),
+        channel: None,
+    };
+    let plan = Rack {
+        id: Id(1),
+        inputs: vec![Inlet {
+            port: port(2),
+            gain_db: 0.,
+        }],
+        stages: vec![],
+        outputs: vec![Outlet::muted(port(3))],
+    };
+    let request = |sequence| {
+        let mut network = shoal::network::Network::migrate(&plan, &mut []).unwrap();
+        network.cables[0].weight = 1. / sequence as f32;
+        Request {
+            idle: true,
+            sequence,
+            inputs: 0,
+            outputs: 0,
+            job: Job {
+                plan: plan.clone(),
+                network: Some(network),
+                processors: vec![],
+                paths: vec![],
+                generation: 1,
+                rate: RATE,
+                samples: None,
+                restart: vec![],
+            },
+        }
+    };
+    let (mut owner, mut audio) = Owner::prepare(request(1)).unwrap();
+    for i in 2..=12 {
+        let mut r = request(i);
+        r.job.plan.outputs[0].mute = false;
+        owner.change(r).unwrap();
+        assert_eq!(owner.feedback().unwrap()["applied"], 0);
+    }
+    // SAFETY: Block contains only fixed arrays of f32, all zero bits are silence.
+    let mut b = unsafe { Box::<Block>::new_zeroed().assume_init() };
+    let cycle = Cycle {
+        driver: 1,
+        duration: 1024,
+        ..Default::default()
+    };
+    assert_eq!(d5_render(&mut audio, &mut b, &cycle, 0, 0), 0);
+    d5_complete(&mut audio, 0);
+    assert_eq!(audio.active.sequence, 12);
+    assert_eq!(owner.feedback().unwrap()["applied"], 12);
 }

@@ -480,6 +480,8 @@ pub mod diagnostic {
     };
     #[derive(Serialize, Deserialize)]
     pub struct Request {
+        #[serde(default)]
+        pub idle: bool,
         pub job: Job,
         pub sequence: u64,
         pub inputs: u64,

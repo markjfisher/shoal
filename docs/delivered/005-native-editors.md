@@ -19,3 +19,11 @@ The helper receives control values over a private socket. Shoal validates incomi
 On a private Wayland compositor with XWayland, RNNoise mono and ZamComp opened, displayed host adjustments, sent changes from pointer input and closed cleanly. The focused GUI test covers valid input, invalid values, unknown indices, malformed messages and read-only ports. Production Clippy passed.
 
 Desktop review remains open. In ordinary use, check a small change against the generic inspector and reopen the editor to verify the saved value. The private window check did not exercise the running studio.
+
+## Desktop follow-up
+
+The existing Voice rack uses LADSPA. The owner added RNNoise mono LV2 to a separate unconnected Editor Test rack and confirmed its native window opened after restoring the missing desktop X11 socket path. Editor parameter persistence on the desktop remains to be checked.
+
+Editor Test also reported native worker exit 8. This code covers multiple control and preparation failures. A private replay of the saved rack before and after plugin insertion reproduced a full schedule queue when a further control edit arrived without an intervening audio callback. That demonstrates a failure path, though the original exit did not record its precise cause.
+
+Idle workers can now replace an unconsumed graph update. The first callback applies the latest revision. A running rack still rejects a second outstanding schedule. The saved-rack replay passed after the change. Six focused worker tests passed, including repeated idle edits, live schedule handover and checks for allocations on the audio thread. The change leaves existing recovery holds in place.
