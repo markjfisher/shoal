@@ -1,6 +1,7 @@
 // Private C3 worker. fd 0 is the inherited manager channel, fd 1 the
-// already-connected fixture socket. There is no default remote or DSP path.
+// already-connected fixture socket at launch only.
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <pipewire/filter.h>
 #include <pipewire/pipewire.h>
 #include <signal.h>
@@ -161,13 +162,20 @@ int main(int argc, char **argv) {
   trace_init(dir);
 #endif
 #endif
+  // A plugin can log to stdout even during teardown. Keep those bytes out
+  // of the verified PipeWire protocol stream for the worker's whole life.
+  int core_fd = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+  int null_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  if (core_fd < 0 || null_fd < 0 || dup2(null_fd, STDOUT_FILENO) < 0)
+    return 2;
+  close(null_fd);
   pw_init(NULL, NULL);
   loop = pw_main_loop_new(NULL);
   struct pw_loop *l = pw_main_loop_get_loop(loop);
   struct pw_context *context = pw_context_new(l, NULL, 0);
   if (!context)
     return 3;
-  struct pw_core *core = pw_context_connect_fd(context, 1, NULL, 0);
+  struct pw_core *core = pw_context_connect_fd(context, core_fd, NULL, 0);
   if (!core)
     return 3;
   filter = pw_filter_new(

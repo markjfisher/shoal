@@ -49,6 +49,9 @@ class Repatch(Fixture):
         self.edit("activate")
         s = self.wait(lambda s: s["muted_workers"][0]["state"] == "bound")
         self.pid = s["muted_workers"][0]["pid"]
+        # Plugin logging must never share the PipeWire or control sockets.
+        for fd in (1, 2):
+            assert Path(f"/proc/{self.pid}/fd/{fd}").samefile("/dev/null"), fd
         self.rack = rack["plan"]["id"]
 
     def check(self):

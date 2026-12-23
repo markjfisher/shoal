@@ -11,3 +11,11 @@ During live processing the registry can still show a cable after PipeWire stops 
 ## Verification
 
 The owner confirmed manual mapping restored Editor Test audio before this correction. In a private copy with ZamComp, both output peaks fell to zero after input removal. Signal returned on reconnection. The worker kept its PID through output removal, complete disconnection and reconnection. The repeatable check in `python3 tests/owner/repatch.py` uses the studio kit, a private PipeWire server and synthetic audio. Desktop verification of the new kit remains pending.
+
+## Plugin removal and worker output
+
+PipeWire reported a protocol error when Editor Test lost its worker during removal of the last processor. Both saved routes survived. The dashed rack represents an unavailable worker. Restarting just that rack allows its saved routes to reconnect.
+
+The worker inherited the PipeWire socket on standard output. It now moves the verified socket to a dedicated descriptor before initialising PipeWire and redirects standard output to /dev/null. Standard error was already isolated in the native worker.
+
+On a private graph, opening and closing ZamTube alone did not reproduce the fault. Injecting a standard output message during plugin unload reproduced error -71 and “Rack disappeared” on the old kit. With the fix the same worker continued passing the direct signal. The repatching check now verifies both output descriptors.
