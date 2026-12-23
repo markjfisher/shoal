@@ -1,7 +1,7 @@
 #!/usr/bin/python3
-"""Select one immutable user-local payload. No desktop or service changes."""
+"""Select a payload and publish its user unit without starting or enabling it."""
 
-import argparse, hashlib, json, os, shutil
+import argparse, hashlib, json, os, shutil, tempfile
 from pathlib import Path
 
 
@@ -9,6 +9,37 @@ def verify(base, manifest):
     for name, digest in manifest.items():
         if hashlib.sha256((base / name).read_bytes()).hexdigest() != digest:
             raise SystemExit("Checksum mismatch " + name)
+
+
+def unit_text(payload):
+    template = (payload / "shoal.service").read_text()
+    if standard:
+        return template
+    # A staged prefix must never launch the user's normal installation.
+    path = str(entry).replace("%", "%%").replace("$", "$$")
+    return template.replace("%h/.local/bin/shoal", json.dumps(path, ensure_ascii=False))
+
+
+def publish_unit():
+    text = unit_text(dest)
+    if unit.is_symlink():
+        raise SystemExit(f"Refusing to replace linked unit {unit}")
+    if unit.exists():
+        existing = unit.read_text()
+        if existing == text:
+            return
+        previous = entry.resolve().parent
+        if not (previous / unit.name).is_file() or existing != unit_text(previous):
+            raise SystemExit(f"Refusing to overwrite modified unit {unit}")
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=unit.parent, delete=False) as f:
+        try:
+            f.write(text)
+            f.flush()
+            os.fchmod(f.fileno(), 0o644)
+            os.replace(f.name, unit)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
 
 
 a = argparse.ArgumentParser()
@@ -19,11 +50,19 @@ source = Path(__file__).resolve().parent
 files = json.loads((source / "manifest.json").read_text())
 verify(source, files)
 version = hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest()[:16]
-dest = args.prefix.resolve() / "lib/shoal" / version
-entry = args.prefix.resolve() / "bin/shoal"
+prefix = args.prefix.resolve()
+dest = prefix / "lib/shoal" / version
+entry = prefix / "bin/shoal"
+standard = prefix == (Path.home() / ".local").resolve()
+data = Path(os.environ.get("XDG_DATA_HOME", ""))
+if not standard or not data.is_absolute():
+    data = prefix / "share"
+unit = data / "systemd/user/shoal.service"
 if args.uninstall:
     verify(dest, files)
     if entry.resolve() == dest / "shoal":
+        if not unit.is_symlink() and unit.is_file() and unit.read_text() == unit_text(dest):
+            unit.unlink()
         entry.unlink()
     for name in files:
         (dest / name).unlink()
@@ -40,7 +79,11 @@ else:
         for name in files:
             shutil.copy2(source / name, dest / name)
     verify(dest, files)
+    publish_unit()
     tmp = entry.with_name(".shoal-" + str(os.getpid()))
     tmp.symlink_to(dest / "shoal")
     tmp.replace(entry)
-    print(entry, "→", dest, "· service unit available, disabled")
+    print(entry, "→", dest)
+    print("User unit", unit, "· startup settings unchanged")
+    if standard:
+        print("Reload unit definitions with systemctl --user daemon-reload")

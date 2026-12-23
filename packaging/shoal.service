@@ -1,10 +1,12 @@
 [Unit]
 Description=Shoal audio studio
+Wants=pipewire.service wireplumber.service
 After=pipewire.service wireplumber.service
 
 [Service]
-Type=exec
+Type=notify
 ExecStart=%h/.local/bin/shoal foreground
+TimeoutStartSec=120
 KillMode=mixed
 TimeoutStopSec=12
 Restart=no

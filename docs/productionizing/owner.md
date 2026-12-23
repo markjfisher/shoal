@@ -6,6 +6,8 @@ The instructions below cover initial installation and future handovers. Obtain s
 
 ## Upgrade the existing daily installation after approval
 
+For systemd-managed installations follow [Automatic startup at login](#automatic-startup-at-login) instead of the manual start and stop commands below.
+
 Build from the chosen Git revision with `scripts/package-studio` in the checkout. This prepares `target/studio-kit/install` and prints its payload ID without changing the installation. Compare with `readlink -f "$HOME/.local/bin/shoal"`. If the IDs match there is no upgrade to install. Ignore older named kit directories.
 
 When ready to change versions, save any pending layout, close the GUI, pause playback and lower monitoring. Leave Carla and qpwgraph stopped. Run each command separately and stop on any error.
@@ -25,6 +27,35 @@ shoal
 ```
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
+
+## Automatic startup at login
+
+The standard installer publishes `shoal.service` under `$XDG_DATA_HOME/systemd/user` (normally `~/.local/share/systemd/user`). It leaves enablement unchanged. A custom `--prefix` stages the unit under that prefix's `share/systemd/user` instead. The unit follows the stable launcher across upgrades.
+
+The unit starts `shoal foreground` after PipeWire and WirePlumber. It reads the same XDG configuration as `shoal start`. Check `~/.config/shoal/config.toml` for the desired session and leave `service.restore_routes` true for automatic activation. Saved pauses and rack stops still apply. Missing application streams can arrive later. No GUI or terminal is required. Keep Carla and qpwgraph out of login startup while Shoal manages the studio.
+
+**First handover from manual startup.** Close the GUI and pause playback. Stop the current instance before installing the new kit. Skip the install command if that kit is already installed.
+
+```bash
+shoal stop
+target/studio-kit/install
+systemctl --user daemon-reload
+systemctl --user enable --now shoal.service
+shoal status
+```
+
+To enable only for future logins, omit `--now`. The user manager starts enabled units when it starts, normally at first login. No lingering or automatic restart loop is required. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
+
+**While supervised**, use `systemctl --user restart shoal.service` to restart with the configured session. For upgrades use `systemctl --user stop shoal.service`, the same `target/studio-kit/install`, then `systemctl --user daemon-reload` and `systemctl --user start shoal.service`. A direct `shoal start` while the unit is stopped creates a manually managed instance. Stop it before starting the unit.
+
+**Disable login startup** with `systemctl --user disable shoal.service` to keep audio running for now. To stop as well, including before uninstalling, use
+
+```bash
+systemctl --user disable --now shoal.service
+shoal status
+```
+
+Resume manual operation with `shoal start`. For startup failures inspect `systemctl --user status shoal.service`, `journalctl --user -u shoal.service -b` and the engine log under `~/.local/state/shoal/logs/service.log`. After correcting the problem, start the unit again. For a planned PipeWire restart, stop Shoal first and start it again afterwards.
 
 ## Live volume and rack gain
 
@@ -121,4 +152,3 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 - `~/.config/shoal/config.toml` selects `[session]` / `default = "studio.json"`. Relative paths containing directories resolve beside the TOML file. `[service]` / `restore_routes = false` keeps the service inactive until `shoal restore`. Status, stop and GUI follow the actual instance. `shoal status --json`, `shoal watch`, `shoal explain ROUTE` and `shoal result TOKEN` support diagnosis. Log location is `~/.local/state/shoal/logs/service.log`.
 - `shoal sessions`, `shoal new NAME`, `shoal save-as NAME`, `shoal export /absolute/file.json`, `shoal import /absolute/file.json NAME`, `shoal select NAME --apply`. Export uses saved state. Review scoped imports before adding `--apply`. Validate and dry-run with `--session NAME` first. Switching with `shoal restart --session NAME --apply` interrupts audio. Keep monitoring down and use `shoal start --session PREVIOUS` after verifying stop if the new studio fails. `shoal restart` alone retains the running selection. `--config /absolute/file.toml` changes settings for this invocation only.
 - Stop before changing installed versions. Preserve edited config, data and state together in a fresh private directory. For a downgrade, rebuild the desired compatible Git commit in a clean checkout and use its standard installer. To uninstall, use `target/studio-kit/install --uninstall` only after verifying its payload ID matches the installed version. Neither removes user data. For a data rollback move current Shoal directories aside, restore the matched backup's config, data and state to their respective XDG shoal directories, and restore any separately archived override entries from the journal by index. Keep incompatible newer documents separate. The original preview profile remains in the backup under profile. Carla restoration does not require a Shoal downgrade.
-- The optional user unit ships beside the installed engine. Leave it disabled. It assumes the default prefix, supervises `shoal foreground`, handles SIGTERM and has no automatic restart. Never combine supervised and direct ownership. Login startup requires a separate decision.

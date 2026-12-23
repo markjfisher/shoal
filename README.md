@@ -1,6 +1,6 @@
 # Shoal
 
-**Installed owner studio** · [Current roadmap](docs/roadmap.md) · [Qualification and limitations](docs/reports/installed.md) · [Installation, migration and rollback](docs/productionizing/owner.md). The older milestone and preview commands below describe development builds. Use the handover for the new service.
+**Installed owner studio** · [Current roadmap](docs/roadmap.md) · [Automatic startup at login](docs/productionizing/owner.md#automatic-startup-at-login) · [Qualification and limitations](docs/reports/installed.md) · [Installation, migration and rollback](docs/productionizing/owner.md). The older milestone and preview commands below describe development builds. Use the handover for the new service.
 
 A PipeWire-native modular audio patchbay, plugin host and effects rack manager for Linux.
 

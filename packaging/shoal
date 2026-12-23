@@ -404,6 +404,8 @@ def main():
         "Wrong number of arguments. See shoal --help",
     )
     if op == "foreground":
+        # Only the supervisor announces readiness, never an engine or plugin.
+        notify = os.environ.pop("NOTIFY_SOCKET", None)
         terminating = False
 
         def shutdown(*_):
@@ -574,9 +576,18 @@ def main():
                 )
             else:
                 current, proc = launch(conf, op == "foreground")
-            status(current, a.json)
             if op != "foreground":
-                return
+                return status(current, a.json)
+            try:
+                status(current, a.json)
+                if notify and not terminating:
+                    address = "\0" + notify[1:] if notify.startswith("@") else notify
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+                        sock.sendto(b"READY=1", address)
+            except BaseException:
+                if proc.poll() is None:
+                    stop(current, False)
+                raise
         elif op == "status" and not current:
             print('{"service":"stopped"}' if a.json else "Stopped")
             return
