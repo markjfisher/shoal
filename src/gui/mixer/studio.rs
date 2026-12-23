@@ -70,6 +70,16 @@ fn latency(t: &Instance, i: usize) -> bool {
                 .is_some_and(|l| l.pins[i].designation.ends_with("#latency")))
 }
 impl Panel {
+    pub(super) fn mode_blocker(&self) -> Option<&'static str> {
+        #[cfg(feature = "lv2")]
+        if self.native.is_open() {
+            return Some("Close the native editor before switching to view mode.");
+        }
+        self.draft
+            .is_some()
+            .then_some("Finish the processor adjustment before switching to view mode.")
+    }
+
     // Keep one line per declared control output across telemetry gaps. Never
     // reuse the last number after an edit or a change of generation.
     fn feedback_row(&self, ui: &mut Ui, t: &Instance, i: usize, pending: bool) {

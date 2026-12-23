@@ -15,6 +15,10 @@ def nav(stack):
     viewer.button("open_rack2")
     viewer.wait(lambda v: "back_graph" in v["buttons"])
     assert "mixer_ports" not in viewer.view["buttons"]
+    viewer.button("mode")
+    viewer.wait(lambda v: v["workspace"] == matrix and "mixer_ports" in v["buttons"])
+    viewer.button("mode")
+    viewer.wait(lambda v: v["workspace"] == matrix and "mixer_ports" not in v["buttons"])
     viewer.shot("stopped")
     d.button("rack_activate")
     d.apply()

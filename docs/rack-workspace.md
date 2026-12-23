@@ -16,6 +16,8 @@ Choose **Open rack** before activation. You should see two inputs, two destinati
 
 ## 2. Check that the system view survives
 
+Use **Managed · view** in the rack header to enable editing without leaving the rack. **Managed · edit** switches the whole window back to view mode. Both the selected rack and its current tab stay open. Finish any active adjustment and close native editors before switching back.
+
 - Click **System graph** or press Escape. **Review activation…** and **Activate session**. Choose **Centre node** if necessary. The external Stereo cable checkbox remains independent of the creation preset.
 - Move the card and leave the layout unsaved. Zoom until the port rows are clear. Optionally enable stereo patching and drag **Games sink / monitor_FL** to the Left input of Game mix. Expect two confirmed links. The internal matrix keeps its two sends.
 - Double-click the card header. Return via **System graph**. Verify the camera, selection, inspector, layout change and cables. Also try **Open rack** from the card's context menu. Double-clicking a port should keep you in the graph.

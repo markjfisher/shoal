@@ -112,8 +112,45 @@ impl Navigation {
         );
         bar.label("/");
         let title = bar.available_rect_before_wrap().shrink2(vec2(6., 0.));
+        let mut right = title.right();
+        if state.data["fixture_routing"] == true {
+            let mode = Rect::from_center_size(pos2(right - 66., top.center().y), vec2(132., 30.));
+            right = mode.left() - 16.;
+            let mut control = ui.new_child(UiBuilder::new().max_rect(mode));
+            let blocked = page
+                .controls
+                .busy()
+                .then_some("Finish the mixer adjustment before switching to view mode.");
+            #[cfg(feature = "studio")]
+            let blocked =
+                blocked.or_else(|| page.studio.as_ref().and_then(studio::Panel::mode_blocker));
+            if !current || patch.status.pending || patch.busy() {
+                control.disable();
+            } else if patch.enabled
+                && let Some(reason) = blocked
+            {
+                control.disable();
+                ui.interact(mode, ui.scope_id().with("mode_blocker"), Sense::hover())
+                    .on_hover_text(reason);
+            }
+            patch.toggle(&mut control, mode, current);
+        }
+        let status = bar.painter().layout_no_wrap(
+            if state.diagnostic() {
+                state.native_label().to_owned()
+            } else {
+                "Safety mute · silent".to_owned()
+            },
+            FontId::proportional(16.),
+            GOLD,
+        );
+        let status_pos = pos2(
+            right - status.size().x,
+            title.center().y - status.size().y / 2.,
+        );
+        let split = status_pos.x.max(title.left() + 72.);
         bar.painter()
-            .with_clip_rect(title.with_max_x(title.right() - 180.))
+            .with_clip_rect(title.with_max_x(split - 12.))
             .text(
                 title.left_center(),
                 Align2::LEFT_CENTER,
@@ -121,17 +158,9 @@ impl Navigation {
                 FontId::proportional(18.),
                 TEXT,
             );
-        bar.painter().text(
-            title.right_center(),
-            Align2::RIGHT_CENTER,
-            if state.diagnostic() {
-                state.native_label()
-            } else {
-                "Safety mute · silent"
-            },
-            FontId::proportional(16.),
-            GOLD,
-        );
+        bar.painter()
+            .with_clip_rect(title.with_min_x(split).with_max_x(right))
+            .galley(status_pos, status, GOLD);
         #[cfg(feature = "studio")]
         let editing = page
             .studio

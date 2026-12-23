@@ -234,7 +234,7 @@ impl Patchbay {
             } else {
                 if self
                     .rack_state()
-                    .is_some_and(|s| s.data["live_studio"].is_object())
+                    .is_some_and(|s| s.data["fixture_routing"] == true)
                 {
                     self.enabled = true;
                 } else if let Some(a) = &mut self.managed {
