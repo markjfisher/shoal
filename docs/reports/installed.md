@@ -2,7 +2,7 @@
 
 **22 December 2026 · implementation 6ed7b9cc · ready for owner review.** The moved installation passed the integrated private runner. Qualification evidence is partial for the full [approved matrix](../productionizing/README.md#4-acceptance-and-handover). The long signal run and the final package replay are distinct below. No desktop installation, migration, service enablement, hardware activation or changes to Carla or qpwgraph took place.
 
-[Installation, startup, owner checks and rollback](../productionizing/owner.md) · [Desktop baseline](owner-transition-baseline.md) · [UI priorities](../UI-backlog.md)
+[Installation, startup, owner checks and rollback](../productionizing/owner.md) · [Desktop baseline](owner-transition-baseline.md) · [UI priorities](../history/ui-review.md)
 
 The local kit is `target/shoal-5e948485e84ed1fd.tar.gz`, SHA-256 `eaa0d9ea18a192cb75f71a829c4e0ec870333cb48bc28e1d47efcbc110a23799`. Keep it before cleaning target. The versioned prefix contains the launcher, engine, plugin helper and optional disabled unit. Python 3.11+ is required. The installed path uses a single service with automatic validated activation, full supported controls and independent GUI windows. There is no studio pin, route allowlist or separate arm command in this workflow. Starting authorises audible processing. Review the selected document and current graph first.
 

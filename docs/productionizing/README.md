@@ -4,7 +4,7 @@
 
 The test of success is simple. From any directory, start the saved studio once, hear the intended audio, edit it while running, close every window and reopen it with the same processing and routes. Stop cleanly and return to Carla without reconstructing the graph by hand.
 
-Use [the existing requirements](../../PROJECT.md#3-product-requirements), the owner's notes in this directory (`startup.md`, `configuration.md`, `ui-backlog.md`) and the [prioritised backlog](../UI-backlog.md). Build on [the last candidate](../reports/owner-daily.md) and [desktop evidence](../reports/owner-transition-baseline.md). The historical [preview runbook](../owner-preview.md) applies only to the archived build.
+Use [the existing requirements](../../PROJECT.md#3-product-requirements), the owner's notes in this directory (`startup.md`, `configuration.md`, `ui-backlog.md`) and the [prioritised backlog](../history/ui-review.md). Build on [the last candidate](../reports/owner-daily.md) and [desktop evidence](../reports/owner-transition-baseline.md). The historical [preview runbook](../owner-preview.md) applies only to the archived build.
 
 ## Delivery order
 
@@ -97,7 +97,7 @@ Re-evaluate on a live target change. Withdraw only the confirmed Shoal-owned add
 
 Keep new metadata in the versioned JSON session. Read schemas 1–5 unchanged. Propose schema 6 when first saving extended scope, with strict validation, prior-version backup and round-trip import/export. Preserve modular graph support when advancing beyond schema 5. Refuse unknown scope or downgrade that would change behaviour. Keep route scope when editing layout or processors.
 
-**Everyday UI is part of the candidate.** Follow [P0 and P1](../UI-backlog.md). Open stopped and live racks, expand nested content, inspect parameters and wires, search, pan, zoom and recall views without enabling editing. Keep Views open across recalls until Escape or Close. State clearly that Save layout stores positions and named views together. Local camera restoration is automatic. Routing and committed processing save immediately. Navigation, transient controls and endpoint churn cannot dirty the layout. Viewing another session or importing one cannot replace running audio. Switching requires an explicit, validated handover with a return path.
+**Everyday UI is part of the candidate.** Follow [P0 and P1](../history/ui-review.md). Open stopped and live racks, expand nested content, inspect parameters and wires, search, pan, zoom and recall views without enabling editing. Keep Views open across recalls until Escape or Close. State clearly that Save layout stores positions and named views together. Local camera restoration is automatic. Routing and committed processing save immediately. Navigation, transient controls and endpoint churn cannot dirty the layout. Viewing another session or importing one cannot replace running audio. Switching requires an explicit, validated handover with a return path.
 
 ## 4. Acceptance and handover
 

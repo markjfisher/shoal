@@ -1,12 +1,10 @@
-# UI refinement backlog
+# UI review history
 
-## Daily use
-
-Follow the [functional roadmap](roadmap.md) for larger deliveries. [Add and Replace](destination-decisions.md) are installed. Track pointer-driven redraw cost and incremental meter CPU alongside ordinary UI work. The owner has installed the consolidated refinements, mixed-selection Delete, optional external confirmation and footer fix. Retain the checks below for ordinary desktop observations. No new pressure campaign is planned.
+Historical acceptance cases and original priorities through December 2026. Some checks describe superseded preview builds. Use the [roadmap](../roadmap.md) for current work and [previous deliveries](../delivered/001-previous-deliveries.md) for outcomes.
 
 ## Production priorities · 22 December 2026
 
-The [owner transition](productionizing/README.md) records the original delivery plan. Keep the original verification cases below as regression criteria. [Desktop evidence](reports/owner-transition-baseline.md) distinguishes demonstrated fixes from unfinished work.
+The [owner transition](../productionizing/README.md) records the original delivery plan. Keep the original verification cases below as regression criteria. [Desktop evidence](../reports/owner-transition-baseline.md) distinguishes demonstrated fixes from unfinished work.
 
 ### Accepted and retained
 
@@ -17,7 +15,7 @@ The [owner transition](productionizing/README.md) records the original delivery 
 
 ### P0 · Required for everyday operation
 
-[Installed candidate evidence](reports/installed.md) includes live input editing, repeated view-only recall without dismissal, saved scope and paused-channel recovery. Retain the cases below for owner verification. P1 session selection and transfer are available from the installed CLI. The [daily replacement](reports/transparent-recovery.md) adds desktop file dialogs, session copies, graph stacking and inspector changes. Verify the desktop integration and accelerated rendering during ordinary use. The historical D4 pressure exercise below is deferred.
+[Installed candidate evidence](../reports/installed.md) includes live input editing, repeated view-only recall without dismissal, saved scope and paused-channel recovery. Retain the cases below for owner verification. P1 session selection and transfer are available from the installed CLI. The [daily replacement](../reports/transparent-recovery.md) adds desktop file dialogs, session copies, graph stacking and inspector changes. Verify the desktop integration and accelerated rendering during ordinary use. The historical D4 pressure exercise below is deferred.
 
 - Replace owner terminology and gates with normal start, attach, editing and recovery. Create from name/preset, open directly and expose advanced ports on demand. Preserve full live editing safeguards and distinguish applied, pending and failed edits.
 - In view mode open any rack, inspect processors and wires, pan, zoom, expand nested racks and recall saved views. Keep Views accessible in both modes and open through successive recalls until Escape or Close. Verify two views with unchanged document revision, worker identities and links.
@@ -66,13 +64,13 @@ Review routine rack creation, configuration and operation from the perspective o
 
 ## Hardware-accelerated meter performance · D3c and D4 acceptance
 
-Repeat the [D4 pressure workload](reports/M3-D4.md#pressure-and-recovery) on the owner's Hyprland desktop using verified hardware acceleration and a release diagnostic build. The headless software-rendered debug GUI used 296.04% of one CPU core under automated edits and 95.47% with meters updating without gestures. The idle graph used 0% in a separate five-second sample. These are observations, not desktop budgets.
+Repeat the [D4 pressure workload](../reports/M3-D4.md#pressure-and-recovery) on the owner's Hyprland desktop using verified hardware acceleration and a release diagnostic build. The headless software-rendered debug GUI used 296.04% of one CPU core under automated edits and 95.47% with meters updating without gestures. The idle graph used 0% in a separate five-second sample. These are observations, not desktop budgets.
 
 Compare idle graph, visible and hidden meters, and 30 seconds of edits with a stalled viewer in the isolated offline studio. Record renderer, resolution, scale, repaint frequency, CPU/GPU usage, RSS, input latency and meter freshness. Verify no idle repaint loop after leaving the mixer. Retain the D4 recovery bounds and assess whether redraw costs warrant changes before tuning.
 
 ## Controlled desktop trial · 21 December 2026
 
-[Trial findings and recovery evidence](reports/owner-desktop.md). All six items have [candidate changes and private checks](reports/owner-daily.md). The table preserves the original trial checks. See the accepted results and remaining work above.
+[Trial findings and recovery evidence](../reports/owner-desktop.md). All six items have [candidate changes and private checks](../reports/owner-daily.md). The table preserves the original trial checks. See the accepted results and remaining work above.
 
 | Item | Review and verification |
 | --- | --- |

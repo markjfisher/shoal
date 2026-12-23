@@ -2,7 +2,7 @@
 
 **Ready for owner review before a controlled desktop retrial.** The isolated replica recovered a retiring application stream automatically. Removing just its link still required review. The real call, mixed recording, transcript and a comparable hardware counter window are outstanding. Keep Carla and qpwgraph running. No desktop activation or two-day evaluation has taken place on this build.
 
-[Next trial](../owner-preview.md#next-desktop-check) · [Release hashes](owner-daily/release.txt) · [Private checks](owner-daily/checks.txt) · [Accepted trial and rollback](owner-desktop.md) · [UI checks](../UI-backlog.md#controlled-desktop-trial--21-december-2026)
+[Next trial](../owner-preview.md#next-desktop-check) · [Release hashes](owner-daily/release.txt) · [Private checks](owner-daily/checks.txt) · [Accepted trial and rollback](owner-desktop.md) · [UI checks](../history/ui-review.md#controlled-desktop-trial--21-december-2026)
 
 ## What the desktop evidence supports
 

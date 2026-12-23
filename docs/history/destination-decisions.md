@@ -1,12 +1,12 @@
 # Application destination decisions · 22 December 2026
 
-Historical design and installation notes. See the [roadmap](roadmap.md) for current status.
+Historical design and installation notes. See the [roadmap](../roadmap.md) for current status.
 
 ## Installed baseline
 
 The previous payload `d551303220f14291` matches the production build at `68d3bc61`. A read-only snapshot showed revision 484, all five racks rendering at 48 kHz / 1,024 frames, 41 of 45 saved routes satisfied and four waiting for absent players. The desktop default was Null Audio. WoW had two active WirePlumber links to Null and two active Shoal links to Games. There was no declared or metadata target on that stream. This is successful additive routing.
 
-The [charter](../PROJECT.md#3-product-requirements) defines requirements. The [installed checks](reports/installed.md), [daily review](reports/installed-daily.md) and [recovery changes](reports/transparent-recovery.md) distinguish desktop observations from private evidence. This sequence supersedes the initial ordering for owner development. Public D5 and historical failures remain open.
+The [charter](../../PROJECT.md#3-product-requirements) defines requirements. The [installed checks](../reports/installed.md), [daily review](../reports/installed-daily.md) and [recovery changes](../reports/transparent-recovery.md) distinguish desktop observations from private evidence. This sequence supersedes the initial ordering for owner development. Public D5 and historical failures remain open.
 
 The owner installed `ea6f6a3228ea9f59` from `036ac102`. WoW now uses Games Audio as its primary destination. After relaunch a fresh stream had exactly two active WirePlumber links to Games and none to Null. The desktop default remained Null. The owner confirmed the node position. Session revision stayed at 486 across relaunch.
 

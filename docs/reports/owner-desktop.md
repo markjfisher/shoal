@@ -2,7 +2,7 @@
 
 **Hardware trial complete, rollback verified. Hold the two-day evaluation for owner review.** Candidate `e15b066f` delivered usable live processing on the owner's Hyprland desktop. Browser audio recovered only after manual intervention during ordinary use. Layout saving failed. Strict continuity remains unproven. No further activation, implementation or daily cutover is authorised by this report.
 
-[Handover sheet](../owner-preview.md) · [Previous trial and stream correction](owner-streams.md) · [Operating principles](../milestones/routing-scope.md) · [UI backlog](../UI-backlog.md)
+[Handover sheet](../owner-preview.md) · [Previous trial and stream correction](owner-streams.md) · [Operating principles](../milestones/routing-scope.md) · [UI backlog](../history/ui-review.md)
 
 ## Scope and evidence
 

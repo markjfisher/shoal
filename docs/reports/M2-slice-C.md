@@ -2,7 +2,7 @@
 
 18 December 2026 · Ready for owner review
 
-[CLI owner walkthrough](../service.md) · [Recorded results](M2-slice-C/results.txt) · [Approved gates](../milestones/M2.md#c--routing-authority) · [UI backlog](../UI-backlog.md)
+[CLI owner walkthrough](../service.md) · [Recorded results](M2-slice-C/results.txt) · [Approved gates](../milestones/M2.md#c--routing-authority) · [UI backlog](../history/ui-review.md)
 
 The headless service restored eligible routes once, preserved external links and kept unexpected disconnections paused through churn and restart. All 18 private service scenarios passed. The evidence for permission changes, peer rejection and late confirmation has the limits described below. All routing tests used isolated servers. No desktop graph, installation, autostart or GUI changes were made.
 
