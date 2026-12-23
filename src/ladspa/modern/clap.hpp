@@ -242,6 +242,13 @@ struct ClapHost : Host {
           fill_n(b.data32[i], n, b.data32[i][0]);
     return status != CLAP_PROCESS_ERROR;
   }
+  double parseValue(size_t i, const char *input) override {
+    double x = NAN;
+    return pa && pa->text_to_value &&
+                   pa->text_to_value(p, params[i].id, input, &x)
+               ? x
+               : NAN;
+  }
   string formatValue(size_t i, double x) override {
     char buf[128]{};
     if (!pa || !pa->value_to_text ||

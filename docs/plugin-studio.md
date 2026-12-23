@@ -8,9 +8,9 @@ scripts/start-fixture --plugin-studio
 ```
 
 1. Under **Racks**, choose **Enable editing → + New rack**. Name it **Voice**, choose **Mono**, then **Create rack → Open rack**. No activation is needed.
-2. Choose **Add processor**, search for `amp_mono`, then select **Mono Amplifier**. Tick **Map 1:1 to mixer outputs** and choose **Insert & save**. Select **Gain**, enter **2**, then **Save target**. Choose **Unmute** to see the synthetic output peak.
+2. Choose **Add processor**, search for `amp_mono`, then select **Mono Amplifier**. Tick **Map 1:1 to mixer outputs** and choose **Insert & save**. Select **Gain**, enter **2**, then press **Enter**. Choose **Unmute** to see the synthetic output peak.
 3. Choose **Add processor** again. Enter `~/audio/plugins/ladspa` in the folder field and click **Trust LADSPA folder**. Search for **RNNoise**, pick **Noise Suppressor for Voice (Mono)** and insert it. Save **70%** threshold, **500 ms** grace and **0 ms** retroactive grace. These controls can suppress the test tone.
-4. Add another `amp_mono`. Try a gain of **1.5** with **Try**, then **Save temporary target**. Move the last gain **Up** and **Down**. Check that the two gains stay independent.
+4. Add another `amp_mono`. Enter **1.5** for gain and press **Enter**. Use **Undo edit** to revert a saved adjustment. Move the last gain **Up** and **Down**. Check that the two gains stay independent.
 
 ![Voice with two independent gains and the suppressor inspector](reports/M4/chain.png)
 

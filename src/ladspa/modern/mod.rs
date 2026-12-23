@@ -19,6 +19,7 @@ unsafe extern "C" {
         frames: i32,
         active: bool,
     ) -> bool;
+    fn fx_parse(h: Handle, index: usize, text: *const c_char) -> f64;
     fn fx_display() -> *const c_char;
     fn fx_capture(h: Handle) -> *const c_char;
     fn fx_run(h: Handle, n: i32) -> bool;
@@ -272,6 +273,43 @@ impl Unit {
         }
     }
 }
+pub fn parse_value(path: &Path) -> Result<()> {
+    let sock = UnixDatagram::from(
+        io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| e.to_string())?,
+    );
+    let mut buf = vec![0; 200000];
+    let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
+    let (p, index, text): (Instance, usize, String) =
+        serde_json::from_slice(&buf[..n]).map_err(|e| e.to_string())?;
+    let unit = Unit::load(path, &p, false)?;
+    let reply = unit.parse(&p, index, &text).map(f32::to_le_bytes);
+    sock.send(reply.as_ref().map_or(&[][..], |bytes| &bytes[..]))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+impl Unit {
+    pub(super) fn parse(&self, p: &Instance, index: usize, text: &str) -> Result<f32> {
+        if index >= p.plugin.ports.len() || !p.plugin.editable(index) {
+            return Err("Not an editable parameter".into());
+        }
+        let slot = p.plugin.ports[..index]
+            .iter()
+            .filter(|port| !port.audio)
+            .count();
+        let text = CString::new(text).map_err(|e| e.to_string())?;
+        // SAFETY: owned instance and bounded, nul-terminated text on its main thread.
+        let x = unsafe { fx_parse(self.handle.0, slot, text.as_ptr()) } as f32;
+        if !x.is_finite() || !p.plugin.valid(index, x) {
+            return Err("Plugin could not represent that value".into());
+        }
+        Ok(x)
+    }
+}
+
 pub fn editor(path: &Path, hash: &str, label: &str, scale: &str) -> Result<()> {
     let sock = UnixDatagram::from(
         io::stdin()

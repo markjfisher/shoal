@@ -159,6 +159,10 @@ impl Navigation {
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             st.refresh_levels(&mut main, state, plan, current);
+            st.flush_gesture(&main, patch, state, id, current);
+            if st.draft.is_some() {
+                back = false;
+            }
             #[cfg(feature = "lv2")]
             st.poll_editor(&mut main, patch, state, id, current, &mut back);
             main.horizontal(|ui| {

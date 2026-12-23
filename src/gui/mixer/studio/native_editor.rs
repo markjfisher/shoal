@@ -57,16 +57,23 @@ impl Windows {
         })
     }
 
-    pub(super) fn button(&mut self, ui: &mut Ui, state: &State, t: &Instance, ready: bool) {
+    pub(super) fn button(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Patchbay,
+        state: &State,
+        t: &Instance,
+        ready: bool,
+    ) {
         if self.open.is_some() {
             return;
         }
         let help = "Changes save after each adjustment.";
-        if ui
-            .add_enabled(ready, Button::new("Open native editor…"))
-            .on_hover_text(help)
-            .clicked()
-        {
+        if p.clicked(
+            ui.add_enabled(ready, Button::new("Open native editor…"))
+                .on_hover_text(help),
+            "open_native",
+        ) {
             match Editor::open(state, t, ui.ctx().pixels_per_point()) {
                 Ok(editor) => {
                     self.open = Some(editor);
@@ -94,7 +101,7 @@ impl Panel {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(MINT, format!("{} · Native editor", e.plugin.name));
-                if ui.button("Close editor").clicked() {
+                if p.clicked(ui.button("Close editor"), "close_native") {
                     let _ = e.socket.send(b"close");
                 }
                 let saving =
@@ -225,11 +232,7 @@ impl Editor {
         current: bool,
         shown: &Value,
     ) -> Result<bool, String> {
-        if !current
-            || !p.enabled
-            || self.service != s.data["instance"]
-            || !s.data["studio"]["temporary"][rack.to_string()].is_null()
-        {
+        if !current || !p.enabled || self.service != s.data["instance"] {
             return Err("Editing context changed".into());
         }
         let t = s
@@ -338,6 +341,7 @@ impl Editor {
                 return Err("Change unconfirmed. Check saved controls before reopening".into());
             }
         }
+        let preview = &s.data["studio"]["temporary"][rack.to_string()];
         if self.ready && !self.exited {
             let readings = &shown["readings"][self.id.to_string()];
             for (i, port) in self.plugin.ports.iter().enumerate() {
@@ -348,7 +352,12 @@ impl Editor {
                     continue;
                 }
                 let key = self.plugin.key(i);
-                let value = if port.input {
+                let value = if port.input
+                    && preview["id"] == self.id.to_string()
+                    && preview["key"] == key
+                {
+                    preview["value"].as_f64().map(|v| v as f32)
+                } else if port.input {
                     t.controls.get(&key).copied()
                 } else {
                     readings[&key].as_f64().map(|x| x as f32)
@@ -368,7 +377,8 @@ impl Editor {
                 }
             }
         }
-        if self.waiting.is_none()
+        if preview.is_null()
+            && self.waiting.is_none()
             && !p.status.pending
             && !p.busy()
             && p.managed.as_ref().is_some_and(|a| a.action.is_none())

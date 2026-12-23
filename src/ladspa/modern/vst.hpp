@@ -125,6 +125,24 @@ struct VstHost : Host,
   IAudioProcessor *dsp = nullptr;
   IEditController *ctl = nullptr;
   vector<string> displayUnits;
+  double parseValue(size_t i, const char *input) override {
+    String128 buf{};
+    if (strlen(input) >= 128)
+      return NAN;
+    for (size_t n = 0; input[n]; ++n) {
+      if (static_cast<unsigned char>(input[n]) > 127)
+        return NAN;
+      buf[n] = input[n];
+    }
+    double x = NAN;
+    if (ctl->getParamValueByString(params[i].id, buf, x) == kResultOk)
+      return x;
+    char *end;
+    double v = strtod(input, &end);
+    if (end == input || *end || !isfinite(v))
+      return NAN;
+    return ctl->plainParamToNormalized(params[i].id, v);
+  }
   string formatValue(size_t i, double x) override {
     String128 buf{};
     if (ctl->getParamStringByValue(params[i].id, x, buf) != kResultOk)

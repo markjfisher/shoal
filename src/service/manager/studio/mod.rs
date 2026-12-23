@@ -482,7 +482,7 @@ impl Manager {
         };
         if let Some(a) = st.temporary.get(&id)
             && !matches!(&edit, Edit::Cancel { .. })
-            && !matches!(&edit,Edit::Set{id,key,temporary:false,..}if *id==a.id&&key==&a.key)
+            && !matches!(&edit,Edit::Set{id,key,..}if *id==a.id&&key==&a.key)
         {
             return Err("Cancel temporary adjustment first".into());
         }
@@ -609,7 +609,10 @@ impl Manager {
                     let available = st.jobs.contains_key(&id);
                     #[cfg(feature = "private-d5")]
                     let available = available || self.muted.as_ref().is_some_and(|s| s.player(id));
-                    if !available || st.temporary.len() >= parameters::MAX_LEASES {
+                    if !available
+                        || (!st.temporary.contains_key(&id)
+                            && st.temporary.len() >= parameters::MAX_LEASES)
+                    {
                         return Err("Offline target unavailable".into());
                     }
                     st.temporary.insert(

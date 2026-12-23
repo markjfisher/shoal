@@ -8,7 +8,7 @@
 
 The rack browser discovers both formats in system, user and explicitly trusted folders. A disposable scanner checks native modules under the existing deadline and quarantine rules. A Linux VST3 bundle includes its resources in the fingerprint. The host matches the format, stable class or plugin ID, file fingerprint and complete signature. Restore the matching build and rescan if it disappears. Conflicts require removing the ambiguity. Two DPF CLAP files in the private sample, 3BandEQ and MVerb, actually advertised the same ID.
 
-Main and auxiliary channels have ordered keys. Sidechains are separate pins. The graph supports manual patching. The inspector uses stable parameter IDs and exposes the plugin's normalised VST3 or native CLAP range. The current qualification examples are mono and stereo at 48 kHz with blocks through 2,048 frames. The adapters accept the rack rate and block capacity at preparation and enumerate buses dynamically. Further layouts, instruments and event routing need additional work.
+Main and auxiliary channels have ordered keys. Sidechains are separate pins. The graph supports manual patching. Shoal stores stable parameter IDs and values in the plugin’s normalised VST3 or native CLAP range. The current qualification examples are mono and stereo at 48 kHz with blocks through 2,048 frames. The adapters accept the rack rate and block capacity at preparation and enumerate buses dynamically. Further layouts, instruments and event routing need additional work.
 
 **Open native editor…** uses the live instance in a running rack. A GUI relay passes messages over a local same-user channel and checks the worker PID. The worker matches processor ID and build. Its main loop owns X11, controller callbacks, timers and lifecycle. The render loop uses preallocated audio planes and parameter queues. Output parameters cross through atomic slots. No UI code runs in the coordinator or Shoal GUI. A stalled or faulty plugin can take its rack down, including faults in the native window. Supervision remains per rack. A stopped rack uses a disposable editor copy. LV2 retains its existing helper.
 
@@ -44,3 +44,12 @@ A private copy of Editor Test on a separate PipeWire server verified removing RN
 The owner opened the ZamComp VST3 window on stopped Editor Test and verified that changing Attack updated Shoal. Live desktop processing remains unverified.
 
 The header reserves space for save status. Saved controls use fixed-height rows with differences flagged individually. The helper queries VST3 controller strings and units or CLAP value text on the control thread. It caches text by raw value and bounds feedback to 128 parameters per rack, 64 bytes per label and 12 KiB per display report. The Inspector falls back to the underlying scale when formatting is unavailable. No display strings enter saved state. The rack rate supplies the sample rate in Hz because ZamComp reports the wrong unit for that field.
+
+
+### Direct parameter editing
+
+The Inspector and Processors share one control for LADSPA, LV2, VST3 and CLAP. Slider movement previews one parameter through the existing temporary adjustment. Release saves one change. Escape releases the preview. The native editor follows the preview and returns to the saved value on cancellation. Undo and redo send scalar edits so a parameter change can retain DSP history.
+
+Enter submits a typed value in the displayed units. A short-lived helper loads the matching VST3 or CLAP plugin, asks it to translate the entry and checks the result against the plugin’s display text. Failed conversions leave the saved target intact. The helper runs outside the GUI and audio threads.
+
+In a private copy of Editor Test, ZamComp stayed open through entering 5 ms for Attack, cancelling a slider drag and undoing the saved edit. The conversion check also covered 10:1 Ratio, −30 dB Threshold and rejected values. These checks used a stopped rack.

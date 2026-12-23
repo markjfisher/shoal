@@ -29,12 +29,13 @@ pub(crate) struct Panel {
     candidate: Option<Instance>,
     unity: bool,
     selected: Option<KeyId>,
-    field: Option<(KeyId, String, String, String)>,
+    field: Option<(KeyId, String)>,
     slot: Arc<Mutex<Option<(Instant, Value)>>>,
     pub shown: Value,
     remove: Option<KeyId>,
     message: String,
     operation_error: Option<String>,
+    release_preview: bool,
     // Only cache text for the exact saved value, never a meter or confirmation.
     formatted: std::collections::HashMap<(KeyId, usize), (f32, String)>,
 }
@@ -234,7 +235,7 @@ impl Panel {
         let s = &state.data["studio"];
         let temp = &s["temporary"][&k];
         let output_edit = current && p.enabled && !p.status.pending;
-        let ready = output_edit;
+        let ready = output_edit && p.managed.as_ref().is_some_and(|a| a.action.is_none());
         let list = state
             .doc
             .chains
@@ -243,6 +244,17 @@ impl Panel {
             .find(|c| c.rack == rack)
             .map_or(&[][..], |c| &c.processors[..]);
         let chain = state.doc.chains.iter().flatten().find(|c| c.rack == rack);
+        if let Some(c) = chain {
+            self.modular.track_parameter(p, c);
+            if c.network.is_none() {
+                main.horizontal(|ui| {
+                    self.modular
+                        .history_buttons(ui, p, c, ready && temp.is_null())
+                });
+            }
+        }
+        self.formatted
+            .retain(|(id, _), _| list.iter().any(|t| t.id == *id));
         if !self.modular.initialized {
             self.modular.initialized = true;
             self.modular.graph =
@@ -296,31 +308,6 @@ impl Panel {
                     "plugin_recover",
                 ) {
                     send(p, Edit::Recover { rack })
-                }
-            });
-        }
-        if !temp.is_null() {
-            let name = list
-                .iter()
-                .find(|t| temp["id"] == t.id.to_string())
-                .and_then(|t| {
-                    let i = (0..t.plugin.ports.len()).find(|&i| temp["key"] == t.plugin.key(i))?;
-                    let (label, scale, unit) = card::units(t, i);
-                    let value = card::display(temp["value"].as_f64()? as f32, scale);
-                    Some(format!("{label}   ·   {value} {unit}"))
-                })
-                .unwrap_or_else(|| "Adjustment".into());
-            main.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    GOLD,
-                    format!("Temporary   /   {name}   /   expires after 30 s or on close"),
-                );
-                if p.clicked(
-                    ui.add_enabled(ready, Button::new("Cancel adjustment")),
-                    "plugin_cancel",
-                ) {
-                    send(p, Edit::Cancel { rack });
-                    self.field = None
                 }
             });
         }
@@ -431,7 +418,7 @@ impl Panel {
                         });
                     });
                     let open=self.expanded.contains(&t.id);
-                    ui.add_enabled_ui(enabled,|ui|self.inline(ui,p,state,rack,t,n,open));
+                    ui.add_enabled_ui(enabled || self.draft.is_some(),|ui|self.inline(ui,p,state,rack,t,n,open));
                     if !open{return}
                     let from=t.inputs.iter().map(|id|lane(r,*id)).collect::<Vec<_>>().join(", ");
                     let to=t.outputs.iter().map(|id|lane(r,Some(*id))).collect::<Vec<_>>().join(", ");
@@ -510,6 +497,7 @@ impl Panel {
         {
             self.native.button(
                 ui,
+                p,
                 state,
                 t,
                 ready && state.data["studio"]["temporary"][rack.to_string()].is_null(),
@@ -566,12 +554,6 @@ impl Panel {
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
-        let running = !state.data["studio"]["runners"][rack.to_string()].is_null()
-            || state.racks.as_ref().is_some_and(|rs| {
-                rs.workers
-                    .iter()
-                    .any(|w| w.id == rack && w.binding.is_some())
-            });
         let stopped = state.data["live_studio"].is_object()
             && state.racks.as_ref().is_some_and(|rs| {
                 rs.workers
@@ -579,10 +561,10 @@ impl Panel {
                     .any(|w| w.id == rack && w.binding.is_none())
             });
         ui.separator();
-        self.formatted.retain(|(owner, _), _| *owner == id);
+
         values::row(ui, "Parameter", "Value", None, None);
         let owner = id.to_string();
-        for (i, b) in t
+        for (i, _) in t
             .plugin
             .ports
             .iter()
@@ -609,37 +591,22 @@ impl Panel {
                 .or_else(|| report[0].as_f64())
                 .map(|v| v as f32);
             let mismatch = actual.filter(|v| !stopped && values::different(raw, *v));
-            let status = mismatch.map(|_| "Differs");
+            let status = if self.draft.as_ref().is_some_and(|a| a.matches(id, &key)) {
+                Some("Editing")
+            } else {
+                mismatch.map(|_| "Differs")
+            };
             #[cfg(feature = "lv2")]
             let status = if self.native.pending(id, i) {
                 Some("Saving…")
             } else {
                 status
             };
-            if let Some(text) = report[1].as_str().filter(|s| !s.trim().is_empty())
-                && let Some(x) = report[0].as_f64()
-                && x as f32 == raw
-            {
-                self.formatted
-                    .insert((id, i), (raw, values::pretty(label, text)));
-            }
-            let shown = if b.toggle {
-                if raw == 0. { "Off".into() } else { "On".into() }
-            } else if let Some((x, text)) = self.formatted.get(&(id, i))
-                && *x == raw
-            {
-                text.clone()
-            } else if unit == "normalised" && self.shown.is_null() && running {
-                "…".into()
-            } else if unit == "normalised" {
-                values::summary(value, "norm.")
-            } else {
-                values::summary(value, unit)
-            };
+            let shown = self.display_value(t, i);
             let editing = self
                 .field
                 .as_ref()
-                .is_some_and(|(a, k, _, token)| *a == id && k == &key && *token == state.token());
+                .is_some_and(|(a, k)| *a == id && k == &key);
             let row = values::row(ui, label, &shown, status, Some(editing)).on_hover_ui(|ui| {
                 ui.strong(label);
                 ui.label(format!("Saved   {value} {unit}"));
@@ -649,94 +616,13 @@ impl Panel {
                 ui.small("Select to edit the exact value");
             });
             if p.clicked(row, &format!("control{i}")) {
-                self.field =
-                    (!editing).then(|| (id, key.clone(), value.to_string(), state.token()));
+                self.field = (!editing).then(|| (id, key.clone()));
             }
-            if editing && let Some((_, _, text, _)) = &mut self.field {
-                if unit == "normalised" {
-                    ui.small("Exact input uses the normalised 0–1 scale.");
-                }
-                let mut x = text.parse().unwrap_or(value);
-                if b.toggle {
-                    let mut on = x != 0.;
-                    if ui.checkbox(&mut on, "Enabled").changed() {
-                        *text = (on as u8).to_string()
-                    }
-                } else {
-                    if let (Some(lo), Some(hi)) = (b.min, b.max) {
-                        let mut slider = Slider::new(&mut x, lo * scale..=hi * scale)
-                            .logarithmic(b.logarithmic)
-                            .show_value(false);
-                        if b.integer || scale == 100. {
-                            slider = slider.integer()
-                        }
-                        if scale == 10. {
-                            slider = slider.step_by(10.)
-                        }
-                        if ui.add(slider).changed() {
-                            *text = x.to_string()
-                        }
-                    }
-                    p.clicked(ui.text_edit_singleline(text), "plugin_value");
-                }
-                let good = text
-                    .parse::<f32>()
-                    .ok()
-                    .map(|x| x / scale)
-                    .filter(|v| t.plugin.valid(i, *v));
-                if good.is_none() {
-                    ui.colored_label(GOLD, "Check bounds and value type");
-                }
-                ui.horizontal_wrapped(|ui| {
-                    for (name, label, temp) in [
-                        ("plugin_try", "Try", true),
-                        ("plugin_save", "Save target", false),
-                    ] {
-                        if p.clicked(
-                            ui.add_enabled(
-                                ready
-                                    && good.is_some()
-                                    && if temp {
-                                        running && tmp.is_null()
-                                    } else {
-                                        tmp.is_null()
-                                            || tmp["id"] == id.to_string() && tmp["key"] == key
-                                    },
-                                Button::new(label),
-                            ),
-                            name,
-                        ) {
-                            send(
-                                p,
-                                Edit::Set {
-                                    rack,
-                                    id,
-                                    key: key.clone(),
-                                    value: good.unwrap(),
-                                    temporary: temp,
-                                },
-                            );
-                        }
-                    }
+            if editing {
+                ui.add_enabled_ui(ready || self.draft.is_some(), |ui| {
+                    self.parameter(ui, p, state, t, i, None, &shown)
                 });
             }
-        }
-        if tmp["id"] == id.to_string()
-            && p.clicked(
-                ui.add_enabled(ready, Button::new("Save temporary target")),
-                "save_temporary",
-            )
-        {
-            send(
-                p,
-                Edit::Set {
-                    rack,
-                    id,
-                    key: tmp["key"].as_str().unwrap().into(),
-                    value: tmp["value"].as_f64().unwrap() as f32,
-                    temporary: false,
-                },
-            );
         }
         ui.separator();
         ui.collapsing(

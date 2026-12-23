@@ -78,11 +78,13 @@ def check(stack, profile):
         d.action("plugin_insert")
         frame()
 
-    def target(n, x, op="plugin_save"):
+    def target(n, x):
+        rev = disk()["revision"]
         d.button("control" + str(n))
         d.send("frame")
         d.text("plugin_value", str(x))
-        d.action(op)
+        d.send("enter")
+        d.wait(lambda v: disk()["revision"] == rev + 1 and not v["pending"])
         frame()
 
     insert("amp_mono", True)
@@ -96,12 +98,10 @@ def check(stack, profile):
     insert("amp_mono")
     target(0, 1.5)
     saved = disk()
-    target(0, 3, "plugin_try")
-    assert (
-        disk() == saved and d.view["racks"]["studio"]["temporary"][rack]["value"] == 3
-    )
-    d.action("plugin_cancel")
-    frame()
+    d.text("plugin_value", "3")
+    d.send("escape")
+    d.send("frame")
+    assert disk() == saved
     d.action("Up2")
     frame()
     assert (

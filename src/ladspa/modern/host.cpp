@@ -180,6 +180,7 @@ struct Host {
     string text;
   };
   vector<DisplayValue> labels;
+  virtual double parseValue(size_t index, const char *text) = 0;
   virtual string formatValue(size_t index, double value) = 0;
   atomic<bool> dirty{false}, invalid{false};
   bool editor = false, stateful = false, active = false;
@@ -707,4 +708,30 @@ extern "C" const char *fx_display() {
   }
   result = encode(root.get());
   return result.size() <= 12288 ? result.c_str() : nullptr;
+}
+
+// Used only by the short-lived precision-entry helper. Verify the round trip
+// because some controllers silently clamp or treat arbitrary text as zero.
+extern "C" double fx_parse(Host *h, size_t i, const char *input) {
+  if (i >= h->params.size() || h->params[i].ro)
+    return NAN;
+  try {
+    double x = h->parseValue(i, input);
+    if (!isfinite(x) || x < h->params[i].lo || x > h->params[i].hi)
+      return NAN;
+    auto label = h->formatValue(i, x);
+    char *end;
+    double want = strtod(input, &end);
+    if (end == input)
+      return label == input ? x : NAN;
+    if (*end || !isfinite(want))
+      return NAN;
+    double got = strtod(label.c_str(), &end);
+    if (end == label.c_str() || !isfinite(got) ||
+        abs(want - got) > 1e-5 * max(1., abs(want)))
+      return NAN;
+    return x;
+  } catch (...) {
+    return NAN;
+  }
 }

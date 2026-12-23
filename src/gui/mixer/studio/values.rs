@@ -114,6 +114,56 @@ pub(super) fn row(
     response
 }
 
+pub(super) fn input(text: &str, shown: &str) -> String {
+    let text = text.trim();
+    if shown.ends_with(":1") {
+        return text.strip_suffix(":1").unwrap_or(text).trim().into();
+    }
+    if let Some((_, suffix)) = shown.split_once(' ')
+        && let Some(number) = text.strip_suffix(suffix)
+        && number.trim().parse::<f64>().is_ok()
+    {
+        return number.trim().into();
+    }
+    text.into()
+}
+
+impl Panel {
+    pub(super) fn display_value(&mut self, t: &Instance, i: usize) -> String {
+        let id = t.id;
+        let key = t.plugin.key(i);
+        let (label, scale, unit) = card::units(t, i);
+        let raw = t.controls[&key];
+        let report = &self.shown["display"][id.to_string()][&key];
+        if t.plugin.ports[i].toggle {
+            return if raw == 0. { "Off".into() } else { "On".into() };
+        }
+        if let Some(text) = report[1].as_str().filter(|s| !s.trim().is_empty())
+            && let Some(x) = report[0].as_f64()
+        {
+            let shown = pretty(label, text);
+            if x as f32 == raw {
+                self.formatted.insert((id, i), (raw, shown.clone()));
+            }
+            if x as f32 == raw || self.draft.as_ref().is_some_and(|a| a.matches(id, &key)) {
+                return shown;
+            }
+        }
+        if let Some((x, text)) = self.formatted.get(&(id, i))
+            && *x == raw
+        {
+            return text.clone();
+        }
+        if unit == "normalised" && self.shown.is_null() {
+            return "…".into();
+        }
+        summary(
+            card::display(raw, scale),
+            if unit == "normalised" { "norm." } else { unit },
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +194,15 @@ mod tests {
         assert_eq!(pretty("Program", "Zero"), "Zero");
         assert!(!different(0.09909909, 0.0990991));
         assert!(different(0.33, 0.4));
+    }
+
+    #[test]
+    fn entry_accepts_the_displayed_unit_or_a_bare_number() {
+        assert_eq!(input("5 ms", "33.7 ms"), "5");
+        assert_eq!(input("10:1", "4:1"), "10");
+        assert_eq!(input("-30 dB", "0 dB"), "-30");
+        assert_eq!(input("-30", "0 dB"), "-30");
+        assert_eq!(input("5 Hz", "10 ms"), "5 Hz");
     }
 
     #[test]

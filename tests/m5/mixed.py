@@ -81,7 +81,11 @@ def check(stack, old):
             )
 
         d.send("enter")
-        d.wait(confirmed)
+        try:
+            d.wait(confirmed)
+        except AssertionError:
+            d.shot("failed")
+            raise
         frame()
         assert disk()["revision"] == rev + 1
 
@@ -140,13 +144,15 @@ def check(stack, old):
     d.send("frame")
     assert disk() == saved and "inline1_9" in d.view["buttons"]
     x, y = d.view["buttons"]["slider1_9"]
-    count = d.view["submitted"]
+    rack = saved["chains"][0]["rack"]
     d.send(f"down {x} {y}")
     for offset in [20, 40, 60, 90, 100]:
         d.send(f"move {x+offset} {y}")
         assert saved == disk()
+    d.wait(lambda v: rack in v["racks"]["studio"]["temporary"])
+    assert saved == disk()
     d.send(f"up {x+100} {y}")
-    d.wait(lambda v: v["completed"] == count + 1)
+    d.wait(lambda v: disk()["revision"] == saved["revision"] + 1 and not v["pending"])
     frame()
     assert disk()["revision"] == saved["revision"] + 1
     inline("1_9", 70)
@@ -169,17 +175,19 @@ def check(stack, old):
     d.shot("mixed")
     snapshot = disk()
     d.text("plugin_value", "82")
-    d.action("plugin_try")
+    d.send("enter")
+    d.wait(lambda v: disk()["revision"] == snapshot["revision"] + 1 and not v["pending"])
     frame()
     rn = saved[0]["processors"][1]
 
     def threshold():
         return d.view["plugin_feedback"]["readings"][rn["id"]][uri + ":vad_threshold"]
 
-    assert abs(threshold() - 0.82) < 1e-5 and disk() == snapshot
-    d.action("plugin_cancel")
+    d.wait(lambda v: v.get("plugin_feedback") and abs(threshold() - 0.82) < 1e-5)
+    d.action("graph_undo")
     frame()
-    assert abs(threshold() - 0.70) < 1e-5 and disk() == snapshot
+    d.wait(lambda v: v.get("plugin_feedback") and abs(threshold() - 0.70) < 1e-5)
+    assert disk()["chains"] == snapshot["chains"]
     d.button("control9")
     d.send("frame")
     doc = disk()
@@ -192,12 +200,14 @@ def check(stack, old):
     d.send("scale125")
     d.wait(lambda v: v["scale"] == 1.25)
     d.shot("large")
+    inline("1_8", 0)
+    resize(d, 1920, 680)
     y = d.view["buttons"]["preset_name"][1]
     d.send("move 1340 500")
     d.send("wheel -6")
     d.wait(lambda v: v["buttons"]["preset_name"][1] < y)
     d.shot("scroll")
-    inline("1_8", 0)
+    resize(d, 1920, 1080)
     doc = disk()
     d.close()
     f.stop()

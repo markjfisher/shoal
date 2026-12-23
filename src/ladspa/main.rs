@@ -406,6 +406,8 @@ fn run() -> Result<()> {
     }
     match args.as_slice() {
         #[cfg(feature = "lv2")]
+        [op, path] if op == "parse-value" => modern::parse_value(Path::new(path)),
+        #[cfg(feature = "lv2")]
         [op, path, hash, uri, scale] if op == "editor" => {
             if modern::path(Path::new(path)) {
                 return modern::editor(Path::new(path), hash, uri, scale);

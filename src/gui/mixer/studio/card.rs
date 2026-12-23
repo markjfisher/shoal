@@ -37,41 +37,380 @@ pub(super) fn display(x: f32, scale: f32) -> f32 {
     }
 }
 
+type Conversion = std::sync::mpsc::Receiver<Result<f32, String>>;
+
 pub(in crate::gui::mixer) struct Draft {
     id: KeyId,
     key: String,
-    token: String,
+    revision: u64,
+    service: Value,
+    original: f32,
     text: String,
-    started: Instant,
+    units: String,
+    value: f32,
+    dragging: bool,
+    finish: bool,
+    converting: Option<Conversion>,
+    ticket: Option<String>,
+    sent: Instant,
+    start: Instant,
 }
+
+impl Draft {
+    pub(super) fn matches(&self, id: KeyId, key: &str) -> bool {
+        self.id == id && self.key == key
+    }
+}
+// Precision entry is infrequent. Run the vendor parser in a bounded helper,
+// never on the GUI thread or in the audio callback.
+fn parse(
+    ctx: Context,
+    state: &State,
+    t: &Instance,
+    i: usize,
+    text: String,
+) -> Result<Conversion, String> {
+    use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
+    use std::process::{Command, Stdio};
+    let catalog: Catalog = serde_json::from_value(state.data["studio"]["catalog"].clone())
+        .map_err(|e| e.to_string())?;
+    let path = catalog.resolve(&t.plugin)?;
+    let mut instance = t.clone();
+    instance.presets.clear();
+    let data = serde_json::to_vec(&(instance, i, text)).map_err(|e| e.to_string())?;
+    if data.len() > 200000 {
+        return Err("Plugin state too large for precision entry".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let run = || -> std::io::Result<f32> {
+            let (local, remote) = UnixDatagram::pair()?;
+            local.set_read_timeout(Some(Duration::from_secs(2)))?;
+            local.send(&data)?;
+            let mut child = Command::new(std::env::current_exe()?.with_file_name("shoal-ladspa"))
+                .arg("parse-value")
+                .arg(path)
+                .env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
+                .env_remove("SHOAL_D5_CHILD")
+                .env_remove("SHOAL_SESSION_FILE")
+                .stdin(Stdio::from(OwnedFd::from(remote)))
+                .stdout(Stdio::null())
+                .spawn()?;
+            let mut bytes = [0; 5];
+            let n = local.recv(&mut bytes);
+            let _ = child.kill();
+            let _ = child.wait();
+            if n? != 4 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            Ok(f32::from_le_bytes(bytes[..4].try_into().unwrap()))
+        };
+        let _ =
+            tx.send(run().map_err(|_| {
+                "Cannot convert this value. Check the range or use the slider.".into()
+            }));
+        ctx.request_repaint();
+    });
+    Ok(rx)
+}
+
 impl Panel {
-    // Only the most recent drag position is painted. A completed gesture is
-    // one authoritative command. Try in the inspector leases a renderer target.
+    // Coalesce intermediate movement. The response and the watch frame can
+    // arrive in either order. Only replace a preview we still own.
+    pub(in crate::gui::mixer) fn flush_gesture(
+        &mut self,
+        ui: &Ui,
+        p: &mut Patchbay,
+        s: &State,
+        rack: KeyId,
+        current: bool,
+    ) {
+        let Some(d) = &mut self.draft else {
+            // Escape may race the first preview acknowledgement. Dropping its
+            // socket releases the lease even if the reply arrived a frame later.
+            if self.release_preview && !p.status.pending {
+                self.release_preview = false;
+                if let Some(a) = &mut p.managed {
+                    a.hold = None;
+                }
+            }
+            return;
+        };
+        let tmp = &s.data["studio"]["temporary"][rack.to_string()];
+        if !current
+            || !p.enabled
+            || d.service != s.data["instance"]
+            || d.revision != s.doc.revision
+            || ui.input(|i| i.key_pressed(Key::Escape))
+            || p.status.failed
+            || p.status.unknown
+            || d.dragging && d.start.elapsed() > Duration::from_secs(29)
+        {
+            if d.dragging {
+                ui.ctx().stop_dragging();
+            }
+            self.release_preview = d.ticket.is_some();
+            self.draft = None;
+            if let Some(a) = &mut p.managed {
+                a.hold = None
+            }
+            return;
+        }
+        if let Some(rx) = &d.converting {
+            match rx.try_recv() {
+                Ok(Ok(v)) => {
+                    d.value = v;
+                    d.finish = true;
+                    d.converting = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                _ => {
+                    self.message =
+                        "Cannot convert this value. Check the range or use the slider.".into();
+                    self.draft = None;
+                    return;
+                }
+            }
+        }
+        if d.dragging && !ui.input(|i| i.pointer.primary_down()) {
+            d.finish = true;
+        }
+        if !d.dragging && !d.finish {
+            return;
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        if p.status.pending || p.managed.as_ref().is_none_or(|a| a.action.is_some()) {
+            return;
+        }
+        if let Some(ticket) = &d.ticket {
+            if tmp["ticket"] != *ticket {
+                if s.token() == *ticket && d.sent.elapsed() < Duration::from_secs(3) {
+                    return;
+                }
+                self.draft = None;
+                self.message = "Preview ended. Check the saved value.".into();
+                return;
+            }
+        } else if !tmp.is_null() {
+            self.draft = None;
+            return;
+        }
+        if d.finish && d.value == d.original {
+            if d.ticket.is_some() {
+                send(p, Edit::Cancel { rack });
+            }
+            self.draft = None;
+            return;
+        }
+        if !d.finish {
+            if d.sent.elapsed() < Duration::from_millis(65)
+                || tmp["value"].as_f64().is_some_and(|v| v as f32 == d.value)
+            {
+                return;
+            }
+            d.ticket = Some(s.token());
+            d.sent = Instant::now();
+        }
+        send(
+            p,
+            Edit::Set {
+                rack,
+                id: d.id,
+                key: d.key.clone(),
+                value: d.value,
+                temporary: !d.finish,
+            },
+        );
+        if d.finish {
+            self.release_preview = d.ticket.is_some();
+            self.draft = None;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn parameter(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Patchbay,
+        state: &State,
+        t: &Instance,
+        i: usize,
+        n: Option<usize>,
+        shown: &str,
+    ) {
+        let d = &t.plugin;
+        let b = &d.ports[i];
+        let id = t.id;
+        let key = d.key(i);
+        let saved = t.controls[&key];
+        let (name, scale, unit) = units(t, i);
+        let choices = d
+            .metadata
+            .as_ref()
+            .map_or(&[][..], |l| l.pins[i].choices.as_slice());
+        let active = self.draft.as_ref().filter(|a| a.id == id && a.key == key);
+        let raw = active.map_or(saved, |a| a.value);
+        let mut x = display(raw, scale);
+        let units = active
+            .filter(|a| !a.dragging)
+            .map_or(shown, |a| a.units.as_str());
+        let modern = d.modern() && !units.ends_with("norm.");
+        let mut text = active
+            .filter(|a| !a.dragging)
+            .map(|a| a.text.clone())
+            .unwrap_or_else(|| if modern { shown.into() } else { x.to_string() });
+        let mut drag = false;
+        let mut finish = false;
+        let mut typing = false;
+        let mut enter = false;
+        let mut blur = false;
+        let busy = self.draft.as_ref().is_some_and(|a| {
+            a.converting.is_some() || a.finish || (a.dragging && active.is_none())
+        });
+        let cancel = ui.input(|i| i.key_pressed(Key::Escape));
+        ui.push_id(("plugin-control", id, i, n), |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if b.toggle {
+                        let mut on = x != 0.;
+                        if ui.checkbox(&mut on, name).changed() {
+                            x = u8::from(on) as f32;
+                            finish = true;
+                        }
+                    } else if !choices.is_empty() {
+                        ui.label(name);
+                        ComboBox::from_id_salt("choice")
+                            .selected_text(
+                                choices.iter().find(|(v, _)| *v == saved).unwrap().1.clone(),
+                            )
+                            .show_ui(ui, |ui| {
+                                for (v, label) in choices {
+                                    if ui.selectable_label(*v == saved, label).clicked() {
+                                        x = *v;
+                                        finish = true;
+                                    }
+                                }
+                            });
+                    } else {
+                        if n.is_some() {
+                            ui.add_sized([130., 24.], Label::new(name).halign(Align::Min));
+                        }
+                        if let (Some(lo), Some(hi)) = (b.min, b.max)
+                            && hi > lo
+                        {
+                            ui.spacing_mut().slider_width =
+                                (ui.available_width() - 156.).clamp(80., 340.);
+                            let mut slider = Slider::new(&mut x, lo * scale..=hi * scale)
+                                .smart_aim(false)
+                                .show_value(false)
+                                .logarithmic(b.logarithmic);
+                            if b.integer || scale == 100. {
+                                slider = slider.integer()
+                            }
+                            if scale == 10. {
+                                slider = slider.step_by(10.)
+                            }
+                            let bar = ui.add(slider);
+                            if let Some(n) = n {
+                                p.clicked(bar.clone(), &format!("slider{n}_{i}"));
+                            } else {
+                                p.clicked(bar.clone(), "plugin_slider");
+                            }
+                            drag = bar.dragged()
+                                && (bar.changed() || active.is_some_and(|a| a.dragging));
+                            finish = bar.drag_stopped() && active.is_some_and(|a| a.dragging)
+                                || bar.changed() && !bar.dragged();
+                        }
+                        let field = ui.add(
+                            TextEdit::singleline(&mut text)
+                                .desired_width(100.)
+                                .text_color(MINT),
+                        );
+                        typing = field.changed();
+                        blur = field.lost_focus();
+                        enter = (typing || active.is_some())
+                            && field.lost_focus()
+                            && ui.input(|i| i.key_pressed(Key::Enter));
+                        let tag =
+                            n.map_or_else(|| "plugin_value".into(), |n| format!("inline{n}_{i}"));
+                        p.clicked(field.on_hover_text("Enter to save · Esc to cancel"), &tag);
+                        if !modern {
+                            ui.label(unit);
+                        }
+                    }
+                });
+            })
+        });
+        if blur
+            && !(enter || drag || finish)
+            && active.is_some_and(|a| !a.dragging && a.converting.is_none() && !a.finish)
+        {
+            self.draft = None;
+            return;
+        }
+        if cancel || !(drag || finish || typing || enter) {
+            return;
+        }
+        self.message.clear();
+        let mut converting = None;
+        if enter {
+            if modern {
+                let input = values::input(&text, units);
+                match parse(ui.ctx().clone(), state, t, i, input) {
+                    Ok(rx) => converting = Some(rx),
+                    Err(e) => {
+                        self.message = e;
+                        return;
+                    }
+                }
+            } else {
+                x = values::input(&text, units).parse().unwrap_or(f32::NAN);
+                finish = true;
+            }
+        }
+        if (drag || finish) && !d.valid(i, x / scale) {
+            self.message = format!("Check {name} range and precision");
+            return;
+        }
+        let last = active.map(|a| (a.ticket.clone(), a.sent, a.start));
+        let (ticket, sent, start) = last.unwrap_or_else(|| {
+            (
+                None,
+                Instant::now() - Duration::from_secs(1),
+                Instant::now(),
+            )
+        });
+        self.draft = Some(Draft {
+            id,
+            key,
+            revision: state.doc.revision,
+            service: state.data["instance"].clone(),
+            original: saved,
+            text,
+            units: units.into(),
+            value: x / scale,
+            dragging: drag,
+            finish,
+            converting,
+            ticket,
+            sent,
+            start,
+        });
+        ui.ctx().request_repaint();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline(
         &mut self,
         ui: &mut Ui,
         p: &mut Patchbay,
         state: &State,
-        rack: KeyId,
+        _rack: KeyId,
         t: &Instance,
         n: usize,
         expanded: bool,
     ) {
         let d = &t.plugin;
-        let id = t.id;
-        let token = state.token();
-        let cancel = ui.input(|i| i.key_pressed(Key::Escape));
-        if cancel {
-            self.message.clear()
-        }
-        if self
-            .draft
-            .as_ref()
-            .is_some_and(|a| a.token != token || a.started.elapsed().as_secs() > 30 || cancel)
-        {
-            self.draft = None
-        }
         let mut order = (0..d.ports.len()).collect::<Vec<_>>();
         if d.label == RN {
             order.sort_by_key(|&i| match units(t, i).0 {
@@ -84,129 +423,14 @@ impl Panel {
         }
         for i in order {
             let b = &d.ports[i];
-            let key = d.key(i);
             if !d.editable(i) {
                 if expanded && !b.audio && !b.input {
                     self.feedback_row(ui, t, i, p.status.pending);
                 }
                 continue;
             }
-            let saved = t.controls[&key];
-            let (name, scale, unit) = units(t, i);
-            let active = self.draft.as_ref().filter(|a| a.id == id && a.key == key);
-            let mut text =
-                active.map_or_else(|| display(saved, scale).to_string(), |a| a.text.clone());
-            let mut changed = false;
-            let mut commit = false;
-            let choices = d
-                .metadata
-                .as_ref()
-                .map_or(&[][..], |l| l.pins[i].choices.as_slice());
-            ui.push_id((id, i), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let mut x = text.parse::<f32>().unwrap_or(saved * scale);
-                    if b.toggle {
-                        let mut on = x != 0.;
-                        if ui.checkbox(&mut on, name).changed() {
-                            text = u8::from(on).to_string();
-                            commit = true
-                        }
-                    } else if !choices.is_empty() {
-                        ui.label(name);
-                        ComboBox::from_id_salt("choice")
-                            .selected_text(
-                                choices.iter().find(|(v, _)| *v == saved).unwrap().1.clone(),
-                            )
-                            .show_ui(ui, |ui| {
-                                for (v, label) in choices {
-                                    if ui.selectable_label(*v == saved, label).clicked() {
-                                        text = v.to_string();
-                                        commit = true
-                                    }
-                                }
-                            });
-                    } else {
-                        ui.add_sized([130., 24.], Label::new(name).halign(Align::Min));
-                        if let (Some(lo), Some(hi)) = (b.min, b.max)
-                            && hi > lo
-                        {
-                            ui.spacing_mut().slider_width =
-                                (ui.available_width() * 0.42).clamp(95., 340.);
-                            let mut slider = Slider::new(&mut x, lo * scale..=hi * scale)
-                                .show_value(false)
-                                .logarithmic(b.logarithmic);
-                            if b.integer || scale == 100. {
-                                slider = slider.integer()
-                            }
-                            if scale == 10. {
-                                slider = slider.step_by(10.)
-                            }
-                            let bar = ui.add(slider);
-                            p.clicked(bar.clone(), &format!("slider{n}_{i}"));
-                            if bar.changed() && !cancel {
-                                text = x.to_string();
-                                changed = true;
-                                commit = !bar.dragged();
-                            }
-                            commit |= bar.drag_stopped() && active.is_some();
-                        }
-                        let field = ui.add(
-                            TextEdit::singleline(&mut text)
-                                .desired_width(82.)
-                                .text_color(MINT),
-                        );
-                        changed |= field.changed();
-                        commit |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                        p.clicked(field, &format!("inline{n}_{i}"));
-                        ui.label(unit);
-                    }
-                    if active.is_some() {
-                        ui.colored_label(
-                            GOLD,
-                            format!("Saved {}  ·  Esc cancels", display(saved, scale)),
-                        );
-                    }
-                })
-            });
-            if changed {
-                self.draft = Some(Draft {
-                    id,
-                    key: key.clone(),
-                    text: text.clone(),
-                    token: token.clone(),
-                    started: Instant::now(),
-                });
-            }
-            if commit && !cancel {
-                if let Ok(x) = text.parse::<f32>()
-                    && d.valid(i, x / scale)
-                {
-                    self.draft = None;
-                    self.message.clear();
-                    if x / scale != saved {
-                        self.selected = Some(id);
-                        send(
-                            p,
-                            Edit::Set {
-                                rack,
-                                id,
-                                key,
-                                value: x / scale,
-                                temporary: false,
-                            },
-                        );
-                    }
-                } else {
-                    self.message = match scale as i32 {
-                        100 => "Enter a whole percentage from 0 to 100".into(),
-                        10 => format!(
-                            "Enter a multiple of 10 ms up to {} ms",
-                            b.max.unwrap_or_default() * scale
-                        ),
-                        _ => format!("Check {name} range and precision"),
-                    }
-                }
-            }
+            let shown = self.display_value(t, i);
+            self.parameter(ui, p, state, t, i, Some(n), &shown);
             if !expanded {
                 break;
             }

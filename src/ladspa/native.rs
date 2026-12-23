@@ -812,6 +812,18 @@ fn effect_handover() {
         let Unit::Modern(first) = Unit::new(&path, &p, &plan).unwrap() else {
             panic!()
         };
+        if file == "ZamComp.vst3" {
+            for (name, text, expected) in [
+                ("Attack", "5", 4.9 / 99.9),
+                ("Ratio", "10", 9. / 19.),
+                ("Threshold", "-30", 0.625),
+            ] {
+                let i = p.plugin.ports.iter().position(|b| b.name == name).unwrap();
+                assert!((first.parse(&p, i, text).unwrap() - expected).abs() < 1e-5);
+                assert!(first.parse(&p, i, "invalid").is_err());
+                assert!(first.parse(&p, i, "-1000").is_err());
+            }
+        }
         p.state = first.capture().unwrap();
         assert!(!p.state.is_empty());
         p.presets.insert(

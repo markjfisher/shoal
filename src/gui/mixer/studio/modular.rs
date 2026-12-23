@@ -46,6 +46,7 @@ pub(in crate::gui::mixer) struct Editor {
     merge: bool,
     stereo: bool,
     gesture: Option<canvas::Gesture>,
+    pending_control: Option<(Chain, KeyId, String, f32)>,
     history: Vec<(Chain, Chain)>,
     future: Vec<(Chain, Chain)>,
     library: Option<Vec<Template>>,
@@ -80,6 +81,105 @@ impl Editor {
     }
     fn scope(&self, c: &Chain) -> KeyId {
         self.path.last().copied().unwrap_or(c.rack)
+    }
+    // Scalar edits and graph edits share a chronological history, but undo
+    // must use the parameter path to retain the processing instance.
+    pub(super) fn track_parameter(&mut self, p: &Patchbay, c: &Chain) {
+        if let Some((before, id, key, value)) = &self.pending_control {
+            if c != before {
+                if Self::scalar_change(before, c) == Some((*id, key.as_str(), *value)) {
+                    if self.history.len() >= 16 {
+                        self.history.remove(0);
+                    }
+                    self.history.push((before.clone(), c.clone()));
+                    self.future.clear();
+                }
+                self.pending_control = None;
+            } else if p.status.failed || p.status.unknown {
+                self.pending_control = None;
+            }
+        }
+        if let Some(("rack-plugin", arg, _)) = p.managed.as_ref().and_then(|a| a.action.as_ref())
+            && let Ok(Edit::Set {
+                rack,
+                id,
+                key,
+                value,
+                temporary: false,
+            }) = serde_json::from_str(arg)
+            && rack == c.rack
+        {
+            self.pending_control = Some((c.clone(), id, key, value));
+        }
+    }
+
+    fn scalar_change<'a>(from: &Chain, to: &'a Chain) -> Option<(KeyId, &'a str, f32)> {
+        let (index, (old, new)) = from
+            .processors
+            .iter()
+            .zip(&to.processors)
+            .enumerate()
+            .find(|(_, (a, b))| a.controls != b.controls)?;
+        let (key, &value) = new
+            .controls
+            .iter()
+            .find(|(k, v)| old.controls.get(*k) != Some(*v))?;
+        let mut expected = from.clone();
+        let changed = &mut expected.processors[index];
+        changed.set(key, value).ok()?;
+        // LV2 captures a new state alongside the edited control.
+        if !changed.plugin.modern() {
+            changed.state.clone_from(&new.state);
+        }
+        (expected == *to).then_some((new.id, key, value))
+    }
+
+    fn restore(p: &mut Patchbay, from: &Chain, to: &Chain) {
+        if let Some((id, key, value)) = Self::scalar_change(from, to) {
+            send(
+                p,
+                Edit::Set {
+                    rack: from.rack,
+                    id,
+                    key: key.into(),
+                    value,
+                    temporary: false,
+                },
+            );
+            return;
+        }
+        send(
+            p,
+            Edit::Modular {
+                chain: Box::new(to.clone()),
+                unity: false,
+            },
+        );
+    }
+
+    pub(super) fn history_buttons(&mut self, ui: &mut Ui, p: &mut Patchbay, c: &Chain, edit: bool) {
+        if click(
+            ui,
+            p,
+            edit && self.history.last().is_some_and(|(_, b)| b == c),
+            "Undo edit",
+            "graph_undo",
+        ) {
+            let pair = self.history.pop().unwrap();
+            Self::restore(p, c, &pair.0);
+            self.future.push(pair)
+        }
+        if click(
+            ui,
+            p,
+            edit && self.future.last().is_some_and(|(a, _)| a == c),
+            "Redo edit",
+            "graph_redo",
+        ) {
+            let pair = self.future.pop().unwrap();
+            Self::restore(p, c, &pair.1);
+            self.history.push(pair)
+        }
     }
     fn publish(&mut self, p: &mut Patchbay, old: &Chain, new: Chain, r: &Rack, unity: bool) {
         if old == &new && !unity {
@@ -374,40 +474,7 @@ impl Editor {
                 self.leave_canvas();
                 self.matrix = !self.matrix
             }
-            if click(
-                ui,
-                p,
-                edit && self.history.last().is_some_and(|(_, b)| b == c),
-                "Undo edit",
-                "graph_undo",
-            ) {
-                let pair = self.history.pop().unwrap();
-                send(
-                    p,
-                    Edit::Modular {
-                        chain: Box::new(pair.0.clone()),
-                        unity: false,
-                    },
-                );
-                self.future.push(pair)
-            }
-            if click(
-                ui,
-                p,
-                edit && self.future.last().is_some_and(|(a, _)| a == c),
-                "Redo edit",
-                "graph_redo",
-            ) {
-                let pair = self.future.pop().unwrap();
-                send(
-                    p,
-                    Edit::Modular {
-                        chain: Box::new(pair.1.clone()),
-                        unity: false,
-                    },
-                );
-                self.history.push(pair)
-            }
+            self.history_buttons(ui, p, c, edit);
         });
         if self.scope(c) != scope {
             self.views.insert(scope, view);
@@ -580,7 +647,7 @@ impl Editor {
                                     }
                                 });
                                 if let Some(t) = instance(c, n.id) {
-                                    ui.add_enabled_ui(edit, |ui| {
+                                    ui.add_enabled_ui(edit || panel.draft.is_some(), |ui| {
                                         panel.inline(
                                             ui,
                                             p,
