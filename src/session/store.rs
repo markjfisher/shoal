@@ -604,6 +604,7 @@ fn interface_path() -> Result<PathBuf> {
 #[serde(default, deny_unknown_fields)]
 pub struct Interface {
     pub confirm_external_disconnect: bool,
+    pub show_video_nodes: bool,
 }
 impl Interface {
     pub fn load() -> Result<Self> {

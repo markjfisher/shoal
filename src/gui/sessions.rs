@@ -39,7 +39,7 @@ struct Document {
     name: String,
     editor: Writer,
     layout: Layout,
-    synced: Option<(u64, u64)>,
+    synced: Option<(u64, u64, bool)>,
     edit: u64,
     restore: bool,
     last: Option<CameraView>,
@@ -131,6 +131,9 @@ pub struct Library {
     old_size: Option<[f32; 2]>,
 }
 impl Library {
+    pub fn show_video(&self) -> bool {
+        self.interface.show_video_nodes
+    }
     pub fn reconnect(&mut self) {
         if let Some(d) = &mut self.active {
             d.synced = None;
@@ -211,7 +214,12 @@ impl Library {
         }
     }
     pub fn start(name: Option<String>) -> Result<Self> {
-        let mut lib = Self::default();
+        // Invalid preferences must not prevent attaching to the live studio.
+        // Settings reloads the file and shows any error before allowing edits.
+        let mut lib = Self {
+            interface: store::Interface::load().unwrap_or_default(),
+            ..Self::default()
+        };
         if let Some(name) = name {
             let path = store::session_path(&name)?;
             let data = store::load(&path)?;
@@ -248,11 +256,15 @@ impl Library {
     pub fn sync(&mut self, view: &View, nav: &mut Navigation, g: &Graph) {
         let Some(doc) = &mut self.active else { return };
         let size = nav.size;
-        let version = (view.generation, view.revision);
+        let version = (
+            view.generation,
+            view.revision,
+            self.interface.show_video_nodes,
+        );
         if doc.synced != Some(version) {
             let first = doc
                 .synced
-                .is_none_or(|(generation, _)| generation != view.generation);
+                .is_none_or(|(generation, _, _)| generation != view.generation);
             if first && doc.restore {
                 nav.ws = Default::default();
             }
@@ -726,6 +738,23 @@ impl Library {
             return Ok(());
         }
         if self.page == Some(Page::Settings) {
+            ui.heading("Graph visibility");
+            let mut video = self.interface.show_video_nodes;
+            let checkbox = ui.add_enabled(
+                self.message.is_empty(),
+                Checkbox::new(&mut video, "Show video-only nodes"),
+            );
+            if nav.patch.clicked(checkbox, "show_video") {
+                let next = store::Interface {
+                    show_video_nodes: video,
+                    ..self.interface
+                };
+                next.save()?;
+                self.interface = next;
+                ui.ctx().request_repaint();
+            }
+            ui.label("Hiding video leaves audio nodes and existing connections unchanged.");
+            ui.separator();
             ui.heading("Connections");
             let mut confirm = self.interface.confirm_external_disconnect;
             let checkbox = ui.add_enabled(
@@ -738,6 +767,7 @@ impl Library {
             if nav.patch.clicked(checkbox, "confirm_external") {
                 let next = store::Interface {
                     confirm_external_disconnect: confirm,
+                    ..self.interface
                 };
                 next.save()?;
                 self.interface = next;

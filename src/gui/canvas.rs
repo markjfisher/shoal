@@ -166,6 +166,7 @@ pub fn draw(
         next = lib.footer(ui, bottom.with_min_x(next), nav, live) + 12.;
     }
     if let Some(graph) = &view.graph {
+        nav.visibility(lib.show_video());
         nav.sync(graph, view.revision, nav.area(body), live);
         if live {
             nav.resize(graph, rect.size());
@@ -754,6 +755,7 @@ impl<'a> Scene<'a> {
                     Some(Media::Midi) => ("MIDI ", GOLD),
                     Some(Media::Control) => ("CTRL ", LILAC),
                     Some(Media::Video) => ("VIDEO ", BLUE),
+                    None if card.video_only() => ("VIDEO ", BLUE),
                     None => ("? ", DIM),
                 };
                 let display = nav.patch.rack_name(port.key).unwrap_or(name);
@@ -920,6 +922,81 @@ mod tests {
                 .collect::<Vec<_>>(),
             [3, 4, 5]
         );
+    }
+
+    #[test]
+    fn video_visibility_is_reversible_without_a_new_snapshot() {
+        use crate::session::{Session, layout::Layout, store::Interface};
+        use std::sync::Arc;
+        let mut settings: Interface =
+            serde_json::from_str(r#"{"confirm_external_disconnect":true}"#).unwrap();
+        assert!(!settings.show_video_nodes);
+        let mut inv = Inventory::new(1);
+        for (id, kind) in [
+            (1, "Video/Source"),
+            (2, "Stream/Input/Video"),
+            (3, "Audio/Source"),
+            (4, "Video/Source"),
+        ] {
+            let mut facts = node();
+            if let Facts::Node { class, name, .. } = &mut facts {
+                *class = Some(kind.into());
+                *name = Some(format!("capture-{id}"));
+            }
+            add(&mut inv, id, facts);
+        }
+        add(&mut inv, 5, port(1, Direction::Output, 0));
+        add(&mut inv, 6, port(2, Direction::Input, 0));
+        add(
+            &mut inv,
+            7,
+            Facts::Link {
+                output_node: 1,
+                output_port: 5,
+                input_node: 2,
+                input_port: 6,
+                state: Some("active".into()),
+                error: None,
+            },
+        );
+        let mut audio = port(4, Direction::Output, 0);
+        if let Facts::Port { media, .. } = &mut audio {
+            *media = Some(Media::Audio);
+        }
+        add(&mut inv, 8, audio);
+        let mut view = View::initial(1);
+        view.phase = Phase::Live;
+        view.graph = Some(Arc::new(project(&inv)));
+        let mut filter = crate::gui::CanvasFilter::default();
+        let mut layout = Layout::new(Session::new().unwrap());
+        let mut ws = crate::workspace::Workspace::default();
+        let size = [1280., 720.];
+        layout.reconcile(view.graph.as_ref().unwrap(), &mut ws, size);
+        ws.positions.insert(inv.token(1), [880., 390.]);
+        layout.capture(&ws).unwrap();
+        let saved = layout.draft.clone();
+        let hidden = filter.view(&view, settings.show_video_nodes).graph.unwrap();
+        assert_eq!(
+            hidden
+                .cards
+                .iter()
+                .map(|c| c.node.key.id)
+                .collect::<Vec<_>>(),
+            [3, 4]
+        );
+        assert!(hidden.wires.is_empty());
+        layout.reconcile(&hidden, &mut ws, size);
+        assert!(!ws.positions.contains_key(&inv.token(1)));
+        layout.capture(&ws).unwrap();
+        assert!(!layout.changed(&saved));
+        settings.show_video_nodes = true;
+        let reloaded: Interface =
+            serde_json::from_value(serde_json::to_value(settings).unwrap()).unwrap();
+        assert!(reloaded.confirm_external_disconnect);
+        let all = filter.view(&view, reloaded.show_video_nodes).graph.unwrap();
+        assert_eq!((all.cards.len(), all.wires.len()), (4, 1));
+        layout.reconcile(&all, &mut ws, size);
+        assert_eq!(ws.positions[&inv.token(1)], [880., 390.]);
     }
 
     #[test]

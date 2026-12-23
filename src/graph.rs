@@ -2,33 +2,50 @@
 use crate::model::{Direction, Facts, Inventory, Record, Token};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub key: Token,
     pub record: Record,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Card {
     pub node: Item,
     pub inputs: Vec<Item>,
     pub outputs: Vec<Item>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Wire {
     pub link: Item,
     pub from: (Token, Token),
     pub to: (Token, Token),
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Graph {
     #[serde(default)]
     pub policy: crate::patch::destination::Policy,
     pub devices: Vec<Item>,
     pub cards: Vec<Card>,
     pub wires: Vec<Wire>,
+}
+
+#[cfg(feature = "gui")]
+impl Card {
+    pub fn video_only(&self) -> bool {
+        matches!(&self.node.record.facts, Facts::Node {class:Some(class), ..}
+            if class.starts_with("Video/") || matches!(class.as_str(), "Stream/Input/Video" | "Stream/Output/Video"))
+            && self.inputs.iter().chain(&self.outputs).all(|p| {
+                matches!(
+                    p.record.facts,
+                    Facts::Port {
+                        media: None | Some(crate::model::Media::Video),
+                        ..
+                    }
+                )
+            })
+    }
 }
 
 impl Graph {

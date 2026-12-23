@@ -46,6 +46,7 @@ pub struct Navigation {
     deferred_inspector: Option<(Target, f64)>,
     pub(super) manual_camera: bool,
     revision: Option<u64>,
+    show_video: bool,
     focus_search: bool,
     pending_center: Option<Target>,
     press: Option<Press>,
@@ -82,6 +83,12 @@ impl Navigation {
                 self.fit_all(graph);
             }
             self.viewport = size;
+        }
+    }
+    pub fn visibility(&mut self, show_video: bool) {
+        if self.show_video != show_video {
+            self.show_video = show_video;
+            self.revision = None;
         }
     }
     pub fn sync(&mut self, graph: &Graph, revision: u64, body: Rect, live: bool) {

@@ -171,6 +171,10 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 - The service checks all selected identities before starting, then removes wires individually. If a wire changes or an operation fails, check the result for completed and unattempted removals. Layout undo does not restore routing.
 - **Peripheral positions** are saved with Ctrl+S alongside named views. Move previously temporary cards into place once and save. Shoal can restore them by unique node and device details even if PipeWire renumbers them. These hints cannot authorize connections. Indistinguishable cards are placed automatically. Sessions → Diagnostics lists skipped moves. **Saved** means all persistable changes are saved. Existing sessions open unchanged. Older builds with strict JSON readers cannot load the optional `placements` field once saved, so retain a compatible session copy for downgrades.
 
+## Graph visibility
+
+Click the session name in the footer, then **Settings → Graph visibility → Show video-only nodes**. Video-only nodes and their wires are hidden by default and excluded from Fit all. The setting saves immediately across sessions. It leaves audio capture visible, including the audio side of a video capture device. Showing video again restores saved positions. No PipeWire links change.
+
 ## Hardware without a serial number
 
 For PCI audio devices such as the NVIDIA AD104, choose **Add** with **Remember** enabled. Select **Stereo** for paired FL and FR ports. Drag an output to a playback input. HDMI monitor outputs carry a copy of audio sent to that card.

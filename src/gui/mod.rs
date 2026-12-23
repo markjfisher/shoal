@@ -9,8 +9,9 @@ mod qa;
 mod racks;
 mod sessions;
 use crate::feed::{Feed, Phase, View};
+use crate::graph::Graph;
 use eframe::egui::{self, Key};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 // Explicitly selectable even in compact inspector rows. The menu copies
 // the full value, including text that wraps outside the viewport.
@@ -58,9 +59,52 @@ pub fn run(path: PathBuf, name: Option<String>, attach: bool) -> Result<(), Stri
     .map_err(|e| e.to_string())
 }
 
+// Retain the complete snapshot so visibility can change even on an idle
+// graph. Only rebuild the display projection when PipeWire publishes a change.
+#[derive(Default)]
+struct CanvasFilter {
+    cached: Option<(Arc<Graph>, Arc<Graph>)>,
+}
+impl CanvasFilter {
+    fn view(&mut self, source: &View, show_video: bool) -> View {
+        let mut view = source.clone();
+        let Some(graph) = &source.graph else {
+            self.cached = None;
+            return view;
+        };
+        if show_video {
+            self.cached = None;
+            return view;
+        }
+        if let Some((prior, filtered)) = &self.cached
+            && Arc::ptr_eq(prior, graph)
+        {
+            view.graph = Some(filtered.clone());
+            return view;
+        }
+        let hidden: std::collections::HashSet<_> = graph
+            .cards
+            .iter()
+            .filter(|c| c.video_only())
+            .map(|c| c.node.key)
+            .collect();
+        let mut visible = graph.clone();
+        if !hidden.is_empty() {
+            let g = Arc::make_mut(&mut visible);
+            g.cards.retain(|c| !hidden.contains(&c.node.key));
+            g.wires
+                .retain(|w| !hidden.contains(&w.from.0) && !hidden.contains(&w.to.0));
+        }
+        self.cached = Some((graph.clone(), visible.clone()));
+        view.graph = Some(visible);
+        view
+    }
+}
+
 struct App {
     path: PathBuf,
     view: View,
+    filter: CanvasFilter,
     feed: Option<Feed>,
     nav: navigation::Navigation,
     library: sessions::Library,
@@ -91,6 +135,7 @@ impl App {
         Self {
             path,
             view,
+            filter: Default::default(),
             feed,
             nav,
             library,
@@ -120,6 +165,7 @@ impl eframe::App for App {
                 d.replay(&mut self.view);
             }
         }
+        let canvas_view = self.filter.view(&self.view, self.library.show_video());
         let veto = self.library.before_close(ui.ctx());
         self.nav
             .patch
@@ -128,21 +174,27 @@ impl eframe::App for App {
             self.nav.show_mixer(ui, &self.view);
             false
         } else {
-            let retry = canvas::draw(ui, &self.view, &self.path, &mut self.nav, &mut self.library);
+            let retry = canvas::draw(
+                ui,
+                &canvas_view,
+                &self.path,
+                &mut self.nav,
+                &mut self.library,
+            );
             self.nav.routes(ui.ctx(), &self.view);
             retry
         };
         if let Some(g) = self.view.graph.as_deref() {
             self.nav.patch.boundary_dialog(ui.ctx(), g);
         }
-        self.library.show(ui.ctx(), &mut self.nav, &self.view);
+        self.library.show(ui.ctx(), &mut self.nav, &canvas_view);
         self.nav.flush_volume(ui.ctx());
         self.nav
             .patch
             .finish_frame(ui.ctx(), &self.view, self.feed.as_ref().map(|f| &f.1));
         #[cfg(feature = "gui-qa")]
         if let Some(d) = &self.driver {
-            d.painted(ui, &self.view, &self.nav, &self.library);
+            d.painted(ui, &canvas_view, &self.nav, &self.library);
         }
         if matches!(self.view.phase, Phase::Disconnected(_))
             && self.nav.mixer.is_none()
