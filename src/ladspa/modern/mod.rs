@@ -1,0 +1,305 @@
+//! Only the disposable helper links these interfaces. Handles remain owned by
+//! control, including when the audio loop temporarily owns the render schedule.
+use super::*;
+use std::{
+    ffi::{CStr, CString, c_char, c_void},
+    os::{fd::AsFd, unix::net::UnixDatagram},
+};
+type Handle = *mut c_void;
+unsafe extern "C" {
+    fn fx_open(path: *const c_char, clap: bool, index: i32, frames: i32) -> Handle;
+    fn fx_drop(h: Handle);
+    fn fx_error() -> *const c_char;
+    fn fx_result() -> *const c_char;
+    fn fx_start(
+        h: Handle,
+        id: *const c_char,
+        state: *const c_char,
+        rate: f64,
+        frames: i32,
+        active: bool,
+    ) -> bool;
+    fn fx_capture(h: Handle) -> *const c_char;
+    fn fx_run(h: Handle, n: i32) -> bool;
+    fn fx_plane(h: Handle, side: i32, index: i32) -> *mut f32;
+    fn fx_set(h: Handle, index: i32, x: f32);
+    fn fx_get(h: Handle, index: i32) -> f64;
+    fn fx_editor(h: Handle, pid: i32, context: *const c_char, scale: f64) -> bool;
+    #[cfg(feature = "private-d5")]
+    fn fx_tick();
+    #[cfg(feature = "private-d5")]
+    fn fx_levels() -> *const c_char;
+}
+#[cfg(feature = "private-d5")]
+pub fn tick() {
+    unsafe { fx_tick() }
+}
+#[cfg(feature = "private-d5")]
+pub fn levels() -> Value {
+    // SAFETY: the main thread owns the registry and copies the result before the next call.
+    unsafe {
+        let p = fx_levels();
+        if p.is_null() {
+            return Value::Null;
+        }
+        serde_json::from_slice(CStr::from_ptr(p).to_bytes()).unwrap_or_default()
+    }
+}
+fn error() -> String {
+    unsafe { CStr::from_ptr(fx_error()).to_string_lossy().into_owned() }
+}
+pub fn path(p: &Path) -> bool {
+    matches!(
+        p.extension().and_then(|s| s.to_str()),
+        Some("clap" | "vst3")
+    )
+}
+struct HandleOwner(Handle);
+impl Drop for HandleOwner {
+    fn drop(&mut self) {
+        unsafe { fx_drop(self.0) }
+    }
+}
+fn walk(
+    p: &Path,
+    hash: &str,
+    mut visit: impl FnMut(Descriptor, HandleOwner) -> bool,
+) -> Result<()> {
+    if !path(p) || !p.is_absolute() || p.canonicalize().as_deref().ok() != Some(p) {
+        return Err("Invalid module path".into());
+    }
+    let clap = p.extension().unwrap() == "clap";
+    let binary = if clap {
+        if fingerprint(&mut std::fs::File::open(p).map_err(|e| e.to_string())?)? != hash {
+            return Err("Changed CLAP module".into());
+        }
+        p.to_owned()
+    } else {
+        if bundle_hash(p)? != hash {
+            return Err("Changed VST3 bundle".into());
+        }
+        p.join("Contents/x86_64-linux")
+            .join(format!("{}.so", p.file_stem().unwrap().to_string_lossy()))
+    };
+    let path = CString::new(binary.as_os_str().as_encoded_bytes()).unwrap();
+    let mut reason = "No compatible audio effects".to_owned();
+    let mut found = false;
+    for i in 0..128 {
+        // SAFETY: result strings remain valid until the next helper call on this thread.
+        unsafe {
+            let h = fx_open(path.as_ptr(), clap, i, MAX_FRAMES as _);
+            if h.is_null() {
+                let e = error();
+                if e.is_empty() {
+                    break;
+                }
+                reason = e;
+                continue;
+            }
+            let owner = HandleOwner(h);
+            let mut v: Value = serde_json::from_slice(CStr::from_ptr(fx_result()).to_bytes())
+                .map_err(|e| e.to_string())?;
+            v["sha256"] = json!(hash);
+            let d: Descriptor = serde_json::from_value(v).map_err(|e| e.to_string())?;
+            if let Err(e) = d.validate() {
+                reason = e;
+                continue;
+            }
+            found = true;
+            if visit(d, owner) {
+                break;
+            }
+        }
+    }
+    if found { Ok(()) } else { Err(reason) }
+}
+pub fn probe(p: &Path, hash: &str) -> Result<Vec<Descriptor>> {
+    let mut v = vec![];
+    walk(p, hash, |d, _| {
+        v.push(d);
+        v.len() >= 64
+    })?;
+    Ok(v)
+}
+pub struct Unit {
+    handle: HandleOwner,
+    ins: Vec<Option<usize>>,
+    outs: Vec<usize>,
+    keys: Vec<(i32, String)>,
+}
+impl Unit {
+    fn load(path: &Path, p: &Instance, active: bool) -> Result<Self> {
+        p.validate_controls()?;
+        let mut handle = None;
+        walk(path, &p.plugin.sha256, |d, h| {
+            if d == p.plugin {
+                handle = Some(h);
+                true
+            } else {
+                false
+            }
+        })?;
+        let offset = p.plugin.ports.iter().take_while(|b| b.audio).count();
+        let keys = (offset..p.plugin.ports.len())
+            .filter(|&i| p.plugin.editable(i))
+            .map(|i| ((i - offset) as i32, p.plugin.key(i)))
+            .collect();
+        let mut u = Self {
+            handle: handle.ok_or("Changed plugin signature")?,
+            ins: vec![],
+            outs: vec![],
+            keys,
+        };
+        u.set(p);
+        let s = CString::new(serde_json::to_vec(&p.state).unwrap()).unwrap();
+        let id = CString::new(format!("{}:{}", p.id, p.plugin.sha256)).unwrap();
+        if !unsafe {
+            fx_start(
+                u.handle.0,
+                id.as_ptr(),
+                s.as_ptr(),
+                RATE as _,
+                MAX_FRAMES as _,
+                active,
+            )
+        } {
+            return Err(error());
+        }
+        Ok(u)
+    }
+    pub fn new(path: &Path, p: &Instance, r: &dsp::Rack) -> Result<Self> {
+        let mut u = Self::load(path, p, true)?;
+        let index = |id| {
+            r.inputs
+                .iter()
+                .position(|i| i.port.id == id)
+                .ok_or_else(|| "Missing lane".to_owned())
+        };
+        for x in &p.inputs {
+            u.ins.push(x.map(index).transpose()?)
+        }
+        for &x in &p.outputs {
+            u.outs.push(index(x)?)
+        }
+        Ok(u)
+    }
+    pub fn set(&mut self, p: &Instance) {
+        for (i, key) in &self.keys {
+            unsafe { fx_set(self.handle.0, *i, p.controls[key]) }
+        }
+    }
+    pub fn process(
+        &mut self,
+        lanes: &mut [Vec<f32>],
+        n: usize,
+    ) -> std::result::Result<u64, &'static str> {
+        assert!((1..=MAX_FRAMES).contains(&n));
+        let h = self.handle.0;
+        // SAFETY: descriptor equality and validated lane counts establish the plane
+        // bounds. All channel storage was allocated before activation.
+        unsafe {
+            for (i, lane) in self.ins.iter().enumerate() {
+                let dst = std::slice::from_raw_parts_mut(fx_plane(h, 0, i as _), n);
+                if let Some(j) = lane {
+                    dst.copy_from_slice(&lanes[*j][..n])
+                } else {
+                    dst.fill(0.)
+                }
+            }
+            for i in 0..self.outs.len() {
+                std::slice::from_raw_parts_mut(fx_plane(h, 1, i as _), n).fill(0.)
+            }
+            let start = Instant::now();
+            if !fx_run(h, n as _) {
+                return Err("Plugin failed or requested a restart");
+            }
+            let ns = start.elapsed().as_nanos() as u64;
+            for (i, &j) in self.outs.iter().enumerate() {
+                let src = std::slice::from_raw_parts(fx_plane(h, 1, i as _), n);
+                if !src.iter().all(|x| x.is_finite()) {
+                    return Err("Invalid plugin audio");
+                }
+                lanes[j][..n].copy_from_slice(src)
+            }
+            Ok(ns)
+        }
+    }
+    pub fn readings(&self, p: &Instance) -> Result<Controls> {
+        let mut values = Controls::new();
+        let mut k = 0;
+        for (i, b) in p.plugin.ports.iter().enumerate() {
+            if !b.audio {
+                let v = unsafe { fx_get(self.handle.0, k) } as f32;
+                if !v.is_finite() {
+                    return Err("Invalid parameter".into());
+                }
+                let key = p.plugin.key(i);
+                if let Some(&want) = p.controls.get(&key)
+                    && (want - v).abs() > 1e-4 * want.abs().max(1.)
+                {
+                    return Err(format!(
+                        "{} refused {} · requested {want}, got {v}",
+                        p.plugin.name, b.name
+                    ));
+                }
+                values.insert(key, v);
+                k += 1;
+            }
+        }
+        Ok(values)
+    }
+    pub fn capture(&self) -> Result<State> {
+        unsafe {
+            let ptr = fx_capture(self.handle.0);
+            if ptr.is_null() {
+                return Err(error());
+            }
+            let mut state = serde_json::from_slice(CStr::from_ptr(ptr).to_bytes())
+                .map_err(|e| e.to_string())?;
+            seal_streams(&mut state);
+            Ok(state)
+        }
+    }
+}
+pub fn editor(path: &Path, hash: &str, label: &str, scale: &str) -> Result<()> {
+    let sock = UnixDatagram::from(
+        io::stdin()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| e.to_string())?,
+    );
+    let run = || -> Result<()> {
+        let mut buf = vec![0; 200000];
+        let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
+        let (p, pid): (Instance, Option<i32>) =
+            serde_json::from_slice(&buf[..n]).map_err(|e| e.to_string())?;
+        if p.plugin.label != label || p.plugin.sha256 != hash {
+            return Err("Plugin identity changed".into());
+        }
+        let u = if pid.is_none() {
+            Some(Unit::load(path, &p, false)?)
+        } else {
+            None
+        };
+        let scale = scale.parse::<f64>().unwrap_or(1.).clamp(0.5, 4.);
+        let msg = json!({"id":format!("{}:{}",p.id,hash),"scale":scale,"display":std::env::var("DISPLAY").unwrap_or_default(),"authority":std::env::var("XAUTHORITY").unwrap_or_default()});
+        let s = CString::new(msg.to_string()).unwrap();
+        if unsafe {
+            fx_editor(
+                u.as_ref().map_or(std::ptr::null_mut(), |u| u.handle.0),
+                pid.unwrap_or_default(),
+                s.as_ptr(),
+                scale,
+            )
+        } {
+            Ok(())
+        } else {
+            Err(error())
+        }
+    };
+    let result = run();
+    if let Err(e) = &result {
+        let _ = sock.send(format!("!{e}").as_bytes());
+    }
+    result
+}

@@ -204,7 +204,9 @@ impl Session {
                 .iter()
                 .flatten()
                 .flat_map(|c| &c.processors)
-                .any(|p| p.plugin.lv2.is_some() || !p.presets.is_empty() || !p.state.is_empty())
+                .any(|p| {
+                    p.plugin.metadata.is_some() || !p.presets.is_empty() || !p.state.is_empty()
+                })
         {
             return Err("LV2 and presets require schema 4".into());
         }
@@ -307,6 +309,8 @@ impl Session {
         racks::validate(self)?;
         let mut racks_seen = HashSet::new();
         let mut processors = HashSet::new();
+        // Leave room for the catalog and graph in the 4 MiB service frame.
+        let mut effect_bytes = 0;
         for chain in self.chains.iter().flatten() {
             let plan = &self
                 .racks
@@ -328,6 +332,12 @@ impl Session {
                 g.compile(plan, &chain.processors)?;
             }
             for i in &chain.processors {
+                if i.plugin.modern() {
+                    effect_bytes += serde_json::to_vec(i).map_err(|e| e.to_string())?.len();
+                    if effect_bytes > 1024 * 1024 {
+                        return Err("VST3 and CLAP session data exceeds 1 MiB".into());
+                    }
+                }
                 if !processors.insert(i.id)
                     || plan.id == i.id
                     || racks::ports(plan).any(|(_, p)| p.id == i.id)
@@ -439,3 +449,103 @@ pub fn dry_run(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "studio"))]
+#[test]
+fn portable_effect_states_and_presets_are_self_contained() {
+    use serde_json::json;
+    use shoal::plugins::*;
+    let mut doc = Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap();
+    let plan = &doc.racks.as_ref().unwrap()[0].plan;
+    let lane = plan.inputs[0].port.id;
+    let mut processors = vec![];
+    for (i, (format, streams)) in [
+        ("VST3", vec!["component", "controller"]),
+        ("CLAP", vec!["clap"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pins = ["in-0-0", "out-0-0"].map(|key| Pin {
+            key: key.into(),
+            kind: "audio".into(),
+            ..Default::default()
+        });
+        let ports = [true, false].map(|input| Port {
+            name: "Audio".into(),
+            input,
+            audio: true,
+            min: None,
+            max: None,
+            default: 0.,
+            toggle: false,
+            integer: false,
+            logarithmic: false,
+        });
+        let plugin = Descriptor {
+            format: format.into(),
+            label: "12345678123456781234567812345678".into(),
+            name: "Example".into(),
+            maker: "Test".into(),
+            uid: 0,
+            sha256: "0".repeat(64),
+            ports: ports.into(),
+            metadata: Some(Metadata {
+                pins: pins.into(),
+                stateful: true,
+                factory: Default::default(),
+                latency: None,
+                editor: Some(true),
+            }),
+        };
+        let mut state: State = streams
+            .into_iter()
+            .enumerate()
+            .map(|(j, key)| {
+                (
+                    key.into(),
+                    Property {
+                        kind: "bytes-v1".into(),
+                        value: json!(format!("00ff{j:02x}")),
+                    },
+                )
+            })
+            .collect();
+        seal_streams(&mut state);
+        let mut snapshot = Snapshot {
+            state: state.clone(),
+            controls: Default::default(),
+        };
+        let prop = snapshot.state.values_mut().next().unwrap();
+        prop.value = json!("01ff");
+        prop.kind = "bytes-v1".into();
+        seal_streams(&mut snapshot.state);
+        processors.push(Instance {
+            plugin,
+            inputs: vec![Some(lane)],
+            outputs: vec![lane],
+            id: shoal::dsp::Id(912 + i as u128),
+            state,
+            controls: Default::default(),
+            presets: [("Other".into(), snapshot)].into(),
+        });
+    }
+    doc.schema = 4;
+    doc.chains = Some(vec![Chain {
+        network: None,
+        rack: plan.id,
+        processors,
+    }]);
+    let portable = doc.encode().unwrap();
+    let mut imported = Session::decode(&portable).unwrap();
+    assert_eq!(imported, doc);
+    imported.chains.as_mut().unwrap()[0].processors[1]
+        .presets
+        .get_mut("Other")
+        .unwrap()
+        .state
+        .get_mut("clap")
+        .unwrap()
+        .value = json!("00ff");
+    assert!(imported.encode().is_err());
+}

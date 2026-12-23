@@ -1,0 +1,32 @@
+# 006 · Native Linux VST3 and CLAP effects
+
+23 December 2026 · R04–08, R10–13 · Review candidate. Desktop acceptance pending.
+
+[Owner guide](../productionizing/owner.md#vst3-and-clap-effects) · [Original design](../design/vst3-clap.md) · [Backlog](../roadmap.md)
+
+## What changed
+
+The rack browser discovers both formats in system, user and explicitly trusted folders. A disposable scanner checks native modules under the existing deadline and quarantine rules. A Linux VST3 bundle includes its resources in the fingerprint. The host matches the format, stable class or plugin ID, file fingerprint and complete signature. Restore the matching build and rescan if it disappears. Conflicts require removing the ambiguity. Two DPF CLAP files in the private sample, 3BandEQ and MVerb, actually advertised the same ID.
+
+Main and auxiliary channels have ordered keys. Sidechains are separate pins. The graph supports manual patching. The inspector uses stable parameter IDs and exposes the plugin's normalised VST3 or native CLAP range. The current qualification examples are mono and stereo at 48 kHz with blocks through 2,048 frames. The adapters accept the rack rate and block capacity at preparation and enumerate buses dynamically. Further layouts, instruments and event routing need additional work.
+
+**Open native editor…** uses the live instance in a running rack. A GUI relay passes messages over a local same-user channel and checks the worker PID. The worker matches processor ID and build. Its main loop owns X11, controller callbacks, timers and lifecycle. The render loop uses preallocated audio planes and parameter queues. Output parameters cross through atomic slots. No UI code runs in the coordinator or Shoal GUI. A stalled or faulty plugin can take its rack down, including faults in the native window. Supervision remains per rack. A stopped rack uses a disposable editor copy. LV2 retains its existing helper.
+
+## Choices reviewed before implementation
+
+- Inspected [Effekt 0.1.0](https://docs.rs/effekt/0.1.0/effekt/) and matching core, VST3 and CLAP sources. Both adapters allocate in process calls and advertise stereo layouts. The VST3 state path covers the component alone. Those constraints conflict with the callback and controller requirements.
+- [vst3 0.3.0](https://docs.rs/vst3/0.3.0/vst3/) provides COM bindings. [clack-host 0.2.0](https://docs.rs/clack-host/0.2.0/clack_host/) and matching extensions provide typed CLAP lifetimes and useful thread checks. All reviewed packages declare MIT OR Apache-2.0. They remain alternatives. Shoal uses one native host boundary for both formats to keep component, UI run loop and data-thread ownership together alongside the existing native worker. This trades Clack's static checks for explicit lifecycle and thread management.
+- The build uses the official [pinned MIT header subsets](../../vendor/README.md) directly. Both notices ship in the kit. Only the helper links the native host.
+
+## Persistence and limits
+
+Each instance carries explicit controls over a saved state base. Parameter edits reuse the running processor. Insertion and state replacements go through a disposable preparation and fresh restore. State notifications can carry a whole control bank with the opaque state, closing the editor for instance replacement. VST3 component and controller streams stay separate. Plugins without a state extension rely on their parameters.
+
+State is inline, versioned hex with a SHA-256 integrity check. This keeps session JSON, previous revisions, presets and reusable rack copies independent of any external blob cache. Existing LV2 wire keys remain compatible. Each stream is bounded to 64 KiB. Aggregate modern instance data including presets is limited to 1 MiB per session to leave IPC headroom. The editor also bounds its initial message to 200,000 bytes and state updates to 150,000 bytes. Large samplers, linked external files and general vendor preset conversion are outside this delivery.
+
+## Evidence and open boundaries
+
+- Private copies of ZamPlugins 4.5-1 ZamComp and ZamCompX2 and DPF 1.7-3 MVerb passed discovery, processing, changed audio, retained-instance and restore checks. The worker regression also rejects a changed hash and corrupted state. Use `SHOAL_EFFECT_FIXTURES` pointing to a private folder with these three modules to run `native::effect_handover`.
+- A private Xvfb display exercised the host and packaged editor relay. ZamComp's output LEDs changed with incoming audio. ZamComp and MVerb gestures returned parameter values. Their stopped editors opened and closed independently. The glBars view opened but its animation was not verified. No owner's desktop, hardware or service cutover was used.
+- The session codec test covers binary controller, component and CLAP streams and a different saved preset. No claim of compatibility with every vendor's non-parameter state, custom messaging or resource files. The desktop workflow, compositor behaviour and third-party program changes still need owner review.
+- The implementation uses the current default bus layout, bounded parameter banks and X11 child views. Dynamic I/O or processing restarts can require rack recovery. Vendor-specific display formatting, continuous preview for every gesture, vendor preset browsing and automatic compatibility migration between builds remain limited. Use generic controls if a view is unavailable.

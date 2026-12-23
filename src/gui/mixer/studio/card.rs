@@ -23,7 +23,7 @@ pub(super) fn units(t: &Instance, i: usize) -> (&str, f32, &str) {
     let unit = if d.label == "amp_mono" {
         "×"
     } else {
-        d.lv2
+        d.metadata
             .as_ref()
             .map_or("", |l| l.pins[i].unit.rsplit('#').next().unwrap_or(""))
     };
@@ -99,7 +99,7 @@ impl Panel {
             let mut changed = false;
             let mut commit = false;
             let choices = d
-                .lv2
+                .metadata
                 .as_ref()
                 .map_or(&[][..], |l| l.pins[i].choices.as_slice());
             ui.push_id((id, i), |ui| {
@@ -240,7 +240,7 @@ impl Panel {
         });
         for (factory, items) in [
             (false, Some(&t.presets)),
-            (true, t.plugin.lv2.as_ref().map(|l| &l.factory)),
+            (true, t.plugin.metadata.as_ref().map(|l| &l.factory)),
         ] {
             for (name, snap) in items.into_iter().flatten() {
                 let preview = (id, factory, name.clone());

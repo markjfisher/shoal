@@ -9,5 +9,6 @@
 | [003 · Virtual audio devices](003-virtual-audio-devices.md) | Owner accepted the handover of eight playback buses and three microphones to Shoal. |
 | [004 · Devices window and file selection](004-devices-window.md) | Floating inventory, selective import and shared desktop chooser. Owner confirmed the corrected import. |
 | [005 · Floating LV2 editors](005-native-editors.md) | Owner confirmed RNNoise mono LV2 editing in both directions and recall on reopening. |
+| [006 · VST3 and CLAP effects](006-vst3-clap.md) | Integrated studio kit ready for owner review. |
 
-Append one record per delivery in completion order. Use the next free number and a short name, for example `006-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.
+Append one record per delivery in completion order. Use the next free number and a short name, for example `007-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

@@ -314,6 +314,7 @@ impl Owner {
             "foreign_ns":s.foreign.load(Relaxed), "peak_render_ns":s.max_ns.load(Relaxed),
             "late":s.late.load(Relaxed), "invalid_inputs":status.invalid_inputs,
             "ramping":status.ramping, "meters":m,
+            "readings":modern::levels(),
             "queue_peak":status.queue_peak,"retired_peak":status.retired_peak
         }))
     }
@@ -446,6 +447,7 @@ struct Handles {
 impl Handles {
     fn tick(&mut self, ni: u32, no: u32) -> Result<()> {
         // SAFETY: only the main loop accesses this allocation.
+        modern::tick();
         let c = unsafe { &mut *self.control };
         if let Some(r) = c.channel.receive::<Request>()? {
             if r.job.plan.inputs.len() != ni as usize || r.job.plan.outputs.len() != no as usize {
@@ -759,4 +761,121 @@ fn idle_rack_applies_latest_edit_on_first_callback() {
     d5_complete(&mut audio, 0);
     assert_eq!(audio.active.sequence, 12);
     assert_eq!(owner.feedback().unwrap()["applied"], 12);
+}
+
+// Real-module smoke check in the disposable helper only. No discovery of the
+// user's library, service connection, output device or display is required.
+#[test]
+#[ignore = "set SHOAL_EFFECT_FIXTURES to a directory containing ZamComp.vst3, ZamCompX2.vst3 and MVerb.clap"]
+fn effect_handover() {
+    let dir = std::path::PathBuf::from(std::env::var_os("SHOAL_EFFECT_FIXTURES").unwrap());
+    for (file, width, control, x) in [
+        ("ZamComp.vst3", 1, "Makeup", 0.4),
+        ("ZamCompX2.vst3", 2, "Makeup", 0.4),
+        ("MVerb.clap", 2, "Mix", 0.),
+    ] {
+        let path = dir.join(file);
+        let hash = if path.is_dir() {
+            bundle_hash(&path).unwrap()
+        } else {
+            fingerprint(&mut std::fs::File::open(&path).unwrap()).unwrap()
+        };
+        assert!(modern::probe(&path, &"0".repeat(64)).is_err());
+        let d = modern::probe(&path, &hash).unwrap().remove(0);
+        assert_eq!(d.audio(false).count(), width);
+        assert_eq!(d.metadata.as_ref().unwrap().editor, Some(true));
+        let key = d.key(d.ports.iter().position(|b| b.name == control).unwrap());
+        let racks: Value =
+            serde_json::from_str(include_str!("../../tests/m3/sessions/studio.json")).unwrap();
+        let plan: dsp::Rack = serde_json::from_value(
+            racks["racks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["plan"]["inputs"].as_array().unwrap().len() == width)
+                .unwrap()["plan"]
+                .clone(),
+        )
+        .unwrap();
+        let lanes: Vec<_> = plan.inputs.iter().map(|i| i.port.id).collect();
+        let mut p = Instance {
+            id: dsp::Id(55),
+            state: State::new(),
+            presets: Default::default(),
+            inputs: (0..d.audio(true).count())
+                .map(|i| lanes.get(i).copied())
+                .collect(),
+            outputs: lanes,
+            controls: Instance::defaults(&d),
+            plugin: d,
+        };
+        let Unit::Modern(first) = Unit::new(&path, &p, &plan).unwrap() else {
+            panic!()
+        };
+        p.state = first.capture().unwrap();
+        assert!(!p.state.is_empty());
+        p.presets.insert(
+            "Original".into(),
+            Snapshot {
+                state: p.state.clone(),
+                controls: p.controls.clone(),
+            },
+        );
+        let portable = serde_json::to_vec(&p).unwrap();
+        let mut copy: Instance = serde_json::from_slice(&portable).unwrap();
+        copy.validate_controls().unwrap();
+        assert_eq!(p, copy);
+        copy.state.values_mut().next().unwrap().value = json!("0001");
+        assert!(copy.validate_controls().is_err());
+        let request = |sequence, p: Instance| Request {
+            idle: false,
+            sequence,
+            inputs: 0,
+            outputs: 0,
+            job: Job {
+                generation: 1,
+                network: None,
+                rate: RATE,
+                restart: vec![],
+                plan: plan.clone(),
+                paths: vec![path.clone()],
+                processors: vec![p],
+                samples: None,
+            },
+        };
+        let (mut owner, mut audio) = Owner::prepare(request(1, p.clone())).unwrap();
+        // SAFETY: Block contains only arrays of f32.
+        let mut b = unsafe { Box::<Block>::new_zeroed().assume_init() };
+        for (i, lane) in b.inputs[..width].iter_mut().enumerate() {
+            for (j, s) in lane.iter_mut().enumerate() {
+                *s = (0.08 * j as f32).sin() * 0.05 * (i + 1) as f32;
+            }
+        }
+        let cycle = Cycle {
+            driver: 1,
+            duration: 512,
+            ..Default::default()
+        };
+        let mut render = |audio: &mut Audio| {
+            let audit = stats_alloc::Region::new(ALLOC);
+            assert_eq!(d5_render(audio, &mut b, &cycle, 0, 0), 0);
+            d5_complete(audio, 0);
+            assert_eq!(audit.change(), stats_alloc::Stats::default());
+            audio.lanes[0][..512].iter().map(|x| x.abs()).sum::<f32>()
+        };
+        let before = render(&mut audio);
+        assert!(before > 0.);
+        owner.feedback().unwrap();
+        p.set(&key, x).unwrap();
+        owner.change(request(2, p.clone())).unwrap();
+        let swap = owner.next.take().unwrap();
+        assert!(swap.prepared.is_empty());
+        assert_eq!(swap.moves, vec![Some(0)]);
+        owner.next.publish(*swap);
+        let after = render(&mut audio);
+        assert!((before - after).abs() > 0.01, "{file} {before} {after}");
+        assert_eq!(owner.feedback().unwrap()["applied"], 2);
+        assert_ne!(p.controls, p.presets["Original"].controls);
+        assert_eq!(p.state, p.presets["Original"].state);
+    }
 }

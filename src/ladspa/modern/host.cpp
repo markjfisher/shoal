@@ -1,0 +1,663 @@
+// C ABI used only by the disposable host. The main loop owns lifetimes, UI
+// and state. Only process() and the input staging buffer run on the data loop.
+#include <X11/Xlib.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <clap/entry.h>
+#include <clap/ext/audio-ports.h>
+#include <clap/ext/gui.h>
+#include <clap/ext/latency.h>
+#include <clap/ext/note-ports.h>
+#include <clap/ext/params.h>
+#include <clap/ext/state.h>
+#include <clap/ext/thread-check.h>
+#include <clap/ext/timer-support.h>
+#include <clap/factory/plugin-factory.h>
+#include <cmath>
+#include <cstring>
+#include <dlfcn.h>
+#include <json-c/json.h>
+#include <map>
+#include <memory>
+#include <pluginterfaces/base/ibstream.h>
+#include <pluginterfaces/gui/iplugview.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <pluginterfaces/vst/ivsthostapplication.h>
+#include <pluginterfaces/vst/ivstmessage.h>
+#include <pluginterfaces/vst/ivstparameterchanges.h>
+#include <poll.h>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+#undef None
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using namespace std;
+using namespace std::chrono;
+using Json = json_object *;
+static Json field(Json o, const char *k) {
+  return json_object_object_get(o, k);
+}
+static void put(Json o, const char *k, Json v) {
+  json_object_object_add(o, k, v);
+}
+static void str(Json o, const char *k, const string &v) {
+  put(o, k, json_object_new_string(v.c_str()));
+}
+static void flag(Json o, const char *k, bool v) {
+  put(o, k, json_object_new_boolean(v));
+}
+static void check(bool v, const char *why) {
+  if (!v)
+    throw runtime_error(why);
+}
+static string hex(const void *data, size_t n) {
+  string s;
+  for (auto p = (const unsigned char *)data; n--; p++) {
+    static constexpr char digits[] = "0123456789abcdef";
+    s += digits[*p >> 4];
+    s += digits[*p & 15];
+  }
+  return s;
+}
+static constexpr int limit = 65536;
+struct Blob {
+  vector<char> data;
+  int pos = 0;
+  bool overflow = false;
+  int read(void *p, int n) {
+    if (n < 0)
+      return -1;
+    n = min(n, max(0, int(data.size()) - pos));
+    if (n)
+      memcpy(p, data.data() + pos, n);
+    pos += n;
+    return n;
+  }
+  int write(const void *p, int n) {
+    if (n < 0 || n > limit - pos) {
+      overflow = true;
+      return -1;
+    }
+    if (pos + n > int(data.size()))
+      data.resize(pos + n);
+    if (n)
+      memcpy(data.data() + pos, p, n);
+    pos += n;
+    return n;
+  }
+  bool load(Json o, const char *key) {
+    auto v = field(field(o, key), "value");
+    if (!v)
+      return false;
+    string s = json_object_get_string(v);
+    check(s.size() <= 2 * limit && s.size() % 2 == 0, "Invalid state size");
+    for (size_t i = 0; i < s.size(); i += 2)
+      data.push_back(char(stoul(s.substr(i, 2), nullptr, 16)));
+    return true;
+  }
+  void save(Json o, const char *key) {
+    check(!overflow, "Plugin state exceeds 64 KiB per stream");
+    auto v = json_object_new_object();
+    str(v, "kind", "bytes-v1");
+    str(v, "value", hex(data.data(), data.size()));
+    put(o, key, v);
+  }
+};
+struct Bus {
+  uint32 id;
+  int channels;
+  string name;
+  bool side;
+};
+struct Param {
+  uint32 id;
+  string name, unit;
+  double lo, hi, def;
+  bool ro, integer;
+  void *cookie = nullptr;
+  int steps = 0;
+};
+struct Module {
+  void *lib = nullptr;
+  const clap_plugin_entry_t *entry = nullptr;
+  const clap_plugin_factory_t *factory = nullptr;
+  IPluginFactory *vst = nullptr;
+  bool (*exitModule)() = nullptr;
+  ~Module() {
+    if (vst)
+      vst->release();
+    if (exitModule)
+      exitModule();
+    if (entry)
+      entry->deinit();
+    if (lib)
+      dlclose(lib);
+  }
+  void open(const string &path, bool clap) {
+    lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib)
+      throw runtime_error(dlerror());
+    if (clap) {
+      auto e = (const clap_plugin_entry_t *)dlsym(lib, "clap_entry");
+      check(e && clap_version_is_compatible(e->clap_version) &&
+                e->init(path.c_str()),
+            "CLAP entry failed");
+      entry = e;
+      factory = (const clap_plugin_factory_t *)entry->get_factory(
+          CLAP_PLUGIN_FACTORY_ID);
+      check(factory, "Missing CLAP factory");
+    } else {
+      auto init = (bool (*)(void *))dlsym(lib, "ModuleEntry");
+      check(!init || init(lib), "VST3 entry failed");
+      exitModule = (bool (*)())dlsym(lib, "ModuleExit");
+      auto f = (IPluginFactory * (*)()) dlsym(lib, "GetPluginFactory");
+      check(f && (vst = f()), "Missing VST3 factory");
+    }
+  }
+};
+static map<string, weak_ptr<Module>> modules;
+struct Host;
+// Main-loop registry only. Never traverse this list on the audio thread.
+static vector<Host *> hosts;
+static_assert(atomic<double>::is_always_lock_free);
+struct Host {
+  shared_ptr<Module> module;
+  string name, maker, label, identity;
+  vector<Bus> buses[2];
+  vector<Param> params;
+  vector<float *> planes[2];
+  vector<vector<float>> buffers[2];
+  vector<double> pending, previous;
+  unique_ptr<atomic<double>[]> feedback;
+  atomic<bool> dirty{false}, invalid{false};
+  bool editor = false, stateful = false, active = false;
+  int latency = -1;
+  bool disconnected = false;
+  int client = -1;
+  Display *display = nullptr;
+  Window window = 0;
+  Atom wmDelete = 0;
+  int offset() const { return planes[0].size() + planes[1].size(); }
+  virtual ~Host() {
+    erase(hosts, this);
+    if (client >= 0)
+      close(client);
+    if (display)
+      XCloseDisplay(display);
+  }
+  virtual void restore(Json) = 0;
+  virtual void save(Json) = 0;
+  virtual double current(int i) = 0;
+  void notifyState() {
+    // A program change can alter controls without individual edit gestures.
+    // Send the current bank alongside the opaque streams in one transaction.
+    auto msg = json_object_new_object(), values = json_object_new_object(),
+         state = json_object_new_object();
+    put(msg, "controls", values);
+    put(msg, "state", state);
+    try {
+      save(state);
+      for (size_t i = 0; i < params.size(); i++)
+        if (!params[i].ro) {
+          double x = current(i);
+          check(isfinite(x), "Cannot read plugin parameter");
+          put(values, ("param-" + to_string(params[i].id)).c_str(),
+              json_object_new_double(x));
+        }
+      auto text = string("@") +
+                  json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN);
+      check(text.size() < 150000 &&
+                send(client, text.data(), text.size(),
+                     MSG_NOSIGNAL | MSG_DONTWAIT) == ssize_t(text.size()),
+            "Cannot transfer plugin state");
+    } catch (...) {
+      json_object_put(msg);
+      throw;
+    }
+    json_object_put(msg);
+  }
+  virtual void activate(double, int) = 0;
+  virtual bool process(int) = 0;
+  virtual void open(double) = 0;
+  virtual void shut() = 0;
+  virtual void update(int, double) = 0;
+  virtual void idle() = 0;
+  void setup(int frames) {
+    for (int i = 0; i < 2; i++) {
+      int n = 0;
+      for (auto &b : buses[i]) {
+        check(b.channels > 0 && b.channels <= 64, "Unsupported bus width");
+        n += b.channels;
+      }
+      check(n > 0 && n <= 64,
+            "Requires audio inputs and outputs within rack capacity");
+      buffers[i].resize(n);
+      for (auto &v : buffers[i]) {
+        v.resize(frames);
+        planes[i].push_back(v.data());
+      }
+    }
+    check(params.size() <= 1024, "Too many parameters");
+    feedback = make_unique<atomic<double>[]>(params.size());
+    for (size_t i = 0; i < params.size(); i++) {
+      pending.push_back(params[i].def);
+      previous.push_back(NAN);
+      feedback[i] = params[i].def;
+    }
+    hosts.push_back(this);
+  }
+  void describe(Json d) {
+    str(d, "name", name);
+    str(d, "maker", maker);
+    str(d, "label", label);
+    str(d, "format", module->vst ? "VST3" : "CLAP");
+    put(d, "uid", json_object_new_int(0));
+    auto ports = json_object_new_array(), pins = json_object_new_array(),
+         meta = json_object_new_object();
+    put(d, "ports", ports);
+    put(d, "lv2", meta);
+    put(meta, "pins", pins);
+    put(meta, "factory", json_object_new_object());
+    flag(meta, "stateful", stateful);
+    flag(meta, "editor", editor);
+    if (latency >= 0)
+      put(meta, "latency", json_object_new_int64(latency));
+    auto add = [&](string key, string title, bool audio, bool input,
+                   string group, string unit) {
+      auto p = json_object_new_object(), pin = json_object_new_object();
+      json_object_array_add(ports, p);
+      json_object_array_add(pins, pin);
+      str(pin, "key", key);
+      str(pin, "kind", audio ? "audio" : "control");
+      str(pin, "group", group);
+      str(pin, "unit", unit);
+      str(p, "name", title);
+      flag(p, "audio", audio);
+      flag(p, "input", input);
+      flag(p, "toggle", false);
+      flag(p, "integer", false);
+      put(p, "default", json_object_new_double(0));
+      flag(p, "logarithmic", false);
+      return p;
+    };
+    for (int i = 0; i < 2; i++)
+      for (auto &b : buses[i])
+        for (int c = 0; c < b.channels; c++) {
+          string suffix = b.channels == 2   ? (c ? " R" : " L")
+                          : b.channels == 1 ? ""
+                                            : " " + to_string(c + 1);
+          add((i ? "out-" : "in-") + to_string(b.id) + "-" + to_string(c),
+              b.name + suffix, true, !i, b.side ? "sidechain" : "main", "");
+        }
+    for (auto &p : params) {
+      auto j =
+          add("param-" + to_string(p.id), p.name, false, !p.ro, "", p.unit);
+      put(j, "min", json_object_new_double(p.lo));
+      put(j, "max", json_object_new_double(p.hi));
+      put(j, "default", json_object_new_double(p.def));
+      flag(j, "integer", p.integer);
+      flag(j, "toggle", p.integer && p.lo == 0 && p.hi == 1);
+    }
+  }
+  void emit(int i, double v) {
+    if (client < 0 || params[i].ro || !isfinite(v))
+      return;
+    char msg[96];
+    int n = snprintf(msg, sizeof msg, "[%d,%.17g]", offset() + i, v);
+    if (send(client, msg, n, MSG_NOSIGNAL | MSG_DONTWAIT) != n)
+      disconnected = true;
+  }
+  void resize(int w, int h) {
+    if (display && window && w > 0 && h > 0 && w <= 8192 && h <= 8192)
+      XResizeWindow(display, window, w, h);
+  }
+  void attach(int fd, double scale) {
+    check(editor && !display, "Editor unavailable or already open");
+    display = XOpenDisplay(nullptr);
+    check(display, "No X11 display. Check XWayland");
+    window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 480,
+                                 280, 0, 0, 0);
+    XStoreName(display, window, ("Shoal - " + name).c_str());
+    wmDelete = XInternAtom(display, "WM_DELETE_WINDOW", False);
+    XSetWMProtocols(display, window, &wmDelete, 1);
+    XSelectInput(display, window, StructureNotifyMask);
+    XSync(display, False);
+    open(scale);
+    // Initial controller synchronisation can announce an entire program.
+    // Drain it before accepting GUI edits so opening a view never saves it.
+    idle();
+    dirty = false;
+    XMapRaised(display, window);
+    XFlush(display);
+    disconnected = false;
+    client = fd;
+  }
+  void detach() {
+    if (display) {
+      shut();
+      XDestroyWindow(display, window);
+      XCloseDisplay(display);
+      display = nullptr;
+      window = 0;
+    }
+    if (client >= 0) {
+      close(client);
+      client = -1;
+    }
+  }
+  void tick();
+};
+#include "vst.hpp"
+
+#include "clap.hpp"
+using Object = unique_ptr<json_object, decltype(&json_object_put)>;
+static Object object(Json j) { return Object(j, json_object_put); }
+static string encode(Json j) {
+  return json_object_to_json_string_ext(j, JSON_C_TO_STRING_PLAIN);
+}
+static thread_local string result, error;
+extern "C" const char *fx_error() { return error.c_str(); }
+extern "C" const char *fx_result() { return result.c_str(); }
+extern "C" Host *fx_open(const char *path, bool clap, int index, int frames) {
+  try {
+    auto &m = modules[path];
+    auto mod = m.lock();
+    if (!mod) {
+      mod = make_shared<Module>();
+      mod->open(path, clap);
+      m = mod;
+    }
+    unique_ptr<Host> h;
+    result.clear();
+    error.clear();
+    if (clap) {
+      auto f = mod->factory;
+      if (uint32(index) >= f->get_plugin_count(f))
+        return nullptr;
+      auto x = make_unique<ClapHost>();
+      x->module = mod;
+      x->init(f->get_plugin_descriptor(f, index));
+      h = move(x);
+    } else {
+      if (index >= mod->vst->countClasses())
+        return nullptr;
+      PClassInfo info{};
+      check(mod->vst->getClassInfo(index, &info) == kResultOk,
+            "Failed to read class");
+      check(!strcmp(info.category, kVstAudioEffectClass),
+            "Not a VST3 audio effect");
+      auto x = make_unique<VstHost>();
+      x->module = mod;
+      x->init(info);
+      h = move(x);
+    }
+    h->setup(frames);
+    auto d = object(json_object_new_object());
+    h->describe(d.get());
+    result = encode(d.get());
+    return h.release();
+  } catch (exception &e) {
+    error = e.what();
+    return nullptr;
+  }
+}
+extern "C" void fx_drop(Host *h) { delete h; }
+extern "C" bool fx_start(Host *h, const char *identity, const char *state,
+                         double rate, int frames, bool active) {
+  try {
+    h->identity = identity;
+    auto s = object(json_tokener_parse(state));
+    check(bool(s), "Bad state");
+    h->restore(s.get());
+    for (size_t i = 0; i < h->params.size(); i++)
+      if (!h->params[i].ro)
+        h->update(i, h->pending[i]);
+    if (active || h->module->vst)
+      h->activate(rate, frames);
+    if (!active && h->module->vst) {
+      // Split controllers may receive sample rate and buffer size only as
+      // output parameters. Prime the private stopped-editor copy with silence.
+      check(h->process(frames), "Cannot initialise stopped VST3 controller");
+    }
+    h->dirty = false;
+    return true;
+  } catch (exception &e) {
+    error = e.what();
+    return false;
+  }
+}
+extern "C" const char *fx_capture(Host *h) {
+  try {
+    auto s = object(json_object_new_object());
+    h->save(s.get());
+    result = encode(s.get());
+    return result.c_str();
+  } catch (exception &e) {
+    error = e.what();
+    return nullptr;
+  }
+}
+extern "C" void fx_set(Host *h, int i, float x) { h->pending[i] = x; }
+extern "C" float *fx_plane(Host *h, int side, int i) {
+  return h->buffers[side][i].data();
+}
+extern "C" bool fx_run(Host *h, int frames) {
+  try {
+    return !h->invalid && h->process(frames);
+  } catch (...) {
+    return false;
+  }
+}
+extern "C" double fx_get(Host *h, int i) {
+  return i < 0             ? h->latency
+         : h->params[i].ro ? h->feedback[i].load()
+                           : h->current(i);
+}
+static void message(int fd, const string &s) {
+  send(fd, s.data(), s.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+void Host::tick() {
+  idle();
+  if (client < 0)
+    return;
+  bool done = disconnected;
+  for (int j = 0; j < 64; j++) {
+    char buf[256];
+    int n = recv(client, buf, sizeof(buf) - 1, MSG_DONTWAIT);
+    if (n < 0 && errno == EAGAIN)
+      break;
+    if (n <= 0) {
+      done = true;
+      break;
+    }
+    buf[n] = 0;
+    if (!strcmp(buf, "close")) {
+      done = true;
+      break;
+    }
+    auto msg = object(json_tokener_parse(buf));
+    check(msg && json_object_is_type(msg.get(), json_type_array) &&
+              json_object_array_length(msg.get()) == 2,
+          "Invalid editor message");
+    int i =
+        json_object_get_int(json_object_array_get_idx(msg.get(), 0)) - offset();
+    double x = json_object_get_double(json_object_array_get_idx(msg.get(), 1));
+    check(i >= 0 && i < int(params.size()) && !params[i].ro && isfinite(x) &&
+              x >= float(params[i].lo) && x <= float(params[i].hi),
+          "Invalid editor control");
+    update(i, x);
+  }
+  for (int j = 0; j < 128 && XPending(display); j++) {
+    XEvent e;
+    XNextEvent(display, &e);
+    if (e.type == ClientMessage && Atom(e.xclient.data.l[0]) == wmDelete)
+      done = true;
+  }
+  if (dirty.exchange(false)) {
+    notifyState();
+  }
+  if (done) {
+    message(client, "closed");
+    detach();
+  } else
+    message(client, "ready");
+}
+static int endpoint(pid_t pid, bool server) {
+  int fd = socket(
+      AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | (server ? SOCK_NONBLOCK : 0), 0);
+  if (fd < 0)
+    return -1;
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  snprintf(addr.sun_path + 1, sizeof(addr.sun_path) - 1, "shoal.fx.%d", pid);
+  if (server ? (bind(fd, (sockaddr *)&addr, sizeof(addr)) || listen(fd, 2))
+             : connect(fd, (sockaddr *)&addr, sizeof(addr))) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+static bool peer(int fd, pid_t pid) {
+  ucred u{};
+  socklen_t n = sizeof u;
+  return !getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &u, &n) &&
+         u.uid == geteuid() && (!pid || pid == u.pid);
+}
+static void acceptEditor(int fd) {
+  char buf[4096];
+  int n = recv(fd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
+  check(n > 0 && peer(fd, 0), "Invalid editor request");
+  buf[n] = 0;
+  auto o = object(json_tokener_parse(buf));
+  auto get = [&](const char *k) {
+    auto p = json_object_get_string(field(o.get(), k));
+    check(p, "Missing editor context");
+    return string(p);
+  };
+  auto id = get("id"), disp = get("display"), auth = get("authority");
+  check(disp.size() > 1 && disp[0] == ':' &&
+            disp.find_first_not_of("0123456789.", 1) == string::npos,
+        "Requires local XWayland");
+  Host *target = nullptr;
+  for (auto h : hosts)
+    if (h->identity == id) {
+      check(!target, "Rack changing. Reopen editor");
+      target = h;
+    }
+  check(target && !target->display, "Processor unavailable or already open");
+  setenv("DISPLAY", disp.c_str(), 1);
+  if (!auth.empty())
+    setenv("XAUTHORITY", auth.c_str(), 1);
+  try {
+    target->attach(fd, json_object_get_double(field(o.get(), "scale")));
+  } catch (...) {
+    target->detach();
+    throw;
+  }
+}
+extern "C" void fx_tick() {
+  if (hosts.empty())
+    return;
+  static int listener = endpoint(getpid(), true);
+  static int handshake = -1;
+  static steady_clock::time_point deadline;
+  if (listener >= 0) {
+    if (handshake < 0) {
+      handshake =
+          accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+      deadline = steady_clock::now() + seconds(1);
+    }
+    pollfd waiting{handshake, POLLIN, 0};
+    int fd = -1;
+    if (handshake >= 0 &&
+        (poll(&waiting, 1, 0) > 0 || steady_clock::now() > deadline)) {
+      fd = handshake;
+      handshake = -1;
+    }
+    if (fd >= 0) {
+      try {
+        acceptEditor(fd);
+      } catch (exception &e) {
+        message(fd, string("!") + e.what());
+        close(fd);
+      }
+    }
+  }
+  for (auto h : hosts)
+    try {
+      h->tick();
+    } catch (exception &e) {
+      message(h->client, string("!") + e.what());
+      h->detach();
+    }
+}
+// GUI helper forwards bounded datagrams. It never loads the live plugin.
+extern "C" bool fx_editor(Host *h, int pid, const char *handshake,
+                          double scale) {
+  try {
+    if (h) {
+      h->attach(0, scale);
+      while (h->client >= 0) {
+        h->tick();
+        this_thread::sleep_for(milliseconds(15));
+      }
+      return true;
+    }
+    int fd = endpoint(pid, false);
+    check(fd >= 0 && peer(fd, pid), "Rack worker changed. Reopen editor");
+    message(fd, handshake);
+    vector<char> b(160000);
+    for (;;) {
+      pollfd f[] = {{0, POLLIN, 0}, {fd, POLLIN, 0}};
+      check(poll(f, 2, 5000) > 0, "Editor timed out");
+      for (int i = 0; i < 2; i++)
+        if (f[i].revents) {
+          int n = recv(f[i].fd, b.data(), b.size(), 0);
+          check(n > 0, "Rack editor closed unexpectedly");
+          string s(b.data(), n);
+          if (i && s == "closed")
+            return true;
+          check(send(f[1 - i].fd, s.data(), n, MSG_NOSIGNAL) == n,
+                "Editor disconnected");
+          if (i && s.starts_with("!"))
+            return true;
+        }
+    }
+  } catch (exception &e) {
+    error = e.what();
+    return false;
+  }
+}
+
+// Called after retirement on the control thread. Only the render thread writes
+// the output slots, and no plugin method is invoked here.
+extern "C" const char *fx_levels() {
+  if (hosts.empty())
+    return nullptr;
+  auto root = object(json_object_new_object());
+  int remaining = 256;
+  for (auto h : hosts) {
+    auto key = h->identity.substr(0, h->identity.find(':'));
+    auto row = json_object_new_object();
+    if (h->latency >= 0)
+      put(row, "latency_frames", json_object_new_int(h->latency));
+    for (size_t i = 0; i < h->params.size() && remaining > 0; i++)
+      if (h->params[i].ro) {
+        double x = h->feedback[i].load();
+        if (isfinite(x)) {
+          put(row, ("param-" + to_string(h->params[i].id)).c_str(),
+              json_object_new_double(x));
+          remaining--;
+        }
+      }
+    put(root.get(), key.c_str(), row);
+  }
+  result = encode(root.get());
+  return result.c_str();
+}

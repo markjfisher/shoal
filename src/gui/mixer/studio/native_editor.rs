@@ -1,5 +1,4 @@
-//! One floating editor owned by the open rack. Only validated scalar changes
-//! enter the same revision-checked transaction path as the generic inspector.
+//! One floating editor owned by the open rack. Edits use revision-checked studio transactions.
 use super::*;
 use shoal::plugins::{Descriptor, RN};
 use std::{
@@ -17,6 +16,9 @@ pub(super) struct Windows {
 
 struct Editor {
     child: Child,
+    worker: Option<u32>,
+    snapshot: Option<shoal::plugins::Snapshot>,
+    buffer: Vec<u8>,
     socket: UnixDatagram,
     id: KeyId,
     plugin: Descriptor,
@@ -112,6 +114,11 @@ impl Panel {
                 {
                     ui.colored_label(GOLD, "Rack stopped · saved changes apply on restart");
                 }
+                if e.worker.is_some() {
+                    ui.small("Live rack instance");
+                } else if e.plugin.modern() {
+                    ui.small("Stopped rack · no live audio");
+                }
                 if e.plugin.label == RN {
                     ui.small(
                         "Editor statistics use a private copy. See Shoal meters for live audio.",
@@ -124,7 +131,7 @@ impl Panel {
             }
             match result {
                 Ok(true) => {
-                    if e.waiting.is_some() || !e.queued.is_empty() {
+                    if e.snapshot.is_some() || e.waiting.is_some() || !e.queued.is_empty() {
                         *back = false;
                     }
                 }
@@ -155,9 +162,19 @@ impl Editor {
         let path = catalog.resolve(&t.plugin)?;
         let (socket, remote) = UnixDatagram::pair().map_err(|e| e.to_string())?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
-        socket
-            .send(&serde_json::to_vec(&t.controls).unwrap())
-            .map_err(|e| e.to_string())?;
+        let worker = worker(s, t);
+        let initial = if t.plugin.modern() {
+            let mut copy = t.clone();
+            copy.presets.clear();
+            serde_json::to_vec(&(copy, worker))
+        } else {
+            serde_json::to_vec(&t.controls)
+        }
+        .map_err(|e| e.to_string())?;
+        if initial.len() > 200000 {
+            return Err("Editor snapshot too large. Generic controls remain available".into());
+        }
+        socket.send(&initial).map_err(|e| e.to_string())?;
         let helper = std::env::current_exe()
             .map_err(|e| e.to_string())?
             .with_file_name("shoal-ladspa");
@@ -179,6 +196,9 @@ impl Editor {
             .collect();
         Ok(Self {
             child,
+            worker,
+            snapshot: None,
+            buffer: vec![0; if t.plugin.modern() { 160000 } else { 1024 }],
             socket,
             id: t.id,
             plugin: t.plugin.clone(),
@@ -223,9 +243,12 @@ impl Editor {
             .ok_or("Processor changed")?;
         if !self.exited {
             let exit = self.child.try_wait().map_err(|e| e.to_string())?;
-            let mut buf = [0; 1024];
+            if self.worker != worker(s, t) {
+                return Err("Rack worker changed. Reopen editor".into());
+            }
+            let buf = &mut self.buffer;
             for _ in 0..256 {
-                let n = match self.socket.recv(&mut buf) {
+                let n = match self.socket.recv(buf) {
                     Ok(n) => n,
                     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                     Err(e) => return Err(e.to_string()),
@@ -238,6 +261,21 @@ impl Editor {
                 }
                 if let Some(text) = msg.strip_prefix(b"!") {
                     return Err(String::from_utf8_lossy(text).into_owned());
+                }
+                if t.plugin.modern() && (msg == b"closed" || msg.starts_with(b"@")) {
+                    if let Some(bytes) = msg.strip_prefix(b"@") {
+                        let mut snapshot: shoal::plugins::Snapshot =
+                            serde_json::from_slice(bytes).map_err(|_| "Invalid plugin state")?;
+                        shoal::plugins::seal_streams(&mut snapshot.state);
+                        t.plugin
+                            .check_snapshot(&snapshot.controls, &snapshot.state)?;
+                        self.queued.clear();
+                        if snapshot.state != t.state || snapshot.controls != t.controls {
+                            self.snapshot = Some(snapshot);
+                            self.last_change = Instant::now();
+                        }
+                    }
+                    continue;
                 }
                 let (i, x) = control(&self.plugin, msg)?;
                 if !self.ready {
@@ -282,6 +320,7 @@ impl Editor {
                     self.seen.remove(j);
                 }
                 self.queued.clear();
+                self.snapshot = None;
                 let reason = p
                     .status
                     .lines
@@ -299,7 +338,10 @@ impl Editor {
         if self.ready && !self.exited {
             let readings = &shown["readings"][self.id.to_string()];
             for (i, port) in self.plugin.ports.iter().enumerate() {
-                if port.audio || self.plugin.lv2.as_ref().unwrap().pins[i].kind == "sequence" {
+                if (self.plugin.modern() && !port.input)
+                    || port.audio
+                    || self.plugin.metadata.as_ref().unwrap().pins[i].kind == "sequence"
+                {
                     continue;
                 }
                 let key = self.plugin.key(i);
@@ -329,6 +371,26 @@ impl Editor {
             && p.managed.as_ref().is_some_and(|a| a.action.is_none())
             && (self.exited || self.last_change.elapsed() >= Duration::from_millis(120))
         {
+            if let Some(shoal::plugins::Snapshot {
+                state,
+                mut controls,
+            }) = self.snapshot.take()
+            {
+                for (&i, &x) in &self.queued {
+                    controls.insert(t.plugin.key(i), x);
+                }
+                send(
+                    p,
+                    Edit::PluginState {
+                        rack,
+                        id: t.id,
+                        state,
+                        controls,
+                    },
+                );
+                // A state replacement changes the underlying instance.
+                return Ok(false);
+            }
             while let Some((i, value)) = self.queued.pop_first() {
                 let key = self.plugin.key(i);
                 if t.controls[&key] == value {
@@ -348,8 +410,25 @@ impl Editor {
                 break;
             }
         }
-        Ok(!self.exited || self.waiting.is_some() || !self.queued.is_empty())
+        Ok(!self.exited
+            || self.snapshot.is_some()
+            || self.waiting.is_some()
+            || !self.queued.is_empty())
     }
+}
+
+fn worker(s: &State, t: &Instance) -> Option<u32> {
+    if !t.plugin.modern() {
+        return None;
+    }
+    let rack = s
+        .doc
+        .chains
+        .as_ref()?
+        .iter()
+        .find(|c| c.processors.iter().any(|a| a.id == t.id))?
+        .rack;
+    s.racks.as_ref()?.workers.iter().find(|w| w.id == rack)?.pid
 }
 
 fn control(plugin: &Descriptor, data: &[u8]) -> Result<(usize, Option<f32>), String> {

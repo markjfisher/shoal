@@ -60,7 +60,7 @@ fn latency(t: &Instance, i: usize) -> bool {
         && !b.audio
         && (b.name.to_ascii_lowercase().contains("latency")
             || t.plugin
-                .lv2
+                .metadata
                 .as_ref()
                 .is_some_and(|l| l.pins[i].designation.ends_with("#latency")))
 }
@@ -69,7 +69,7 @@ impl Panel {
     // reuse the last number after an edit or a change of generation.
     fn feedback_row(&self, ui: &mut Ui, t: &Instance, i: usize, pending: bool) {
         if t.plugin
-            .lv2
+            .metadata
             .as_ref()
             .is_some_and(|l| l.pins[i].kind == "sequence")
         {
@@ -470,7 +470,11 @@ impl Panel {
         ui.heading(&t.plugin.name);
         ui.colored_label(DIM, &t.plugin.maker);
         #[cfg(feature = "lv2")]
-        if t.plugin.lv2.is_some() {
+        if t.plugin
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.editor != Some(false))
+        {
             self.native.button(
                 ui,
                 state,
@@ -483,7 +487,7 @@ impl Panel {
                 "{}   /   {}\n{id}",
                 t.plugin.format, t.plugin.label
             ));
-            if t.plugin.lv2.is_none() {
+            if t.plugin.metadata.is_none() {
                 ui.label(format!("ID {}", t.plugin.uid));
             }
             if let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == rack) {
@@ -514,7 +518,7 @@ impl Panel {
             }
             for (i, pin) in t.plugin.ports.iter().enumerate() {
                 ui.label(format!("{}   {}", t.plugin.key(i), pin.name));
-                if let Some(l) = &t.plugin.lv2 {
+                if let Some(l) = &t.plugin.metadata {
                     let b = &l.pins[i];
                     ui.small(format!(
                         "{} {} {} {}",
@@ -528,7 +532,11 @@ impl Panel {
             }
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
-        if !(0..t.plugin.ports.len()).any(|i| latency(t, i)) {
+        if let Some(n) = self.shown["readings"][t.id.to_string()]["latency_frames"].as_u64() {
+            ui.colored_label(MINT, format!("Reported latency · {n} frames"));
+        } else if let Some(n) = t.plugin.metadata.as_ref().and_then(|m| m.latency) {
+            ui.colored_label(MINT, format!("Initial latency · {n} frames"));
+        } else if !(0..t.plugin.ports.len()).any(|i| latency(t, i)) {
             ui.colored_label(DIM, "Latency unreported");
         }
         ui.separator();
@@ -542,7 +550,7 @@ impl Panel {
         for (i, b) in t.plugin.ports.iter().enumerate().filter(|(_, b)| !b.audio) {
             let key = t.plugin.key(i);
             if t.plugin
-                .lv2
+                .metadata
                 .as_ref()
                 .is_some_and(|l| l.pins[i].kind == "sequence")
             {
@@ -711,6 +719,28 @@ impl Panel {
                 ),
                 "plugin_folder",
             );
+            if state.data["studio"]["lv2"] == true {
+                for (format, clap) in [("VST3", false), ("CLAP", true)] {
+                    if ui
+                        .add_enabled(
+                            ready && !self.folder.is_empty(),
+                            Button::new(format!("Trust {format} folder")),
+                        )
+                        .clicked()
+                    {
+                        send(
+                            p,
+                            Edit::EffectFolder {
+                                folder: self.folder.clone().into(),
+                                forget: false,
+                                clap,
+                            },
+                        );
+                        self.folder.clear();
+                        self.candidate = None;
+                    }
+                }
+            }
             if state.data["studio"]["lv2"] == true
                 && p.clicked(
                     ui.add_enabled(
@@ -768,6 +798,15 @@ impl Panel {
                         });
                     }
                     if state.data["studio"]["lv2"]==true{
+                        for (name,clap,dirs) in [("VST3",false,&c.vst3_folders),("CLAP",true,&c.clap_folders)]{
+                            ui.label(format!("System folders · ~/.{} · {name}_PATH",name.to_lowercase()));
+                            for dir in dirs{ui.horizontal_wrapped(|ui|{
+                                ui.label(dir.display().to_string());
+                                if ui.add_enabled(ready,Button::new(format!("Forget {name} folder"))).clicked(){
+                                    self.candidate=None;send(p,Edit::EffectFolder{folder:dir.clone(),forget:true,clap});
+                                }
+                            });}
+                        }
                         ui.label("System bundles · ~/.lv2 · LV2_PATH");
                         for (n,path) in c.lv2_folders.iter().enumerate(){
                             ui.horizontal_wrapped(|ui|{
@@ -804,7 +843,15 @@ impl Panel {
                 let selected = self.candidate.as_ref().is_some_and(|t| t.plugin == *d);
                 let msg = format!(
                     "{}  {}    /    {} to {}    ·    {}\n{}    ·    {}",
-                    format_args!("{}   {alias}", d.format),
+                    format_args!(
+                        "{}   {alias}{}",
+                        d.format,
+                        if d.metadata.as_ref().is_some_and(|m| m.editor == Some(true)) {
+                            " · Native editor"
+                        } else {
+                            ""
+                        }
+                    ),
                     d.name,
                     d.audio(true).count(),
                     d.audio(false).count(),
@@ -829,21 +876,32 @@ impl Panel {
                     };
                     let n = d.audio(true).count();
                     let m = d.audio(false).count();
-                    let matching = n == m
-                        && n == r.inputs.len()
-                        && (n == 1
-                            || n == 2
+                    let main = d.metadata.as_ref().filter(|_| d.modern()).map(|m| {
+                        m.pins
+                            .iter()
+                            .take(n)
+                            .take_while(|p| p.group == "main")
+                            .count()
+                    });
+                    let matching = main.unwrap_or(n) == m
+                        && m == r.inputs.len()
+                        && (m == 1
+                            || m == 2
                                 && r.inputs[0].port.channel.as_deref() == Some("FL")
                                 && r.inputs[1].port.channel.as_deref() == Some("FR")
                                 && [true, false].into_iter().all(|input| {
                                     let mut ports = d.audio(input);
                                     let left = &ports.next().unwrap().name;
                                     let right = &ports.next().unwrap().name;
-                                    (left.ends_with("(Left)") || left.ends_with("(L)"))
-                                        && (right.ends_with("(Right)") || right.ends_with("(R)"))
+                                    (left.ends_with("(Left)")
+                                        || left.ends_with("(L)")
+                                        || left.ends_with(" L"))
+                                        && (right.ends_with("(Right)")
+                                            || right.ends_with("(R)")
+                                            || right.ends_with(" R"))
                                 }));
                     let lane = |i: usize| {
-                        if matching
+                        if matching && i < m
                             || i == 0
                                 && r.inputs.len() == 1
                                 && m == 1
@@ -892,7 +950,7 @@ impl Panel {
                 }
                 return;
             }
-            if t.plugin.lv2.is_some() && state.doc.schema == 3 {
+            if t.plugin.metadata.is_some() && state.doc.schema == 3 {
                 upgrade(ui, p, state, ready);
                 return;
             }

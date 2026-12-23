@@ -686,7 +686,7 @@ fn pins(g: &Network, c: &Chain, id: KeyId, src: bool) -> Vec<(String, Option<Str
                             .enumerate()
                             .filter(move |(_, port)| port.audio && port.input != src)
                             .map(move |(i, port)| {
-                                let channel = p.plugin.lv2.as_ref().and_then(|d| {
+                                let channel = p.plugin.metadata.as_ref().and_then(|d| {
                                     match d.pins[i].designation.as_str() {
                                         "http://lv2plug.in/ns/ext/port-groups#left" => {
                                             Some("FL".to_owned())

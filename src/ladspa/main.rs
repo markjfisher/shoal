@@ -2,10 +2,14 @@
 mod abi;
 #[cfg(feature = "lv2")]
 mod lv2;
+#[cfg(feature = "lv2")]
+mod modern;
 #[cfg(feature = "private-d5")]
 mod native;
 enum Unit {
     Ladspa(abi::Unit),
+    #[cfg(feature = "lv2")]
+    Modern(modern::Unit),
     #[cfg(feature = "lv2")]
     Lv2(lv2::Unit),
 }
@@ -31,7 +35,11 @@ impl Unit {
         } else {
             (p, plan)
         };
-        if p.plugin.lv2.is_some() {
+        #[cfg(feature = "lv2")]
+        if p.plugin.modern() {
+            return modern::Unit::new(path, p, plan).map(Self::Modern);
+        }
+        if p.plugin.metadata.is_some() {
             #[cfg(feature = "lv2")]
             return lv2::Unit::new(path, p, plan).map(Self::Lv2);
             #[cfg(not(feature = "lv2"))]
@@ -44,6 +52,8 @@ impl Unit {
             Self::Ladspa(u) => u.set(p),
             #[cfg(feature = "lv2")]
             Self::Lv2(u) => u.set(p),
+            #[cfg(feature = "lv2")]
+            Self::Modern(u) => u.set(p),
         }
     }
     fn process(
@@ -55,6 +65,8 @@ impl Unit {
             Self::Ladspa(u) => u.process(lanes, n),
             #[cfg(feature = "lv2")]
             Self::Lv2(u) => u.process(lanes, n),
+            #[cfg(feature = "lv2")]
+            Self::Modern(u) => u.process(lanes, n),
         }
     }
     fn readings(&mut self, _p: &Instance) -> Result<Controls> {
@@ -62,6 +74,8 @@ impl Unit {
             Self::Ladspa(u) => Ok(u.readings()),
             #[cfg(feature = "lv2")]
             Self::Lv2(u) => u.readings(_p),
+            #[cfg(feature = "lv2")]
+            Self::Modern(u) => u.readings(_p),
         }
     }
 }
@@ -389,7 +403,14 @@ fn run() -> Result<()> {
     match args.as_slice() {
         #[cfg(feature = "lv2")]
         [op, path, hash, uri, scale] if op == "editor" => {
+            if modern::path(Path::new(path)) {
+                return modern::editor(Path::new(path), hash, uri, scale);
+            }
             lv2::editor::run(Path::new(path), hash, uri, scale)
+        }
+        #[cfg(feature = "lv2")]
+        [op, path, hash] if op == "probe" && modern::path(Path::new(path)) => {
+            send(&json!(modern::probe(Path::new(path), hash)?))
         }
         #[cfg(feature = "lv2")]
         [op, path, hash] if op == "probe" && Path::new(path).is_dir() => {
@@ -439,7 +460,10 @@ fn run() -> Result<()> {
                 if let Some(mut verify) = restore {
                     let mut states = std::collections::BTreeMap::new();
                     for (unit, p) in engine.units.iter().zip(&mut verify.processors) {
-                        if let Unit::Lv2(unit) = unit {
+                        if let Unit::Modern(unit) = unit {
+                            p.state = unit.capture()?;
+                            states.insert(p.id, p.state.clone());
+                        } else if let Unit::Lv2(unit) = unit {
                             p.state = unit.capture()?;
                             states.insert(p.id, p.state.clone());
                         }

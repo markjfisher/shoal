@@ -35,7 +35,7 @@ fn serve(socket: &UnixDatagram, path: &Path, hash: &str, uri: &str, scale: &str)
         .into_iter()
         .find(|p| p.label == uri)
         .ok_or("Missing plugin URI")?;
-    let pins = &plugin.lv2.as_ref().unwrap().pins;
+    let pins = &plugin.metadata.as_ref().unwrap().pins;
     let mirror = uri == RN;
     if !mirror
         && pins

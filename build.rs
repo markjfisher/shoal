@@ -4,6 +4,10 @@ fn main() {
     if std::env::var_os("CARGO_FEATURE_LV2").is_none() {
         return;
     }
+    compile("src/ladspa/modern/host.cpp", "modern.o", &["json-c", "x11"]);
+    println!("cargo:rerun-if-changed=src/ladspa/modern");
+    println!("cargo:rerun-if-changed=vendor");
+    println!("cargo:rustc-link-arg-bin=shoal-ladspa=-lstdc++");
     compile(
         "src/ladspa/lv2/host.c",
         "host.o",
@@ -30,16 +34,13 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
     );
     let obj = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join(name);
     let mut cc = std::process::Command::new("cc");
+    if name == "modern.o" {
+        cc.args(["-std=c++20", "-Ivendor"]);
+    } else {
+        cc.arg("-std=gnu11");
+    }
     cc.args([
-        "-std=gnu11",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-O2",
-        "-fPIC",
-        "-c",
-        src,
-        "-o",
+        "-Wall", "-Wextra", "-Werror", "-O2", "-fPIC", "-c", src, "-o",
     ])
     .arg(&obj);
     if name == "native.o" {
@@ -49,6 +50,11 @@ fn compile(src: &str, name: &str, libs: &[&str]) {
         println!("cargo:rerun-if-env-changed=SHOAL_D5_TRACE");
         println!("cargo:rerun-if-env-changed=SHOAL_D5_TIMINGS");
         if std::env::var_os("SHOAL_D5_TIMINGS").is_some() {
+            if name == "modern.o" {
+                cc.args(["-std=c++20", "-Ivendor"]);
+            } else {
+                cc.arg("-std=gnu11");
+            }
             cc.args(["-DSHOAL_D5_TRACE", "-DSHOAL_D5_TIMINGS"]);
         } else if std::env::var_os("SHOAL_D5_TRACE").is_some() {
             cc.arg("-DSHOAL_D5_TRACE");

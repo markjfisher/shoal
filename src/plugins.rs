@@ -38,7 +38,9 @@ impl Port {
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lv2: Option<Lv2>,
+    // Keep the existing wire name so older LV2 documents round trip.
+    #[serde(rename = "lv2")]
+    pub metadata: Option<Metadata>,
     pub format: String,
     pub sha256: String,
     pub uid: u64,
@@ -54,6 +56,17 @@ pub type State = BTreeMap<String, Property>;
 pub struct Property {
     pub kind: String,
     pub value: serde_json::Value,
+}
+#[cfg(feature = "studio")]
+pub fn seal_streams(state: &mut State) {
+    use sha2::{Digest, Sha256};
+    for prop in state.values_mut() {
+        if prop.kind == "bytes-v1"
+            && let Some(hex) = prop.value.as_str()
+        {
+            prop.kind = format!("bytes-v1:{:x}", Sha256::digest(hex.as_bytes()));
+        }
+    }
 }
 impl Property {
     fn valid(&self) -> bool {
@@ -110,7 +123,11 @@ pub struct Pin {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Lv2 {
+pub struct Metadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency: Option<u32>,
     pub pins: Vec<Pin>,
     pub factory: BTreeMap<String, Snapshot>,
     pub stateful: bool,
@@ -118,21 +135,24 @@ pub struct Lv2 {
 pub const RN: &str = "https://github.com/werman/noise-suppression-for-voice#mono";
 
 impl Descriptor {
+    pub fn modern(&self) -> bool {
+        matches!(self.format.as_str(), "VST3" | "CLAP")
+    }
     pub fn key(&self, i: usize) -> String {
-        self.lv2
+        self.metadata
             .as_ref()
             .map_or_else(|| format!("p{i}"), |l| l.pins[i].key.clone())
     }
     pub fn editable(&self, i: usize) -> bool {
         self.ports[i].editable()
-            && self.lv2.as_ref().is_none_or(|l| {
+            && self.metadata.as_ref().is_none_or(|l| {
                 l.pins[i].kind != "sequence" && !l.pins[i].designation.ends_with("#freeWheeling")
             })
     }
     pub fn valid(&self, i: usize, x: f32) -> bool {
         // RNNoise 1.10 rounds to whole percentages and 10 ms ticks.
         // Refuse an unrepresentable edit before it reaches a running owner.
-        if self.label == RN && self.lv2.is_some() {
+        if self.label == RN && self.metadata.is_some() {
             match self.key(i).strip_prefix(RN) {
                 Some(":vad_threshold") if (x * 100.).round() / 100. != x => return false,
                 Some(":vad_grace_period" | ":vad_retroactive_grace_period") if x.fract() != 0. => {
@@ -142,7 +162,7 @@ impl Descriptor {
             }
         }
         self.ports[i].valid(x)
-            && self.lv2.as_ref().is_none_or(|l| {
+            && self.metadata.as_ref().is_none_or(|l| {
                 l.pins[i].choices.is_empty() || l.pins[i].choices.iter().any(|(v, _)| *v == x)
             })
     }
@@ -151,7 +171,7 @@ impl Descriptor {
             || self.ports.iter().enumerate().any(|(i, _)| {
                 self.editable(i) && !c.get(&self.key(i)).is_some_and(|v| self.valid(i, *v))
             })
-            || !s.is_empty() && !self.lv2.as_ref().is_some_and(|l| l.stateful)
+            || !s.is_empty() && !self.metadata.as_ref().is_some_and(|l| l.stateful)
         {
             return Err(format!(
                 "Invalid processor snapshot · {} controls / {} properties · {}",
@@ -159,6 +179,40 @@ impl Descriptor {
                 s.len(),
                 self.name
             ));
+        }
+        if self.modern() {
+            for (key, prop) in s {
+                let ok = match self.format.as_str() {
+                    "VST3" => matches!(key.as_str(), "component" | "controller"),
+                    _ => key == "clap",
+                };
+                if !ok
+                    || !prop
+                        .kind
+                        .strip_prefix("bytes-v1:")
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
+                    || !prop.value.as_str().is_some_and(|v| {
+                        v.len() <= 131072
+                            && v.len() % 2 == 0
+                            && v.bytes().all(|c| c.is_ascii_hexdigit())
+                    })
+                {
+                    return Err("Invalid plugin state stream".into());
+                }
+                #[cfg(feature = "studio")]
+                {
+                    use sha2::{Digest, Sha256};
+                    if prop.kind
+                        != format!(
+                            "bytes-v1:{:x}",
+                            Sha256::digest(prop.value.as_str().unwrap().as_bytes())
+                        )
+                    {
+                        return Err("Damaged plugin state".into());
+                    }
+                }
+            }
+            return Ok(());
         }
         check_state(s)
     }
@@ -171,18 +225,17 @@ impl Descriptor {
     pub fn validate(&self) -> Result<()> {
         let text =
             |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
-        if let Some(l) = &self.lv2 {
+        if let Some(l) = &self.metadata {
             let mut keys = HashSet::new();
-            if self.format != "LV2"
+            if !self.modern() && (self.format != "LV2" || !uri(&self.label))
                 || self.uid != 0
-                || !uri(&self.label)
                 || l.pins.len() != self.ports.len()
                 || l.pins
                     .iter()
                     .any(|p| !text(&p.key) || !keys.insert(&p.key) || p.choices.len() > 128)
                 || l.factory.len() > 64
             {
-                return Err("Invalid LV2 descriptor".into());
+                return Err("Invalid plugin descriptor".into());
             }
             for (name, preset) in &l.factory {
                 if !text(name) {
@@ -191,13 +244,13 @@ impl Descriptor {
                 self.check_snapshot(&preset.controls, &preset.state)?;
             }
         }
-        if (self.lv2.is_none() && (self.format != "LADSPA" || self.uid == 0))
+        if (self.metadata.is_none() && (self.format != "LADSPA" || self.uid == 0))
             || !text(&self.label)
             || !text(&self.name)
             || self.maker.len() > 256
             || self.sha256.len() != 64
             || !self.sha256.bytes().all(|c| c.is_ascii_hexdigit())
-            || self.ports.len() > 128
+            || self.ports.len() > if self.modern() { 1152 } else { 128 }
             || self.audio(true).next().is_none()
             || self.audio(false).next().is_none()
             || self
@@ -286,21 +339,25 @@ pub struct Chain {
 pub struct Catalog {
     #[serde(default)]
     pub lv2_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub vst3_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub clap_folders: Vec<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub entries: Vec<(PathBuf, Descriptor)>,
     pub diagnostics: Vec<String>,
 }
 impl Catalog {
     pub fn resolve(&self, d: &Descriptor) -> Result<PathBuf> {
-        if d.lv2.is_some()
+        if d.metadata.is_some()
             && self
                 .entries
                 .iter()
-                .filter(|(_, p)| p.lv2.is_some() && p.label == d.label)
+                .filter(|(_, p)| p.format == d.format && p.label == d.label)
                 .count()
                 > 1
         {
-            return Err(format!("Ambiguous URI · {}", d.label));
+            return Err(format!("Ambiguous plugin ID · {}", d.label));
         }
         let mut files = self.entries.iter().filter(|(_, p)| p == d);
         let path = files
@@ -323,6 +380,11 @@ pub enum Edit {
         chain: Box<Chain>,
         unity: bool,
     },
+    EffectFolder {
+        folder: PathBuf,
+        forget: bool,
+        clap: bool,
+    },
     Lv2Folder {
         folder: PathBuf,
         forget: bool,
@@ -330,6 +392,12 @@ pub enum Edit {
     Upgrade {
         uuid: String,
         revision: u64,
+    },
+    PluginState {
+        rack: Id,
+        id: Id,
+        state: State,
+        controls: Controls,
     },
     SavePreset {
         rack: Id,
@@ -440,15 +508,28 @@ pub fn bundle_files(path: &std::path::Path) -> Result<Vec<PathBuf>> {
         return Err("Missing or redirected LV2 bundle".into());
     }
     let mut files = vec![];
-    for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-        let f = entry.map_err(|e| e.to_string())?;
-        if !f.file_type().map_err(|e| e.to_string())?.is_file()
-            || f.file_name().to_str().is_none()
-            || files.len() >= 256
-        {
-            return Err("Expected a flat bundle without symlinks".into());
+    let nested = path.extension().is_some_and(|x| x == "vst3");
+    let mut dirs = vec![path.to_owned()];
+    let mut count = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let f = entry.map_err(|e| e.to_string())?;
+            let kind = f.file_type().map_err(|e| e.to_string())?;
+            count += 1;
+            if count > if nested { 4096 } else { 256 } || f.file_name().to_str().is_none() {
+                return Err("Invalid or oversized bundle".into());
+            }
+            if kind.is_file() {
+                files.push(f.path())
+            } else if nested
+                && kind.is_dir()
+                && f.path().strip_prefix(path).unwrap().components().count() < 12
+            {
+                dirs.push(f.path())
+            } else {
+                return Err("Unsupported bundle layout or symlink".into());
+            }
         }
-        files.push(f.path())
     }
     files.sort();
     Ok(files)
@@ -464,7 +545,7 @@ pub fn bundle_hash(path: &std::path::Path) -> Result<String> {
         if size > 256 * 1024 * 1024 {
             return Err("Bundle too large".into());
         }
-        hash.update(f.file_name().unwrap().as_encoded_bytes());
+        hash.update(f.strip_prefix(path).unwrap().as_os_str().as_encoded_bytes());
         hash.update([0]);
         hash.update(fingerprint(&mut file)?);
     }

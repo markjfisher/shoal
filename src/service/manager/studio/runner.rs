@@ -63,7 +63,13 @@ impl Runner {
                 if &self.paths[i] != path {
                     return Err("Library moved · recover first".into());
                 }
-                if self.restart.contains(&p.id) || old.processors[i] != *p {
+                let prev = &old.processors[i];
+                let retain = p.plugin.modern()
+                    && prev.plugin == p.plugin
+                    && prev.inputs == p.inputs
+                    && prev.outputs == p.outputs
+                    && prev.state == p.state;
+                if self.restart.contains(&p.id) || (!retain && prev != p) {
                     restart.push(p.id)
                 }
             } else {

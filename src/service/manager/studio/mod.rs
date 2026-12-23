@@ -299,6 +299,24 @@ impl Manager {
                 }
                 return Ok("Session upgraded · previous revision backed up".into());
             }
+            Edit::EffectFolder {
+                folder,
+                forget,
+                clap,
+            } => {
+                if !cfg!(feature = "lv2") {
+                    return Err("Requires the studio kit".into());
+                }
+                st.scan.effect_folder(
+                    if forget {
+                        discovery::Folder::Forget(folder)
+                    } else {
+                        discovery::Folder::Trust(folder)
+                    },
+                    clap,
+                )?;
+                return Ok("Effect folders updated · rescanning".into());
+            }
             Edit::Lv2Folder { folder, forget } => {
                 if !cfg!(feature = "lv2") {
                     return Err("Rebuild with --features lv2".into());
@@ -329,6 +347,7 @@ impl Manager {
             Edit::Insert { rack, .. }
             | Edit::Move { rack, .. }
             | Edit::Remove { rack, .. }
+            | Edit::PluginState { rack, .. }
             | Edit::Set { rack, .. }
             | Edit::Cancel { rack }
             | Edit::Recover { rack } => rack,
@@ -403,7 +422,7 @@ impl Manager {
                 .processors
                 .iter()
                 .filter(|p| {
-                    p.plugin.lv2.is_some()
+                    p.plugin.metadata.is_some()
                         && p.state.is_empty()
                         && !c.processors.iter().any(|o| o.id == p.id)
                 })
@@ -470,11 +489,27 @@ impl Manager {
         let structural = !matches!(edit, Edit::Set { .. } | Edit::SavePreset { .. });
         let prepare = match &edit {
             Edit::Insert { instance, .. } => Some(instance.id),
-            Edit::ApplyPreset { id, .. } | Edit::Set { id, .. } => Some(*id),
+            Edit::PluginState { id, .. } | Edit::ApplyPreset { id, .. } => Some(*id),
+            Edit::Set { id, .. } if !list[index(*id)?].plugin.modern() => Some(*id),
             _ => None,
         };
         match edit {
             Edit::Duplicate { .. } | Edit::Modular { .. } => unreachable!(),
+            Edit::PluginState {
+                id: key,
+                state,
+                controls,
+                ..
+            } => {
+                let i = index(key)?;
+                let p = &mut list[i];
+                if !p.plugin.modern() {
+                    return Err("Wrong state format".into());
+                }
+                p.plugin.check_snapshot(&controls, &state)?;
+                p.controls = controls;
+                p.state = state;
+            }
             Edit::SavePreset { id: key, name, .. } => {
                 let i = index(key)?;
                 let p = &mut list[i];
@@ -498,7 +533,10 @@ impl Manager {
                 let i = index(key)?;
                 let p = &mut list[i];
                 let snap = if factory {
-                    p.plugin.lv2.as_ref().and_then(|l| l.factory.get(&name))
+                    p.plugin
+                        .metadata
+                        .as_ref()
+                        .and_then(|l| l.factory.get(&name))
                 } else {
                     p.presets.get(&name)
                 }
@@ -506,7 +544,8 @@ impl Manager {
                 p.controls.clone_from(&snap.controls);
                 p.state.clone_from(&snap.state);
             }
-            Edit::Lv2Folder { .. }
+            Edit::EffectFolder { .. }
+            | Edit::Lv2Folder { .. }
             | Edit::Upgrade { .. }
             | Edit::Scan { .. }
             | Edit::ForgetFolder { .. } => unreachable!(),
@@ -594,14 +633,14 @@ impl Manager {
         }
         let job = if let Some(p) = list.iter().find(|p| {
             Some(p.id) == prepare
-                && (p.plugin.lv2.is_some()
+                && (p.plugin.metadata.is_some()
                     || (structural && self.muted.as_ref().is_some_and(|s| s.production())))
         }) {
             if st.scan.busy() {
                 return Err("Wait for discovery".into());
             }
             Some((
-                p.plugin.lv2.as_ref().map(|_| p.id),
+                p.plugin.metadata.as_ref().map(|_| p.id),
                 shoal::plugins::Job {
                     restart: vec![],
                     network: c.network.clone(),

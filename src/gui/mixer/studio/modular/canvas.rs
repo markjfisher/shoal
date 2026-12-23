@@ -154,12 +154,7 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
                 match &n.kind {
                     Kind::Gain(x) => format!("GAIN    × {x}"),
                     Kind::Mix => "MIX   /   Σ".into(),
-                    Kind::Plugin => if instance(c, id).unwrap().plugin.lv2.is_some() {
-                        "LV2"
-                    } else {
-                        "LADSPA"
-                    }
-                    .into(),
+                    Kind::Plugin => instance(c, id).unwrap().plugin.format.clone(),
                     Kind::Rack(b) => {
                         if v.open.contains(&id) {
                             inside = Some(Mini::new(b))

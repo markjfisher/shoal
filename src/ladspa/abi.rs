@@ -174,7 +174,7 @@ impl Module {
                 )?)
             }
             let meta = Descriptor {
-                lv2: None,
+                metadata: None,
                 format: "LADSPA".into(),
                 uid: d.uid,
                 label: text(d.label)?,

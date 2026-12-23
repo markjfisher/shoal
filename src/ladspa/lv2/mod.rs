@@ -88,7 +88,7 @@ impl Unit {
             rn: p.plugin.label == RN,
         };
         let lane = |id| r.inputs.iter().position(|i| i.port.id == id).unwrap();
-        let pins = &p.plugin.lv2.as_ref().unwrap().pins;
+        let pins = &p.plugin.metadata.as_ref().unwrap().pins;
         for (i, b) in p.plugin.ports.iter().enumerate() {
             let pin = &pins[i];
             let index = i as u32;

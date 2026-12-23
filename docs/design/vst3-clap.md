@@ -1,6 +1,6 @@
 # M7 · VST3 and CLAP effects
 
-23 December 2026 · Proposed for owner review · No implementation approved
+23 December 2026 · Approved with refinements · [Implementation and review evidence](../delivered/006-vst3-clap.md)
 
 [Roadmap](../roadmap.md) · [Charter](../../PROJECT.md#3-product-requirements) · [Earlier host survey](../discovery.md) · [Floating LV2 editors](../delivered/005-native-editors.md)
 
@@ -63,4 +63,4 @@ One implementation and one standard studio kit. These are internal work steps.
 
 ## Review boundary
 
-Approval would cover native Linux effects, the isolated editor approach with explicit compatibility limits and portable state storage. Windows plugins, Wine/yabridge, vendor authorisation tools and the owner's Summit Audio licence are outside this proposal. Instruments, MIDI, embedded editors, the plugin laboratory and buffered execution retain their roadmap positions. Public D5 and historical PipeWire findings remain separate.
+The approved design covers native Linux effects, live editor attachment where appropriate and portable state storage. Windows plugins, Wine/yabridge, vendor authorisation tools and the owner's Summit Audio licence are outside this proposal. Instruments, MIDI, embedded editors, the plugin laboratory and buffered execution retain their roadmap positions. Public D5 and historical PipeWire findings remain separate.

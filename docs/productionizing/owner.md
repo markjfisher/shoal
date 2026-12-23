@@ -225,3 +225,15 @@ If Shoal cannot identify the device reliably, clear **Remember** to connect once
 In Managed edit, open a rack and select an LV2 processor in Graph or Processors. Choose **Open native editor…** in the inspector. Adjust a control and let **Saving…** clear before leaving the rack. Shoal saves accepted changes automatically. Close the plugin window or use **Close editor** in the rack. The generic controls remain available.
 
 The kit build requires X11 development files (pkg-config `x11`). On Wayland the GUI needs XWayland for these windows. The service needs no display. See [editor support and limitations](../delivered/005-native-editors.md).
+
+## VST3 and CLAP effects
+
+Use the usual studio kit upgrade above. Building now needs a C++20 compiler and libstdc++ in addition to the existing X11 and json-c development files. No SDK installation is needed.
+
+In a rack in Managed edit, choose **+ Plugin** and search by effect name or format. Check the input count. ZamComp has a main mono input and a separate sidechain. Place it unconnected, patch the main pins and leave the sidechain empty unless you need it. Select the processor and choose **Open native editor…** or use its generic controls. Allow saving to finish before leaving the rack.
+
+- Shoal scans `~/.vst3`, `~/.clap`, matching system directories and the service's `VST3_PATH` and `CLAP_PATH`. For another directory use **Trust VST3 folder** or **Trust CLAP folder** in the browser. Only trust code you would run under your own account. Check **Folders & scan notes** for conflicts. Restore a missing or changed build to a trusted folder and rescan. Retry quarantined entries explicitly.
+- Running racks open the actual instance. A defective editor can interrupt its rack. A stopped rack stays stopped and opens a private copy without live meters. An X11 or XWayland display is required for native windows. Headless playback works without one.
+- Session export includes stored effect state and presets. The destination machine needs matching plugin builds and any external samples or licensed resources. Preserve a compatible session before using newer formats with an older build.
+
+See [M7 delivery notes](../delivered/006-vst3-clap.md) for compatibility boundaries.

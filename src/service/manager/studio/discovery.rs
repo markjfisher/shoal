@@ -31,7 +31,7 @@ pub(super) enum Folder {
 
 // Imported sessions and per-session caches have no authority to extend the
 // search path. Re-read under a short lock to merge concurrent studio changes.
-fn preferences(edit: Option<Folder>, lv2: bool) -> Result<Vec<PathBuf>> {
+fn preferences(edit: Option<Folder>, format: &str) -> Result<Vec<PathBuf>> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let root = ["SHOAL_PLUGIN_CONFIG_HOME", "XDG_CONFIG_HOME"]
         .into_iter()
@@ -46,11 +46,7 @@ fn preferences(edit: Option<Folder>, lv2: bool) -> Result<Vec<PathBuf>> {
         })
         .ok_or("Missing plugin configuration directory")?
         .join("shoal");
-    let file = root.join(if lv2 {
-        "lv2-folders.json"
-    } else {
-        "ladspa-folders.json"
-    });
+    let file = root.join(format!("{format}-folders.json"));
     let _lock = if edit.is_some() {
         fs::DirBuilder::new()
             .recursive(true)
@@ -124,6 +120,13 @@ impl Scan {
         s.start(None, false, false)?;
         Ok(s)
     }
+    pub fn effect_folder(&mut self, folder: Folder, clap: bool) -> Result<()> {
+        if self.busy() {
+            return Err("Scan already running".into());
+        }
+        preferences(Some(folder), if clap { "clap" } else { "vst3" })?;
+        self.start(None, false, false)
+    }
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -132,17 +135,25 @@ impl Scan {
             return Err("Scan already running".into());
         }
         let (a, b) = if lv2 { (None, folder) } else { (folder, None) };
-        self.catalog.folders = preferences(a, false)?;
+        self.catalog.folders = preferences(a, "ladspa")?;
         if cfg!(feature = "lv2") {
-            self.catalog.lv2_folders = preferences(b, true)?
+            self.catalog.lv2_folders = preferences(b, "lv2")?;
+            self.catalog.vst3_folders = preferences(None, "vst3")?;
+            self.catalog.clap_folders = preferences(None, "clap")?;
         }
-        let lv2_folders = self.catalog.lv2_folders.clone();
+
         let mut cache = std::mem::take(&mut self.cache);
         if retry {
             cache.retain(|_, r| r.is_ok());
         }
-        let folders = self.catalog.folders.clone();
-        self.pending = Some(thread::spawn(move || scan(folders, lv2_folders, cache)));
+        let catalog = Catalog {
+            folders: self.catalog.folders.clone(),
+            lv2_folders: self.catalog.lv2_folders.clone(),
+            vst3_folders: self.catalog.vst3_folders.clone(),
+            clap_folders: self.catalog.clap_folders.clone(),
+            ..Default::default()
+        };
+        self.pending = Some(thread::spawn(move || scan(catalog, cache)));
         Ok(())
     }
     pub fn poll(&mut self) -> bool {
@@ -156,7 +167,7 @@ impl Scan {
                     folders,
                     lv2_folders: self.catalog.lv2_folders.clone(),
                     diagnostics: vec!["Discovery interrupted".into()],
-                    entries: vec![],
+                    ..Default::default()
                 },
                 Cache::new(),
             )
@@ -174,9 +185,9 @@ fn home() -> Result<PathBuf> {
         .map(PathBuf::from)
         .ok_or("Missing HOME".into())
 }
-fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (Catalog, Cache) {
+fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
     let mut files = BTreeSet::new();
-    let mut dirs = folders.clone();
+    let mut dirs = c.folders.clone();
     if let Ok(p) = home() {
         dirs.push(p.join(".ladspa"))
     }
@@ -191,11 +202,6 @@ fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (
         ]
         .map(PathBuf::from),
     );
-    let mut c = Catalog {
-        folders,
-        lv2_folders,
-        ..Default::default()
-    };
     for dir in dirs.into_iter().filter(|p| p.is_absolute()).take(128) {
         let custom = c.folders.contains(&dir);
         if custom && (dir.canonicalize().as_ref().ok() != Some(&dir) || !dir.is_dir()) {
@@ -271,6 +277,11 @@ fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (
             }
         }
     }
+    // Keep established LADSPA/LV2 installations first under catalog pressure.
+    #[allow(unused_mut)]
+    let mut files: Vec<_> = files.into_iter().collect();
+    #[cfg(feature = "lv2")]
+    files.extend(modern_files(&mut c));
     let mut seen = HashSet::new();
     let mut used = 0;
     let mut kept = Cache::new();
@@ -300,7 +311,7 @@ fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (
             .or_insert_with(|| probe(&path, &hash));
         used += serde_json::to_vec(&result).unwrap().len()
             + path.as_os_str().len() * result.as_ref().map_or(1, Vec::len);
-        if used > 512 * 1024 {
+        if used > 1024 * 1024 {
             c.diagnostics.push("Catalog budget exhausted".into());
             break;
         }
@@ -311,13 +322,13 @@ fn scan(folders: Vec<PathBuf>, lv2_folders: Vec<PathBuf>, mut cache: Cache) -> (
                 .push(format!("Quarantined {} · {reason}", path.display())),
             Ok(list) => {
                 for d in list {
-                    if !seen.insert(if d.lv2.is_some() {
-                        d.label.clone()
+                    if !seen.insert(if d.metadata.is_some() {
+                        format!("{}:{}", d.format, d.label)
                     } else {
                         d.uid.to_string()
                     }) {
-                        c.diagnostics.push(if d.lv2.is_some() {
-                            format!("Ambiguous LV2 URI · {}", d.label)
+                        c.diagnostics.push(if d.metadata.is_some() {
+                            format!("Ambiguous {} ID · {}", d.format, d.label)
                         } else {
                             format!("Shared ID {} · verify label and file · {}", d.uid, d.label)
                         })
@@ -374,4 +385,67 @@ fn probe(path: &Path, hash: &str) -> Result<Vec<Descriptor>> {
         }
         thread::sleep(Duration::from_millis(10))
     }
+}
+
+#[cfg(feature = "lv2")]
+fn modern_files(c: &mut Catalog) -> BTreeSet<PathBuf> {
+    let mut files = BTreeSet::new();
+    for ext in ["vst3", "clap"] {
+        let mut roots = vec![];
+        for dir in if ext == "clap" {
+            &c.clap_folders
+        } else {
+            &c.vst3_folders
+        } {
+            if dir.canonicalize().as_ref().ok() == Some(dir) && dir.is_dir() {
+                roots.push(dir.clone());
+            } else {
+                c.diagnostics.push(format!(
+                    "Missing or redirected {ext} folder · {}",
+                    dir.display()
+                ));
+            }
+        }
+        if let Ok(h) = home() {
+            roots.push(h.join(format!(".{ext}")));
+        }
+        if let Some(paths) = env::var_os(format!("{}_PATH", ext.to_uppercase())) {
+            roots.extend(env::split_paths(&paths))
+        }
+        for lib in ["/usr/local/lib", "/usr/lib", "/usr/lib64"] {
+            roots.push(Path::new(lib).join(ext))
+        }
+        let mut left = 8192;
+        let mut dirs: Vec<_> = roots
+            .into_iter()
+            .filter(|p| p.is_absolute())
+            .take(128)
+            .filter_map(|p| p.canonicalize().ok().map(|x| (x, 0)))
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some((dir, depth)) = dirs.pop() {
+            if !seen.insert(dir.clone()) {
+                continue;
+            }
+            for f in fs::read_dir(dir).into_iter().flatten().flatten() {
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                let Ok(kind) = f.file_type() else { continue };
+                let p = f.path();
+                if p.to_str().is_none_or(|s| s.len() > 1024) {
+                    continue;
+                }
+                if p.extension().is_some_and(|x| x == ext) {
+                    if (ext == "vst3" && kind.is_dir()) || (ext == "clap" && kind.is_file()) {
+                        files.insert(p);
+                    }
+                } else if kind.is_dir() && depth < 8 {
+                    dirs.push((p, depth + 1));
+                }
+            }
+        }
+    }
+    files
 }
