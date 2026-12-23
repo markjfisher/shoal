@@ -185,7 +185,13 @@ impl Panel {
             if !patch.enabled {
                 ui.small("Enable editing to manage virtual devices.");
             }
-            if data["busy"] == true || self.result.is_some() {
+            if data["removing"].as_object().is_some_and(|items| !items.is_empty()) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spinner();
+                    ui.colored_label(MINT, "Removing…");
+                    ui.label("Waiting for playback to settle. You can close this panel.");
+                });
+            } else if data["busy"] == true || self.result.is_some() {
                 ui.spinner();
             }
             for issue in std::iter::once(&data["error"]).chain(data["issues"].as_array().into_iter().flatten()) {
@@ -225,7 +231,9 @@ impl Panel {
                         let id = d["uuid"].as_str().unwrap();
                         let label = d["label"].as_str().unwrap();
                         let c = g.cards.iter().find(|c| owned(&c.node.record, d, data));
+                        let removing = data["removing"][id].is_u64();
                         let state = match c {
+                            _ if removing => "Removing…",
                             Some(c) if c.inputs.len() == 2 && c.outputs.len() == 2 => "Live",
                             Some(_) => "Waiting for ports",
                             _ if d["enabled"] == false => "Inactive",
@@ -238,6 +246,9 @@ impl Panel {
                                 ui.colored_label(if state == "Live" { MINT } else { DIM }, state);
                             });
                             ui.small(format!("{}  ·  {}", if d["class"] == "Audio/Sink" { "Playback" } else { "Microphone" }, d["name"].as_str().unwrap()));
+                            if removing {
+                                return;
+                            }
                             if d["enabled"]==false && d["imported"]==true && d["class"]=="Audio/Sink" && c.is_none(){
                                 let mut linked=d["channel_volumes"]==true;
                                 if ui.checkbox(&mut linked,"Monitor follows playback volume").on_hover_text("Use the playback volume for the monitor outputs when activated. This leaves the external device unchanged.").changed(){

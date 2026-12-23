@@ -6,7 +6,7 @@ root=$(mktemp -d /tmp/shoal-devices-XXXXXXXX)
 trap 'rm -rf "$root"' EXIT
 cargo test --locked --features production --bin shoal --no-run --message-format=json-render-diagnostics > "$root/build"
 testbin=$(python3 -c 'import json,sys;print(next(j["executable"] for j in map(json.loads,sys.stdin) if j.get("executable")))' < "$root/build")
-env -i PATH=/usr/bin HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data" PIPEWIRE_RUNTIME_DIR="$root" dbus-run-session -- bash -eu -c '
+env -i SHOAL_DEVICE_TEST="${1:-samples}" PATH=/usr/bin HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data" PIPEWIRE_RUNTIME_DIR="$root" dbus-run-session -- bash -eu -c '
 mkdir -p "$HOME/config/pipewire/pipewire.conf.d"
 {
 echo "context.objects = ["
@@ -21,5 +21,10 @@ test -S "$HOME/pipewire-0"
 wireplumber -p policy >"$HOME/wplog" 2>&1 &
 sleep .45
 kill -0 "$!"
+if [[ $SHOAL_DEVICE_TEST == chromium ]]; then
+    pipewire-pulse >"$HOME/pulse.log" 2>&1 &
+    export PULSE_SERVER="unix:$HOME/pulse/native"
+    dbus-monitor --session "interface=org.mpris.MediaPlayer2.Player" >"$HOME/media.log" &
+fi
 "$@"
 ' bash "$testbin" virtual_device_lifecycle --ignored --nocapture

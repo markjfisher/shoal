@@ -35,7 +35,11 @@ A private D-Bus session, PipeWire 1.6.12, pipewire-pulse and WirePlumber 0.5.19 
 
 In the baseline trace WirePlumber logged its pause decision at 12:41:13.691285, D-Bus recorded the call at 12:41:13.691391 and Chromium logged the pause at 12:41:13.691767. The [WirePlumber policy](https://github.com/PipeWire/wireplumber/blob/0.5.19/src/scripts/linking/mpris-pause.lua) defers updates to its link history across its own core sync. Shoal's sync cannot guarantee that history has caught up. The desktop policy remains enabled.
 
-The prototype was experimental. Pending a correction, disconnect the temporary branch separately before removing the sink. A future fix should leave unrelated routing responsive, recheck ownership and links before deletion and handle desktops where suspension is disabled. Verify both surviving audio and the absence of a player pause.
+## Pending removal correction
+
+The replacement service now waits in the background for suspension of playback sinks losing input links. It allows eight seconds for the policy event and checks link absence and device ownership again before destruction. Devices and CLI status report pending removals. Meter subscriptions and automatic restoration skip retiring endpoints. Unrelated routes remain eligible. A reconnect or timeout leaves the node for review and a later retry. See [removal behaviour](../virtual-audio.md#create-a-device).
+
+The opt-in `tests/production/devices chromium` regression uses a temporary profile, local WAV, private Pulse server and D-Bus monitor. Chromium kept the original stereo path and stream, playback time advanced and neither a D-Bus Pause nor a browser pause was observed. The separate native sample check covered playback continuity. Desktop confirmation with YouTube remains pending.
 
 ## Owner evaluation pending
 

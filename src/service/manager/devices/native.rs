@@ -21,6 +21,7 @@ struct Live {
     marker: Option<String>,
     class: String,
     adapter: bool,
+    suspended: bool,
 }
 impl Live {
     fn matches(&self, d: &Device) -> bool {
@@ -160,7 +161,13 @@ fn run(
                 let listener = node
                     .add_listener_local()
                     .info(move |info| {
-                        if let Some(p) = info.props()
+                        if info.change_mask().contains(pw::node::NodeChangeMask::STATE)
+                            && let Some(n) = live.borrow_mut().get_mut(&id)
+                        {
+                            n.suspended = matches!(info.state(), pw::node::NodeState::Suspended);
+                        }
+                        if info.change_mask().contains(pw::node::NodeChangeMask::PROPS)
+                            && let Some(p) = info.props()
                             && let Some(n) = live.borrow_mut().get_mut(&id)
                         {
                             n.serial = p.get("object.serial").and_then(|s| s.parse().ok());
@@ -253,11 +260,45 @@ fn run(
         };
         let ids = attached()?;
         if !ids.is_empty() {
+            // WirePlumber defers link history updates in mpris-pause.lua.
+            // Our own core sync (even plus Idle) cannot acknowledge that.
+            // Wait for policy suspension only for sinks losing input links.
+            let playback: HashSet<_> = links
+                .borrow()
+                .values()
+                .flatten()
+                .filter_map(|&(_, to)| {
+                    removals
+                        .get(&to)
+                        .filter(|(d, _)| d.class == SINK)
+                        .map(|_| to)
+                })
+                .collect();
             for id in ids {
                 registry.destroy_global(id).into_result()?;
             }
             sync()?;
-            if !attached()?.is_empty() || !errors.borrow().is_empty() {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let waiting = || {
+                playback
+                    .iter()
+                    .any(|id| live.borrow().get(id).is_some_and(|n| !n.suspended))
+            };
+            while waiting() {
+                if !attached()?.is_empty() || !errors.borrow().is_empty() {
+                    return Err("Removal stopped · check live connections before retrying".into());
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(
+                        "Playback device did not suspend · check connections and retry removal"
+                            .into(),
+                    );
+                }
+                main.loop_().iterate(pw::loop_::Timeout::Finite(remaining));
+            }
+            sync()?;
+            if waiting() || !attached()?.is_empty() || !errors.borrow().is_empty() {
                 return Err(
                     "Could not confirm disconnection · review live connections and retry".into(),
                 );

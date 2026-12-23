@@ -16,7 +16,6 @@
 
 ## Alongside daily use
 
-- [Prevent media-player pauses when removing a secondary playback device](delivered/003-virtual-audio-devices.md#chromium-pause-investigation) without changing desktop policy.
 - Investigate pointer and meter redraw costs under hardware acceleration. Check focus, scaling, clipboard, file dialogs and peripheral positions during ordinary use.
 - Refine routing and rack workflows where confusing labels, missing glyphs, alignment or repeated steps cause friction. Track plugin compatibility and device return as encountered.
 - Confirm transcription of both speakers and exclusion of unrelated playback when convenient.

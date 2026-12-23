@@ -166,6 +166,7 @@ pub(super) struct Devices {
     library: Library,
     observed: native::Observed,
     job: Option<std::thread::JoinHandle<Result<native::Observed>>>,
+    removing: HashMap<String, u64>,
     forget: Option<String>,
     error: Option<String>,
 }
@@ -175,14 +176,18 @@ impl Devices {
             self.observed = Default::default();
             return Ok(());
         }
-        let socket = sup.verified_socket(remote)?;
+        self.spawn(sup.verified_socket(remote)?, action)
+    }
+    fn spawn(&mut self, socket: std::os::unix::net::UnixStream, action: Action) -> Result<()> {
         let devices = self.library.devices.clone();
+        let removing = action.remove.clone();
         self.job = Some(
             std::thread::Builder::new()
                 .name("shoal-devices".into())
                 .spawn(move || native::apply(socket, &devices, &action))
                 .map_err(|e| e.to_string())?,
         );
+        self.removing = removing;
         Ok(())
     }
     fn commit(&mut self, next: Library) -> Result<()> {
@@ -193,6 +198,7 @@ impl Devices {
         Ok(())
     }
     fn complete(&mut self) -> Result<()> {
+        self.removing.clear();
         let forget = self.forget.take();
         self.observed = self
             .job
@@ -209,8 +215,24 @@ impl Devices {
         }
         Ok(())
     }
-    pub(super) fn busy(&self) -> bool {
-        self.job.is_some()
+    pub(super) fn restoring(&self) -> bool {
+        self.job.is_some() && self.removing.is_empty()
+    }
+    pub(super) fn retiring(&self, graph: &Graph, row: &Row) -> bool {
+        !self.removing.is_empty()
+            && row
+                .instances()
+                .iter()
+                .filter_map(|m| m.pair)
+                .any(|Pair((src, _), (dst, _))| {
+                    graph.cards.iter().any(|c| {
+                        (c.node.key == src || c.node.key == dst)
+                            && c.node
+                                .record
+                                .serial
+                                .is_some_and(|s| self.removing.values().any(|v| *v == s))
+                    })
+                })
     }
     pub(super) fn status(&self, graph: Option<&Graph>) -> Value {
         let mut owned = self.observed.owned.clone();
@@ -221,7 +243,7 @@ impl Devices {
                     .any(|c| c.node.record.serial == Some(*serial))
             })
         });
-        json!({"devices":self.library.devices,"owned":owned,"busy":self.job.is_some(),"error":self.error,"issues":self.observed.issues})
+        json!({"devices":self.library.devices,"owned":owned,"removing":self.removing,"busy":self.job.is_some(),"error":self.error,"issues":self.observed.issues})
     }
     fn edit(
         &mut self,
@@ -457,7 +479,13 @@ mod tests {
         use std::io::{BufRead, BufReader, Write};
         use std::process::{Command, Stdio};
         let mut player = Command::new("python3")
-            .arg("tests/production/device_samples.py")
+            .arg(
+                if std::env::var("SHOAL_DEVICE_TEST").as_deref() == Ok("chromium") {
+                    "tests/production/device_chromium.py"
+                } else {
+                    "tests/production/device_samples.py"
+                },
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -492,13 +520,36 @@ mod tests {
         remove
             .remove
             .insert(ds[0].uuid.clone(), first.owned[&ds[0].uuid]);
-        let after = apply(&ds, &remove);
+        let mut manager = Devices {
+            library: Library {
+                devices: ds.to_vec(),
+            },
+            observed: first,
+            ..Default::default()
+        };
+        manager
+            .spawn(
+                std::os::unix::net::UnixStream::connect(root.join("pipewire-0")).unwrap(),
+                remove,
+            )
+            .unwrap();
+        assert!(!manager.restoring());
+        assert_eq!(
+            manager.status(None)["removing"][&ds[0].uuid],
+            manager.observed.owned[&ds[0].uuid]
+        );
+        manager.complete().unwrap();
+        assert!(manager.removing.is_empty());
+        let after = manager.observed;
         writeln!(player.stdin.take().unwrap(), "removed").unwrap();
         assert!(player.wait().unwrap().success());
         assert!(after.issues.is_empty(), "{:?}", after.issues);
         assert_eq!(after.owned.len(), 1);
         ds[1].enabled = false;
-        remove.remove = after.owned;
+        let mut remove = Action {
+            remove: after.owned,
+            ..Default::default()
+        };
         assert!(apply(&ds, &remove).owned.is_empty());
         remove.remove.clear();
         let gone = apply(&ds, &remove);

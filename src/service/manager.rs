@@ -632,7 +632,7 @@ impl Manager {
     }
     fn reconcile(&mut self) {
         #[cfg(feature = "production")]
-        if self.devices.busy() {
+        if self.devices.restoring() {
             return;
         }
         let g = self.view.graph.as_ref().unwrap().clone();
@@ -647,6 +647,13 @@ impl Manager {
                     .as_ref()
                     .is_some_and(|j| j.keys.contains(&r.key))
             {
+                continue;
+            }
+            // Intentional detach must not trigger divergence or an immediate
+            // reconnect while the sink waits for WirePlumber to suspend it.
+            #[cfg(feature = "production")]
+            if self.devices.retiring(&g, row) {
+                self.bindings.remove(&r.key);
                 continue;
             }
             if self.fixture_routing() && row.feedback {

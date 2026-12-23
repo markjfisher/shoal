@@ -287,6 +287,10 @@ impl Manager {
             if !r.replace || r.paused.is_some() {
                 continue;
             }
+            #[cfg(feature = "production")]
+            if self.devices.retiring(g, row) {
+                continue;
+            }
             for binding in row.attached() {
                 let Pair((src, _), (sink, _)) = binding.pair;
                 if self.replaced.contains(&src)

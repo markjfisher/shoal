@@ -13,6 +13,10 @@ An ordinary [upgrade](productionizing/owner.md#upgrade-the-existing-daily-instal
 
 **Rename** updates the label in Shoal immediately. Other applications see it on device recreation. **Remove** shows connected peers, the current session's saved route count and available default information before confirmation. Other sessions can also reference this name. Saved routes remain and can wait for a missing device.
 
+When you remove a connected playback output, its wires disappear first. **Removing…** remains visible under Devices while WirePlumber suspends the output, normally about five seconds. You can close the panel or GUI and keep working. `shoal status` also names pending removals. Other device changes wait until removal finishes. Ordinary routing on other devices continues.
+
+If a connection returns, ownership changes or suspension takes longer than eight seconds, Shoal stops the removal and reports the problem under Devices. Some wires may already be disconnected. Check remaining connections before retrying **Remove**. A device with no links can be removed directly. The same checks apply when deactivating imported devices. Wait for completion before stopping the service or restoring the drop-in.
+
 The service stores up to 64 stereo definitions in `$XDG_CONFIG_HOME/shoal/virtual-devices.json` (normally under `~/.config`). They apply across sessions. Closing the GUI or stopping Shoal leaves live devices available until PipeWire exits. Remove unwanted devices before uninstalling. On startup or PipeWire recovery, Shoal restores enabled definitions without the GUI. Use **Refresh** to check ownership or **Retry** after resolving a missing device. A name conflict or lost ownership record can prevent management until the next PipeWire restart. Shoal never takes over a device just because the name matches.
 
 ## Optional import

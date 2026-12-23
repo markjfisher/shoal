@@ -346,7 +346,15 @@ impl Navigation {
         let mut active = false;
         for (i, c) in cards.iter().enumerate() {
             let k = c.node.key;
-            if !m.selected.contains(&k) {
+            if !m.selected.contains(&k)
+                || state.data["virtual_devices"]["removing"]
+                    .as_object()
+                    .is_some_and(|items| {
+                        items
+                            .values()
+                            .any(|v| v.as_u64().is_some() && v.as_u64() == c.node.record.serial)
+                    })
+            {
                 continue;
             }
             let rect =

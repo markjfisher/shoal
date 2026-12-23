@@ -361,6 +361,9 @@ def status(item, machine):
             len(devices["devices"]),
             "defined",
         )
+    for device in devices.get("devices", []):
+        if device["uuid"] in devices.get("removing", {}):
+            print("Removing", device["label"])
     for issue in [devices.get("error"), *devices.get("issues", [])]:
         if issue:
             print("Check Devices", issue)
