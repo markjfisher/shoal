@@ -3,6 +3,7 @@
 use pipewire as pw;
 use pw::{
     properties::properties,
+    proxy::ProxyT,
     spa,
     stream::{StreamBox, StreamFlags},
     types::ObjectType,
@@ -134,12 +135,14 @@ fn run(
         })
         .register();
     let n = source.ports.len();
+    // WirePlumber can reconfigure Stream/Input/Audio adapters after we link
+    // their stereo ports. A Filter owns its port configuration throughout.
     let stream = StreamBox::new(
         &core,
         "Shoal meter",
         properties! {
-            "node.name"=>"shoal.level-monitor",
-            "media.class"=>"Stream/Input/Audio",
+            "node.name"=>crate::graph::Graph::METER_NAME,
+            "media.class"=>crate::graph::Graph::METER_CLASS,
             "media.role"=>"DSP",
             "node.autoconnect"=>"false",
             "node.passive"=>"true",
@@ -208,7 +211,7 @@ fn run(
         StreamFlags::MAP_BUFFERS | StreamFlags::DONT_RECONNECT,
         &mut [spa::pod::Pod::from_bytes(&bytes).ok_or("invalid format")?],
     )?;
-    let mut links: Vec<pw::link::Link> = Vec::new();
+    let mut links = Vec::new();
     let since = Instant::now();
     while frame.strong_count() > 0 {
         main.loop_()
@@ -250,7 +253,7 @@ fn run(
             continue;
         }
         for ((out, _), input) in source.ports.iter().zip(inputs) {
-            links.push(core.create_object(
+            let link: pw::link::Link = core.create_object(
                 "link-factory",
                 &properties! {
                     "link.output.node"=>source.node.0.to_string(),
@@ -260,7 +263,15 @@ fn run(
                     "link.passive"=>"true",
                     "object.linger"=>"false"
                 },
-            )?);
+            )?;
+            // A live proxy alone does not prove that the link still exists.
+            let lost = failed.clone();
+            let listener = link
+                .upcast_ref()
+                .add_listener_local()
+                .removed(move || lost.set(true))
+                .register();
+            links.push((listener, link));
         }
     }
     Ok(())

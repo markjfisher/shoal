@@ -118,6 +118,9 @@ impl Graph {
         graph
     }
 
+    pub(crate) const METER_NAME: &str = "shoal.level-monitor";
+    pub(crate) const METER_CLASS: &str = "Filter";
+
     // PipeWire scheduling helpers have nothing to patch. Keep unknown nodes
     // visible if they have ports, a parent device or a declared media class.
     pub fn for_canvas(mut self) -> Self {
@@ -131,9 +134,7 @@ impl Graph {
                     name: Some(n),
                     class: Some(class),
                     ..
-                } if n == "shoal.level-monitor" && class == "Stream/Input/Audio" => {
-                    Some(c.node.key)
-                }
+                } if n == Self::METER_NAME && class == Self::METER_CLASS => Some(c.node.key),
                 _ => None,
             })
             .collect();

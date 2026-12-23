@@ -931,7 +931,7 @@ mod tests {
         let mut monitor = node();
         if let Facts::Node { name, class, .. } = &mut monitor {
             *name = Some("shoal.level-monitor".into());
-            *class = Some("Stream/Input/Audio".into());
+            *class = Some("Filter".into());
         }
         add(&mut inv, 2, monitor);
         add(&mut inv, 3, port(1, Direction::Output, 0));

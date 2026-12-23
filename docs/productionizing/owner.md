@@ -181,7 +181,7 @@ Right-click an audio card and select **Show level meter**, or use the same check
 
 Meters start off. Shoal saves each choice locally in `interface.json` by session and unique card identity. A card without a unique identity can be metered for its current lifetime. In **Sessions → Settings**, clear **Show enabled level meters** to pause all meters in the window without forgetting your choices.
 
-Rack meters use existing output readings. Other cards need an audio output or monitor port. While a selected card is running and visible at 50% zoom or above, Shoal uses temporary passive PipeWire links. Other tools may display a capture stream called `shoal.level-monitor`. It keeps peak values only and writes no audio files. Closing the GUI, leaving the system graph or hiding the meter releases the subscription. An HDMI monitor port measures the monitor signal, which may differ from the loudness at the hardware output.
+Rack meters use existing output readings. Other cards need an audio output or monitor port. While a selected card is running and visible at 50% zoom or above, Shoal uses temporary passive PipeWire links. Other tools may display a passive filter called `shoal.level-monitor`. It keeps peak values only and writes no audio files. Closing the GUI, leaving the system graph or hiding the meter releases the subscription. An HDMI monitor port measures the monitor signal, which may differ from the loudness at the hardware output.
 
 ## Hardware without a serial number
 
