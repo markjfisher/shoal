@@ -25,6 +25,30 @@ const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
 const LAUNCH: Duration = Duration::from_secs(3);
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum PathEdit {
+    Temporary,
+    Mixer,
+    Structure,
+    #[cfg(feature = "studio")]
+    SavedControl,
+}
+
+impl PathEdit {
+    fn allowed_stopped(self, _production: bool, held: bool, failed: bool) -> bool {
+        if !held && !failed {
+            return self != Self::Temporary;
+        }
+        // A held rack cannot auto-bind. Saving processor settings on it
+        // leaves the hold in place, including across asynchronous capture.
+        match self {
+            #[cfg(feature = "studio")]
+            Self::SavedControl => _production && held,
+            _ => false,
+        }
+    }
+}
+
 pub(super) struct Supervisor {
     #[cfg(feature = "production")]
     live_gate: Option<live::Gate>,
@@ -1026,7 +1050,15 @@ impl Manager {
             temporary,
             running.and_then(|w| w.adjustment.as_ref()),
         )?;
-        self.validate_paths(&draft, id, temporary, false)?;
+        self.validate_paths(
+            &draft,
+            id,
+            if temporary {
+                PathEdit::Temporary
+            } else {
+                PathEdit::Mixer
+            },
+        )?;
         if temporary {
             if change.continuation.is_none()
                 && sup
@@ -1061,13 +1093,7 @@ impl Manager {
         .into())
     }
 
-    pub(super) fn validate_paths(
-        &self,
-        draft: &Session,
-        id: Id,
-        temporary: bool,
-        map: bool,
-    ) -> Result<()> {
+    pub(super) fn validate_paths(&self, draft: &Session, id: Id, edit: PathEdit) -> Result<()> {
         let sup = self.muted.as_ref().unwrap();
         let base = &self.editor.base;
         let g = self.view.graph.as_deref().ok_or("Missing graph")?;
@@ -1078,15 +1104,20 @@ impl Manager {
                 .unique(&session::Selector::Rack { id })
                 .map_err(|_| "Wait for a verified binding")?;
             // Change::apply checks the ticket and addresses before a trim refresh.
-            if map && w.adjustment.is_some() {
+            if !matches!(edit, PathEdit::Temporary | PathEdit::Mixer) && w.adjustment.is_some() {
                 return Err("Temporary target already held".into());
             }
-        } else if temporary
-            || sup.failures.contains_key(&id)
-            || sup.held.contains(&id)
-            || !named(g, &name(&base.uuid, id)).is_empty()
-        {
-            return Err("Requires a verified worker or a clean stopped definition".into());
+        } else {
+            if !named(g, &name(&base.uuid, id)).is_empty() {
+                return Err("Wait for the previous rack node to disappear".into());
+            }
+            if !edit.allowed_stopped(
+                sup.production(),
+                sup.held.contains(&id),
+                sup.failures.contains_key(&id),
+            ) {
+                return Err("Restart the rack before making this change".into());
+            }
         }
         self.preflight(draft)?;
         let risks = session::resolve::rack_feedback(draft, g, &index);
@@ -1118,7 +1149,7 @@ impl Manager {
             .find(|d| d.plan.id == edit.rack)
             .ok_or("Unknown rack")?;
         d.plan = edit.propose(&d.plan)?;
-        self.validate_paths(&draft, edit.rack, false, true)?;
+        self.validate_paths(&draft, edit.rack, PathEdit::Structure)?;
         Ok(draft)
     }
     pub(super) fn map_edit(&mut self, msg: &Message) -> Result<String> {
@@ -1148,4 +1179,19 @@ impl Supervisor {
         w.binding.as_ref()?;
         Some((w.generation, w.adjustment.as_ref()))
     }
+}
+
+#[cfg(all(test, feature = "studio"))]
+#[test]
+fn held_rack_accepts_only_saved_processor_settings() {
+    for failed in [false, true] {
+        assert!(PathEdit::SavedControl.allowed_stopped(true, true, failed));
+        assert!(!PathEdit::SavedControl.allowed_stopped(false, true, failed));
+        for edit in [PathEdit::Structure, PathEdit::Temporary, PathEdit::Mixer] {
+            assert!(!edit.allowed_stopped(true, true, failed));
+        }
+    }
+    assert!(!PathEdit::SavedControl.allowed_stopped(true, false, true));
+    assert!(!PathEdit::Temporary.allowed_stopped(true, false, false));
+    assert!(PathEdit::Structure.allowed_stopped(true, false, false));
 }

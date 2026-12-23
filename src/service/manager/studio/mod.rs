@@ -1,5 +1,6 @@
 //! Offline only. Process lifetime follows committed signal structure, never
 //! windows, individual scalar edits or native worker generations.
+use super::muted::PathEdit;
 use super::*;
 use shoal::{
     dsp::Id,
@@ -262,7 +263,7 @@ impl Manager {
                     rate: RATE,
                     samples: None,
                 };
-                self.validate_paths(&draft, id, false, true)?;
+                self.validate_paths(&draft, id, PathEdit::Structure)?;
                 self.studio.as_mut().unwrap().capture = Some(Capture {
                     runner: Runner::prepare(job)?,
                     draft,
@@ -365,7 +366,7 @@ impl Manager {
                 *c = expected;
                 let upgrade = draft.schema < 5;
                 draft.schema = draft.schema.max(5);
-                self.validate_paths(&draft, id, false, true)?;
+                self.validate_paths(&draft, id, PathEdit::Structure)?;
                 if upgrade {
                     if let Err(e) = self.editor.stage(&draft) {
                         self.active = false;
@@ -426,7 +427,7 @@ impl Manager {
             } else {
                 None
             };
-            self.validate_paths(&draft, id, false, true)?;
+            self.validate_paths(&draft, id, PathEdit::Structure)?;
             if let Some(job) = job {
                 self.studio.as_mut().unwrap().capture = Some(Capture {
                     runner: Runner::prepare(job)?,
@@ -626,7 +627,15 @@ impl Manager {
             None
         };
         chains.retain(|c| c.network.is_some() || !c.processors.is_empty());
-        self.validate_paths(&draft, id, false, true)?;
+        self.validate_paths(
+            &draft,
+            id,
+            if structural {
+                PathEdit::Structure
+            } else {
+                PathEdit::SavedControl
+            },
+        )?;
         if let Some((key, job)) = job {
             self.studio.as_mut().unwrap().capture = Some(Capture {
                 runner: Runner::prepare(job)?,
@@ -686,7 +695,15 @@ impl Manager {
                     .unwrap()
                     .state = states.remove(&key).ok_or("Missing state confirmation")?;
             }
-            self.validate_paths(&draft, rack, false, true)?;
+            self.validate_paths(
+                &draft,
+                rack,
+                if structural {
+                    PathEdit::Structure
+                } else {
+                    PathEdit::SavedControl
+                },
+            )?;
             self.save_chain(draft, rack, structural)
         })();
         self.sequence = published + 1;

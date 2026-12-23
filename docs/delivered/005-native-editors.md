@@ -27,3 +27,11 @@ The existing Voice rack uses LADSPA. The owner added RNNoise mono LV2 to a separ
 Editor Test also reported native worker exit 8. This code covers multiple control and preparation failures. A private replay of the saved rack before and after plugin insertion reproduced a full schedule queue when a further control edit arrived without an intervening audio callback. That demonstrates a failure path, though the original exit did not record its precise cause.
 
 Idle workers can now replace an unconsumed graph update. The first callback applies the latest revision. A running rack still rejects a second outstanding schedule. The saved-rack replay passed after the change. Six focused worker tests passed, including repeated idle edits, live schedule handover and checks for allocations on the audio thread. The change leaves existing recovery holds in place.
+
+### Editing a stopped rack
+
+The owner saw the RNNoise window disappear during a threshold change. The service had refused the edit because Editor Test retained its restart hold. The GUI then closed the helper and hid the reason behind an unconfirmed change warning.
+
+Production now permits saved processor controls on a held rack after its node has disappeared. The same checks run before and after state capture. This leaves the hold intact. Temporary mixer changes, structural edits and conflicting bindings retain their restrictions. A definite refusal returns saved values to the open editor and reports the reason. An uncertain outcome still requires verification.
+
+A private service reproduced the exact refusal with a copy of Editor Test. The corrected release accepted 61% and 65%, validated the resulting session and retained the stopped worker state and hold. Retesting the desktop drag and reopening the window remain outstanding.

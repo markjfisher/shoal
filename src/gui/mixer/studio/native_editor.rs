@@ -29,6 +29,7 @@ struct Editor {
     ready: bool,
     exited: bool,
     rejected: Option<usize>,
+    refusal: Option<String>,
 }
 
 impl Drop for Editor {
@@ -105,13 +106,23 @@ impl Panel {
                         ),
                     );
                 }
+                if s.racks
+                    .as_ref()
+                    .is_some_and(|r| r.workers.iter().any(|w| w.id == rack && w.restart_required))
+                {
+                    ui.colored_label(GOLD, "Rack stopped · saved changes apply on restart");
+                }
                 if e.plugin.label == RN {
                     ui.small(
                         "Editor statistics use a private copy. See Shoal meters for live audio.",
                     );
                 }
             });
-            match e.poll(s, p, rack, current, &self.shown) {
+            let result = e.poll(s, p, rack, current, &self.shown);
+            if let Some(reason) = e.refusal.take() {
+                windows.error = Some(reason);
+            }
+            match result {
                 Ok(true) => {
                     if e.waiting.is_some() || !e.queued.is_empty() {
                         *back = false;
@@ -127,10 +138,7 @@ impl Panel {
         if let Some(error) = &windows.error {
             let mut dismiss = false;
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    GOLD,
-                    format!("Native editor · {error}. Generic controls remain available."),
-                );
+                ui.colored_label(GOLD, format!("Native editor · {error}"));
                 dismiss = ui.small_button("Dismiss").clicked();
             });
             if dismiss {
@@ -183,6 +191,7 @@ impl Editor {
             ready: false,
             exited: false,
             rejected: None,
+            refusal: None,
         })
     }
     fn poll(
@@ -264,12 +273,27 @@ impl Editor {
             }
         }
         if let Some((i, x, at)) = self.waiting {
-            if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(5) {
-                return Err("Change unconfirmed. Check saved controls before reopening".into());
-            }
-            if t.controls[&t.plugin.key(i)] == x {
+            if p.status.failed && !p.status.unknown {
+                // A definite refusal has no pending publication. Re-send the
+                // saved snapshot for every local change, without replaying it.
+                self.waiting = None;
+                self.seen.remove(&i);
+                for j in self.queued.keys() {
+                    self.seen.remove(j);
+                }
+                self.queued.clear();
+                let reason = p
+                    .status
+                    .lines
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("Edit refused");
+                self.refusal = Some(format!("Changes not saved · {reason}"));
+            } else if t.controls[&t.plugin.key(i)] == x {
                 self.seen.insert(i, x);
                 self.waiting = None;
+            } else if p.status.unknown || at.elapsed() > Duration::from_secs(5) {
+                return Err("Change unconfirmed. Check saved controls before reopening".into());
             }
         }
         if self.ready && !self.exited {
