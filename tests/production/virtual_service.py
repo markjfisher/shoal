@@ -16,7 +16,7 @@ with ExitStack() as stack:
     f.stage()
     session = f.session.read_bytes()
     config = f.root / "shoal/virtual-devices.json"
-    drop = f.root / "pipewire/pipewire.conf.d/99-custom-sinks.conf"
+    drop = f.root / "pipewire/pipewire.conf.d/43-studio buses.conf"
     drop.parent.mkdir(parents=True)
     if len(sys.argv) > 1:
         drop.write_bytes(Path(sys.argv[1]).read_bytes())
@@ -79,24 +79,55 @@ with ExitStack() as stack:
     assert settled(1)["owned"] == created["owned"]
     send("remove", uuid=uid)
     assert not settled(0)["devices"]
-    preview = send("inspect")
+    source = str(drop)
+    send("inspect", source="relative.conf", fail=True)
+    send("inspect", source=str(f.root / "missing.conf"), fail=True)
+    preview = send("inspect", source=source)
+    assert preview["source"] == source and preview["drop_in"]
+    assert not settled(0)["devices"]
+    copy = f.root / "43-studio buses.conf"
+    copy.write_bytes(drop.read_bytes())
+    send("stage", source=str(copy), digest=preview["digest"], fail=True)
+    copy.write_text(
+        'context.objects = [ { factory = adapter args = { factory.name = support.null-audio-sink node.name = extra_bus node.description = "Separate bus" media.class = Audio/Sink audio.position = [ FL FR ] } } ]'
+    )
+    other = send("inspect", source=str(copy))
+    assert not other["drop_in"]
+    copy.write_text(copy.read_text() + " ")
+    send("stage", source=str(copy), digest=other["digest"], fail=True)
+    other = send("inspect", source=str(copy))
+    snapshot = copy.read_bytes()
     assert len(preview["devices"]) == 11
     assert not preview["devices"][0]["channel_volumes"]
-    send("stage", digest="changed", fail=True)
-    send("stage", digest=preview["digest"])
+    send("stage", source=source, digest="changed", fail=True)
+    send("stage", source=source, digest=preview["digest"])
     assert not any(d["enabled"] for d in settled(0)["devices"])
     null = settled(0)["devices"][0]
     send("monitor_channels", uuid=null["uuid"], linked=True)
     assert settled(0)["devices"][0]["channel_volumes"]
     send("monitor_channels", uuid=null["uuid"], linked=False)
-    send("activate", fail=True)
+    send("activate", source=source, fail=True)
+    send("inspect", source=source, fail=True)
+    send("stage", source=str(copy), digest=other["digest"])
+    send("activate", source=str(copy))
+    group = settled(1)
+    assert [d["name"] for d in group["devices"] if d["enabled"]] == ["extra_bus"]
+    send("activate", source=source, fail=True)
+    send("deactivate", source=str(copy))
+    assert all(not d["enabled"] for d in settled(0)["devices"])
+    assert copy.read_bytes() == snapshot
+    assert {d["source"] for d in json.loads(config.read_bytes())["devices"]} == {
+        source,
+        str(copy),
+    }
+    print("Independent import and activation passed")
     drop.rename(drop.with_suffix(".disabled"))
     print("Private import staged", len(preview["devices"]), flush=True)
     if len(sys.argv) > 1:
-        send("activate", fail=True)
+        send("activate", source=source, fail=True)
         print("Colliding external names blocked")
     else:
-        send("activate")
+        send("activate", source=source)
         settled(11)
         before = config.read_bytes()
         f.server.stdin.write(b"~")
@@ -108,9 +139,18 @@ with ExitStack() as stack:
             and all(w["render_permitted"] for w in t["muted_workers"]),
             timeout=15,
         )
-        assert len(settled(11)["devices"]) == 11
+        assert len(settled(11)["devices"]) == 12
+        assert not next(d for d in settled(11)["devices"] if d["name"] == "extra_bus")[
+            "enabled"
+        ]
         assert before == config.read_bytes()
-        send("deactivate")
+        send("activate", source=str(copy))
+        settled(12)
+        send("deactivate", source=source)
+        assert [d["name"] for d in settled(1)["devices"] if d["enabled"]] == [
+            "extra_bus"
+        ]
+        send("deactivate", source=str(copy))
         assert all(not d["enabled"] for d in settled(0)["devices"])
         print("Private service restored all eleven once and deactivated them")
     assert f.session.read_bytes() == session

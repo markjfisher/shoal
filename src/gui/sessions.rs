@@ -11,7 +11,7 @@ use crate::{
 use eframe::egui::*;
 use std::{path::PathBuf, time::Duration};
 
-mod files;
+pub(super) mod files;
 mod operations;
 
 #[derive(Clone, Copy, PartialEq)]

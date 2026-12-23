@@ -6,7 +6,7 @@
 
 The Devices panel now separates virtual audio from hardware. The service creates stereo playback buses and microphones independently of the GUI and session. A new bus has low desktop priority. Reattachment checks the server cookie, object serial, adapter, name, class and Shoal marker against a runtime ownership record. Removal also checks the current graph and reports affected peers and session routes before confirmation.
 
-An optional import preserves existing node identities and monitor settings. The owner can change whether playback volume affects a staged output's monitor before activating it. Activation and deactivation operate on the imported group. Ordinary installation leaves the external graph in place.
+An optional import preserves existing node identities and monitor settings. The owner can change whether playback volume affects a staged output's monitor before activating it. Activation and deactivation operate on one source file at a time. Ordinary installation leaves the external graph in place.
 
 ## Private evidence
 

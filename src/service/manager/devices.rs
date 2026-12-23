@@ -16,6 +16,8 @@ struct Device {
     channel_volumes: Option<bool>,
     passthrough: Option<bool>,
     imported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<PathBuf>,
     enabled: bool,
 }
 #[derive(Default)]
@@ -35,6 +37,7 @@ impl Device {
             channel_volumes: Some(true),
             passthrough: Some(true),
             imported: false,
+            source: None,
             enabled: true,
         };
         d.validate()?;
@@ -42,6 +45,12 @@ impl Device {
     }
     fn validate(&self) -> Result<()> {
         session::text(&self.label)?;
+        if self.imported != self.source.is_some() {
+            return Err("Missing or inconsistent virtual device import source".into());
+        }
+        if let Some(path) = &self.source {
+            migration::validate_path(path)?;
+        }
         if self.name.is_empty()
             || self.name.len() > 96
             || !self
@@ -111,8 +120,18 @@ impl Library {
         if !path.try_exists().map_err(|e| e.to_string())? {
             return Ok(Self::default());
         }
-        let data: Self = serde_json::from_slice(&store::read(&path)?)
+        let mut data: Self = serde_json::from_slice(&store::read(&path)?)
             .map_err(|e| format!("{} · {e}", path.display()))?;
+        // The original importer accepted exactly one path and stored no provenance.
+        for d in &mut data.devices {
+            if d.imported && d.source.is_none() {
+                let config = path
+                    .parent()
+                    .and_then(Path::parent)
+                    .ok_or("Missing config root")?;
+                d.source = Some(config.join("pipewire/pipewire.conf.d/99-custom-sinks.conf"));
+            }
+        }
         data.validate()?;
         Ok(data)
     }
@@ -152,12 +171,19 @@ enum Edit {
     Retry {
         uuid: String,
     },
-    Inspect,
+    Inspect {
+        source: PathBuf,
+    },
     Stage {
+        source: PathBuf,
         digest: String,
     },
-    Activate,
-    Deactivate,
+    Activate {
+        source: PathBuf,
+    },
+    Deactivate {
+        source: PathBuf,
+    },
     Refresh,
 }
 #[derive(Default)]
@@ -330,9 +356,9 @@ impl Devices {
                     next.devices.remove(i);
                 }
             }
-            Edit::Inspect => return migration::preview(&next),
-            Edit::Stage { digest } => {
-                let (batch, hash) = migration::read()?;
+            Edit::Inspect { source } => return migration::preview(&next, &source),
+            Edit::Stage { source, digest } => {
+                let (batch, hash) = migration::read(&source)?;
                 if hash != digest {
                     return Err("Drop-in changed · preview again".into());
                 }
@@ -340,24 +366,42 @@ impl Devices {
                 self.commit(next)?;
                 return Ok(json!("Staged · external devices unchanged"));
             }
-            Edit::Activate => {
-                if migration::path()?.try_exists().map_err(|e| e.to_string())? {
-                    return Err(
-                        "Back up and disable 99-custom-sinks.conf and reload PipeWire first".into(),
-                    );
+            Edit::Activate { source } => {
+                migration::validate_path(&source)?;
+                if migration::drop_in(&source) && source.try_exists().map_err(|e| e.to_string())? {
+                    return Err(format!(
+                        "Back up and disable {} and reload PipeWire first",
+                        source.display()
+                    ));
                 }
-                for d in next.devices.iter_mut().filter(|d| d.imported && !d.enabled) {
+                for d in next
+                    .devices
+                    .iter_mut()
+                    .filter(|d| d.source.as_ref() == Some(&source) && !d.enabled)
+                {
                     absent(&d.name)?;
                     d.enabled = true;
                     action.create.insert(d.uuid.clone());
                 }
+                if action.create.is_empty() {
+                    return Err("No staged devices from this file".into());
+                }
             }
-            Edit::Deactivate => {
-                for d in next.devices.iter_mut().filter(|d| d.imported) {
+            Edit::Deactivate { source } => {
+                let mut found = false;
+                for d in next
+                    .devices
+                    .iter_mut()
+                    .filter(|d| d.source.as_ref() == Some(&source))
+                {
+                    found = true;
                     if let Some(&serial) = self.observed.owned.get(&d.uuid) {
                         action.remove.insert(d.uuid.clone(), serial);
                     }
                     d.enabled = false;
+                }
+                if !found {
+                    return Err("No devices from this file".into());
                 }
             }
             Edit::Refresh => (),
@@ -410,7 +454,7 @@ impl Manager {
             Ok(e) => e,
             Err(e) => return error(2, &e.to_string()),
         };
-        if !msg.edit && !matches!(edit, Edit::Inspect) {
+        if !msg.edit && !matches!(edit, Edit::Inspect { .. }) {
             return error(2, "Enable editing");
         }
         match self

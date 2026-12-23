@@ -21,15 +21,22 @@ The service stores up to 64 stereo definitions in `$XDG_CONFIG_HOME/shoal/virtua
 
 ## Optional import
 
-Open **Import from PipeWire…** to preview the user drop-in `pipewire/pipewire.conf.d/99-custom-sinks.conf` under the XDG config directory. This uses `/usr/bin/spa-json-dump` and accepts the stereo null adapters described in the [design](design/virtual-audio-devices.md). Unsupported settings, duplicate definitions or modules block import. Check the names, classes, monitor options and any conflicts. **Stage inactive devices** saves the definitions in Shoal without touching the running devices or drop-in. You can stop here or use **Forget** on inactive entries.
+1. Enable editing and choose **Devices → Virtual audio → Import from file…**. The desktop chooser starts in `$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/` (normally `~/.config/pipewire/pipewire.conf.d/`) if available. Choose a `.conf` file anywhere. If Zenity is unavailable, enter an absolute path and click **Preview**.
+2. Check the full path, names, device types, monitor options and live matches. **Choose another file…** changes the selection. **Cancel** leaves the library unchanged.
+3. **Stage inactive devices** saves a copy of the definitions and their source path in Shoal. If the selected file changed, preview it again. You can stop here or use **Forget** on individual inactive entries.
+4. Repeat for additional files. Each full path has its own group, including when two files have the same filename. **Activate staged devices…** and **Deactivate imported devices…** apply to the selected group. The review lists the devices affected.
 
-For this studio expect eight playback outputs and three microphones. Keep **Monitor follows playback volume** as imported initially. Chrome Audio has it on and Null Audio has it off. To make them consistent, tick it on the staged Null Audio entry before activation. It affects monitor outputs and has no bearing on which device is the desktop default. Changing the staged setting leaves the external instance untouched.
+Shoal reads the selected file using `/usr/bin/spa-json-dump`. It accepts stereo FL/FR null adapters as described in the [design](design/virtual-audio-devices.md). Unsupported settings, duplicate device names or modules block import. It never changes the selected file. The live graph is used to check names and connections. Staged definitions do not track subsequent file edits.
+
+**Standalone files** can stay in place when activating a group. A file in a `pipewire.conf.d` directory is treated as a potential live drop-in. Back it up and disable it before activation. For either kind, matching live devices block activation. If you copied a live drop-in elsewhere, disable the original before taking over its devices.
+
+For this studio, select `99-custom-sinks.conf` and expect eight playback outputs and three microphones. Keep **Monitor follows playback volume** as imported initially. Chrome Audio has it on and Null Audio has it off. To make them consistent, tick it on the staged Null Audio entry before activation. This affects monitor outputs and leaves the desktop default unchanged.
 
 ### Desktop handover only after approval
 
 Allow an audio interruption. Save the layout, pause playback and stop calls and recordings. The desktop may select another output while the original devices are absent. Lower monitoring and keep playback paused until you check the defaults. Shoal does not write desktop defaults.
 
-Run each command separately in one shell and stop on any error. Record the current playback and capture node names and keep the backup path.
+The example below uses the current studio drop-in. For another file, set `file` to the exact path shown above its group. Run each command separately in one shell and stop on any error. Record the current playback and capture node names and keep the backup path.
 
 ```bash
 wpctl status -n
@@ -49,13 +56,13 @@ mv -- "$file" "$backup/disabled"
 systemctl --user restart pipewire.service pipewire-pulse.service wireplumber.service
 ```
 
-Wait for Shoal to reconnect and the external devices to disappear. Choose **Activate staged devices…** and review the list. If a name is still occupied, check for another definition. Never remove a foreign device to force activation.
+Wait for Shoal to reconnect and the external devices to disappear. Choose **Activate staged devices…** under that source path and review the list. If a name is still occupied, check for another definition. Never remove a foreign device to force activation.
 
 Run `shoal status` and `wpctl status -n`. Check for one instance of each device, Null Audio (`null_sink`) as playback default and the previous microphone as capture default. If necessary, use `wpctl set-default ID` separately for each changed default with its **current** numeric ID. Confirm the saved connections and levels before resuming playback. An application that started before the devices appeared may need its output reselected or stream reopened.
 
 ### Undo the handover
 
-Pause audio again. Choose **Deactivate imported devices…**, review the impact and confirm. Check that the managed instances have disappeared. Leave the inactive definitions for later or forget them. If activation never happened, skip deactivation. With the same shell variables, verify the original, restore it only if the path is free and restart the services.
+Pause audio again. Choose **Deactivate imported devices…** under that source path, review the impact and confirm. Check that the managed instances have disappeared. Leave the inactive definitions for later or forget them. If activation never happened, skip deactivation. With the same shell variables, verify the original, restore it only if the path is free and restart the services.
 
 ```bash
 cmp -- "$backup/original" "$backup/disabled"

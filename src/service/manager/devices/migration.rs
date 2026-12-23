@@ -1,4 +1,4 @@
-//! Read one explicit XDG drop-in as data. No module loading or execution.
+//! Read a selected PipeWire file as data. No module loading or execution.
 use super::*;
 use sha2::{Digest, Sha256};
 #[derive(Deserialize)]
@@ -33,15 +33,31 @@ struct Args {
     #[serde(rename = "monitor.passthrough")]
     passthrough: Option<bool>,
 }
-pub(super) fn path() -> Result<PathBuf> {
-    Ok(store::device_path()?
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("pipewire/pipewire.conf.d/99-custom-sinks.conf"))
+pub(super) fn validate_path(path: &Path) -> Result<()> {
+    if !path.is_absolute()
+        || path.extension().and_then(|x| x.to_str()) != Some("conf")
+        || path.to_str().is_none_or(|s| s.contains(['\n', '\r', '\0']))
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("Select an absolute path to a PipeWire .conf file".into());
+    }
+    Ok(())
 }
-fn parse(data: &[u8]) -> Result<Library> {
+
+// An exported copy can stay in place. A drop-in could recreate the same
+// devices at login even if none are visible on the current server.
+pub(super) fn drop_in(path: &Path) -> bool {
+    path.parent().is_some_and(|dir| {
+        dir.ends_with("pipewire.conf.d")
+            || dir
+                .canonicalize()
+                .is_ok_and(|p| p.ends_with("pipewire.conf.d"))
+    })
+}
+
+fn parse(data: &[u8], path: &Path) -> Result<Library> {
     let file: DropIn =
         serde_json::from_slice(data).map_err(|e| format!("Unsupported drop-in · {e}"))?;
     if !file.modules.is_empty() || file.objects.is_empty() {
@@ -63,31 +79,37 @@ fn parse(data: &[u8]) -> Result<Library> {
         device.channel_volumes = a.volumes;
         device.passthrough = a.passthrough;
         device.imported = true;
+        device.source = Some(path.to_owned());
         device.enabled = false;
         batch.devices.push(device);
     }
     batch.validate()?;
     Ok(batch)
 }
-pub(super) fn read() -> Result<(Library, String)> {
-    let path = path()?;
-    let source = store::read(&path)?;
+pub(super) fn read(path: &Path) -> Result<(Library, String)> {
+    validate_path(path)?;
+    let source = store::read(path)?;
     if source.len() > 256 * 1024 {
         return Err("Drop-in exceeds 256 KiB".into());
     }
     let out = std::process::Command::new("/usr/bin/spa-json-dump")
-        .arg(&path)
+        .arg(path)
         .output()
         .map_err(|e| format!("Cannot run spa-json-dump · {e}"))?;
-    if !out.status.success() || store::read(&path)? != source {
+    if !out.status.success() || store::read(path)? != source {
         return Err("Cannot parse drop-in or file changed".into());
     }
-    Ok((parse(&out.stdout)?, format!("{:x}", Sha256::digest(source))))
+    let digest = Sha256::new()
+        .chain_update(path.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(source)
+        .finalize();
+    Ok((parse(&out.stdout, path)?, format!("{digest:x}")))
 }
-pub(super) fn preview(current: &Library) -> Result<Value> {
-    let (batch, digest) = read()?;
+pub(super) fn preview(current: &Library, path: &Path) -> Result<Value> {
+    let (batch, digest) = read(path)?;
     let mut union = current.clone();
     union.devices.extend(batch.devices.clone());
     union.validate()?;
-    Ok(json!({"digest":digest,"devices":batch.devices}))
+    Ok(json!({"source":path,"drop_in":drop_in(path),"digest":digest,"devices":batch.devices}))
 }
