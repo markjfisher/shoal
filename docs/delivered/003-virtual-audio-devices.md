@@ -18,7 +18,24 @@ An optional import preserves existing node identities and monitor settings. The 
 
 The owner created Test Audio alongside the external definitions, added and recreated temporary stereo sends from Chromium and verified meter response, gain and mute independently of Chrome Audio. Revision 575 stayed unchanged. Rename preserved the PipeWire name. The removal review showed Chromium, zero saved routes and the correct default status.
 
-Removing the connected device paused YouTube twice. Manually disconnecting the temporary branch before removal preserved playback. The replacement candidate disconnects the selected devices’ links, waits for PipeWire confirmation and rechecks identity before removing the devices. This also applies to group deactivation. The isolated stereo test verified that the surviving playback and monitor links kept their serials and the captured samples stayed correct during removal. Repeat the connected removal in Chromium after upgrading to confirm the desktop outcome.
+Removing the connected device paused YouTube twice. Manually disconnecting the temporary branch before removal preserved playback. The replacement candidate disconnects the selected devices’ links, waits for PipeWire confirmation and rechecks identity before removing the devices. This also applies to group deactivation. The isolated stereo test verified that the surviving playback and monitor links kept their serials and the captured samples stayed correct during removal. The owner reproduced the pause on the verified installed build `d52cb85224070422` (`d9b05d88`). The sample test alone missed a media control event.
+
+## Chromium pause investigation
+
+A private D-Bus session, PipeWire 1.6.12, pipewire-pulse and WirePlumber 0.5.19 ran the native lifecycle test with a fresh headless Chromium profile playing a local WAV. The player fed both the original stereo sink and a disposable Shoal sink. The following observations came from the private server.
+
+| Removal path | Result |
+| --- | --- |
+| Disconnect and confirm with PipeWire, then delete | WirePlumber sent MPRIS Pause. Chromium paused while the original stereo links and Pulse stream were still present. |
+| Wait for PipeWire idle and another server round trip | Pause still reproduced. |
+| Disconnect manually, then delete separately | Playback continued. |
+| Delete a never-connected sink | Playback continued. |
+| Disable `linking.pause-playback` only on the private server | No Pause, playback continued. |
+| Prototype waiting for policy suspension after disconnection | No Pause, playback continued. Suspension took about five seconds. |
+
+In the baseline trace WirePlumber logged its pause decision at 12:41:13.691285, D-Bus recorded the call at 12:41:13.691391 and Chromium logged the pause at 12:41:13.691767. The [WirePlumber policy](https://github.com/PipeWire/wireplumber/blob/0.5.19/src/scripts/linking/mpris-pause.lua) defers updates to its link history across its own core sync. Shoal's sync cannot guarantee that history has caught up. The desktop policy remains enabled.
+
+The prototype was experimental. Pending a correction, disconnect the temporary branch separately before removing the sink. A future fix should leave unrelated routing responsive, recheck ownership and links before deletion and handle desktops where suspension is disabled. Verify both surviving audio and the absence of a player pause.
 
 ## Owner evaluation pending
 
