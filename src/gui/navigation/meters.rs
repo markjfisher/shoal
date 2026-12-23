@@ -69,6 +69,7 @@ pub(super) struct Meters {
     temporary: HashSet<Token>,
     selected: HashSet<Token>,
     paused: bool,
+    hold_peaks: bool,
     resolved: Option<(u64, u64)>,
     pub(super) watch: Option<Reports>,
     taps: HashMap<Token, Tap>,
@@ -101,11 +102,16 @@ struct Display {
     unavailable: bool,
 }
 impl Display {
-    fn update(&mut self, levels: Vec<f32>, now: f64) {
-        self.held.resize(levels.len(), (0., 0.));
-        for (h, &value) in self.held.iter_mut().zip(&levels) {
-            if value >= h.0 || now >= h.1 {
-                *h = (value, now + 0.65);
+    fn update(&mut self, levels: Vec<f32>, now: f64, hold: bool) {
+        // A suspended node or gap in worker reports isn't a new channel layout.
+        if !levels.is_empty() || !hold {
+            if self.held.len() != levels.len() {
+                self.held = vec![(0., 0.); levels.len()];
+            }
+            for (held, &value) in self.held.iter_mut().zip(&levels) {
+                if value >= held.0 || (!hold && now >= held.1) {
+                    *held = (value, now + 0.65);
+                }
             }
         }
         self.levels = levels;
@@ -135,16 +141,17 @@ impl Display {
         } else {
             "Output peaks · dBFS".to_string()
         };
-        for (i, &v) in self.levels.iter().enumerate() {
-            let lane = match self.levels.len() {
+        let lanes = self.levels.len().max(self.held.len());
+        for i in 0..lanes {
+            let lane = match lanes {
                 1 => "Mono".into(),
                 2 => ["L", "R"][i].into(),
                 _ => format!("Channel {}", i + 1),
             };
             tip.push_str(&format!(
                 "\n{lane}   {}   hold {}",
-                db(v),
-                db(self.held.get(i).map_or(v, |h| h.0))
+                self.levels.get(i).map_or_else(|| "—".into(), |v| db(*v)),
+                self.held.get(i).map_or_else(|| "—".into(), |v| db(v.0))
             ));
         }
         response.on_hover_text(format!("{tip}\nDouble-click to clear peak hold"));
@@ -225,6 +232,12 @@ impl Navigation {
                 self.patch.warn(ctx, e);
             }
         }
+        if m.hold_peaks != prefs.hold_peaks {
+            m.hold_peaks = prefs.hold_peaks;
+            for d in m.displays.values_mut() {
+                d.held.clear();
+            }
+        }
         // Camera motion and peak updates do not change hardware identity.
         if m.resolved == Some(version) && m.paused == prefs.pause_meters {
             return;
@@ -297,7 +310,12 @@ impl Navigation {
 
     pub(in crate::gui) fn stop_meters(&mut self) {
         self.meters.taps.clear();
-        self.meters.displays.clear();
+        self.meters.displays.retain(|k, d| {
+            d.rect = None;
+            d.running = false;
+            d.levels.clear();
+            self.meters.selected.contains(k) && !self.meters.paused
+        });
         self.meters.watch = None;
     }
     pub(in crate::gui) fn prepare_meters(&mut self, ctx: &Context, g: &Graph, clip: Rect) {
@@ -349,7 +367,7 @@ impl Navigation {
             d.stereo = audio(c).count() == 2;
             d.unavailable = false;
             if !matches!(&c.node.record.facts,Facts::Node{state:Some(s),..} if s=="running") {
-                d.update(vec![], now);
+                d.update(vec![], now, m.hold_peaks);
                 continue;
             }
             d.running = true;
@@ -383,7 +401,7 @@ impl Navigation {
                 let tap = &m.taps[&k];
                 if Arc::weak_count(&tap.frame) == 0 {
                     d.unavailable = true;
-                    d.update(vec![], now);
+                    d.update(vec![], now, m.hold_peaks);
                     continue;
                 }
                 active = true;
@@ -400,9 +418,9 @@ impl Navigation {
             if let Some(v) = &levels {
                 d.stereo = v.len() == 2;
             }
-            d.update(levels.unwrap_or_default(), now);
+            d.update(levels.unwrap_or_default(), now, m.hold_peaks);
         }
-        m.displays.retain(|_, d| d.rect.is_some());
+        m.displays.retain(|k, _| m.selected.contains(k));
         m.taps
             .retain(|k, _| m.displays.get(k).is_some_and(|d| d.running));
         if !need_watch {
@@ -434,21 +452,36 @@ impl Navigation {
 fn overload_and_hold_are_per_output_and_expire() {
     assert_eq!([0., 0.5, 1., 1.25].map(segments), [0, 6, 7, 8]);
     let mut d = Display::default();
-    d.update(vec![1.25, 0.], 1.);
-    d.update(vec![0., 0.25], 1.1);
+    d.update(vec![1.25, 0.], 1., false);
+    d.update(vec![0., 0.25], 1.1, false);
     assert_eq!(d.held[0].0, 1.25);
     assert_eq!(d.held[1].0, 0.25);
-    d.update(vec![0., 0.], 1.7);
+    d.update(vec![0., 0.], 1.7, false);
     assert_eq!(d.held[0].0, 0.);
     assert_eq!(d.held[1].0, 0.25);
-    d.update(vec![], 1.8);
+    d.update(vec![], 1.8, false);
     assert!(d.held.is_empty());
+}
+
+#[test]
+fn manual_hold_survives_silence_and_idle_until_cleared() {
+    let mut d = Display::default();
+    d.update(vec![1.25, 0.], 1., true);
+    d.update(vec![0., 0.25], 2., true);
+    d.update(vec![], 60., true);
+    assert_eq!(d.held[0].0, 1.25);
+    assert_eq!(d.held[1].0, 0.25);
+    d.held.clear();
+    d.update(vec![0.1, 0.], 61., true);
+    assert_eq!(d.held[0].0, 0.1);
+    d.update(vec![0.05], 62., true);
+    assert_eq!(d.held[0].0, 0.05);
 }
 
 #[test]
 fn pause_preserves_per_session_choices_and_other_preferences() {
     let mut prefs: Interface = serde_json::from_str(r#"{"show_video_nodes":true}"#).unwrap();
-    assert!(!prefs.pause_meters && prefs.meters.is_empty());
+    assert!(!prefs.hold_peaks && !prefs.pause_meters && prefs.meters.is_empty());
     prefs.meters.push((
         "studio-id".into(),
         Selector::Virtual {
@@ -457,7 +490,8 @@ fn pause_preserves_per_session_choices_and_other_preferences() {
         },
     ));
     prefs.pause_meters = true;
+    prefs.hold_peaks = true;
     let loaded: Interface = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert_eq!(loaded.meters, prefs.meters);
-    assert!(loaded.show_video_nodes && loaded.pause_meters);
+    assert!(loaded.hold_peaks && loaded.show_video_nodes && loaded.pause_meters);
 }

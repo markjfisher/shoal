@@ -86,6 +86,8 @@ Resume manual operation with `shoal start`. For startup failures inspect `system
 
 Select an application or device node on the system graph. **Live volume** appears in the Inspector when the node reports levels or mute. Enable editing to change writable controls. Release the slider to apply a change, choose **100%** for unity, or toggle mute. Scrolling over the slider leaves the level alone. Amber indicates amplification. Shoal uses the desktop volume scale from 0 to 150% and displays the corresponding dB value. External changes appear here too. The desktop controls persistence of these levels. Shoal never restores them from the studio document.
 
+For virtual devices built with PipeWire’s null audio adapter, Shoal uses monitor volume and mute when ordinary channel controls do not affect the outgoing signal. The card and Inspector show that monitor setting, which can differ from a desktop mixer’s volume. Changing a source affects every consumer of its capture ports. For example, a recording rack fed by Discord Microphone follows its level. A separate source fed directly by Voice remains independent.
+
 On writable mono and linked stereo cards such as **Chrome Audio**, drag the dB value horizontally to change the desktop volume on release. Double-click to restore **100%** (0.0 dB). Click **M** to toggle mute where supported. The card follows external volume changes. Use the Inspector for unequal, unlinked or multichannel levels.
 
 For a stereo node with matching levels, **Link FL and FR** starts on. Uncheck it for separate sliders. Linking unequal channels leaves them unchanged until the next adjustment sets them to the same value. Multichannel devices keep individual sliders.
@@ -187,7 +189,7 @@ A dash means no reading is available. Closing the panel, minimising the GUI or l
 
 ## Live card meters
 
-Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS and double-click to clear peak hold. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.
+Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS. Peak markers last 650 ms by default. Enable **Sessions → Settings → Hold peaks until cleared** to retain the highest observed level per channel through silence. Double-click a meter to clear its peaks. Only the preference is saved. Disabling the meter, pausing all meters or replacing the node clears the readings. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.
 
 Meters start off. Shoal saves each choice locally in `interface.json` by session and unique card identity. A card without a unique identity can be metered for its current lifetime. In **Sessions → Settings**, clear **Show enabled level meters** to pause all meters in the window without forgetting your choices.
 

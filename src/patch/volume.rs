@@ -26,6 +26,8 @@ pub struct Level {
     pub token: Token,
     pub values: Vec<f32>,
     scalar: bool,
+    #[serde(default)]
+    monitor: bool,
     pub channels: Vec<u32>,
     pub mute: Option<bool>,
     pub adjustable: bool,
@@ -57,10 +59,13 @@ struct Pending {
 
 // Pod::as_bytes excludes trailing alignment. The SPA deserializer consumes
 // that padding too, including for mono and odd channel counts.
-fn array(pod: &Pod) -> Option<ValueArray> {
+fn decode(pod: &Pod) -> Option<Value> {
     let mut bytes = pod.as_bytes().to_vec();
     bytes.resize(bytes.len().next_multiple_of(8), 0);
-    match PodDeserializer::deserialize_any_from(&bytes).ok()?.1 {
+    Some(PodDeserializer::deserialize_any_from(&bytes).ok()?.1)
+}
+fn array(pod: &Pod) -> Option<ValueArray> {
+    match decode(pod)? {
         Value::ValueArray(a) => Some(a),
         _ => None,
     }
@@ -74,6 +79,20 @@ pub enum Confirmation {
 }
 
 impl Level {
+    fn volume_key(&self) -> u32 {
+        if self.monitor {
+            SPA_PROP_monitorVolumes
+        } else {
+            SPA_PROP_channelVolumes
+        }
+    }
+    fn mute_key(&self) -> u32 {
+        if self.monitor {
+            SPA_PROP_monitorMute
+        } else {
+            SPA_PROP_mute
+        }
+    }
     pub fn stereo(&self) -> bool {
         self.values.len() == 2
             && self.channels.len() == 2
@@ -81,21 +100,49 @@ impl Level {
             && self.channels.contains(&SPA_AUDIO_CHANNEL_FR)
     }
     #[allow(non_upper_case_globals)] // SPA property names
-    fn parse(token: Token, pod: &Pod, write: bool) -> Option<Self> {
+    fn parse(token: Token, pod: &Pod, write: bool, null_channels: Option<bool>) -> Option<Self> {
+        // Null adapters expose both controls even when the ordinary channel
+        // volume and mute are bypassed. Prefer live adapter params over defaults.
+        let object = pod.as_object().ok()?;
+        let monitor = null_channels.is_some_and(|default| {
+            let linked = object
+                .props()
+                .find(|p| p.key().0 == SPA_PROP_params)
+                .and_then(|p| decode(p.value()))
+                .and_then(|v| {
+                    let Value::Struct(params) = v else {
+                        return None;
+                    };
+                    params
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .find_map(|pair| match pair {
+                            [Value::String(key), Value::Bool(b)]
+                                if key == "monitor.channel-volumes" =>
+                            {
+                                Some(*b)
+                            }
+                            _ => None,
+                        })
+                });
+            !linked.unwrap_or(default)
+        });
         let mut l = Self {
             token,
             values: vec![],
-            scalar: true,
+            scalar: !monitor,
+            monitor,
             channels: vec![],
             mute: None,
             adjustable: false,
             mutable: false,
         };
-        for p in pod.as_object().ok()?.props() {
+        for p in object.props() {
             let writable = write && p.flags().bits() & SPA_POD_PROP_FLAG_READONLY == 0;
             let v = p.value();
             match p.key().0 {
-                SPA_PROP_mute => {
+                key if key == l.mute_key() => {
                     l.mute = Some(v.get_bool().ok()?);
                     l.mutable = writable;
                 }
@@ -103,7 +150,7 @@ impl Level {
                     l.values = vec![v.get_float().ok()?];
                     l.adjustable = writable;
                 }
-                SPA_PROP_channelVolumes => {
+                key if key == l.volume_key() => {
                     let ValueArray::Float(a) = array(v)? else {
                         return None;
                     };
@@ -128,7 +175,7 @@ impl Level {
         let (key, value) = match action {
             Action::Mute(m) if self.mute.is_some() && self.mutable => {
                 self.mute = Some(m);
-                (SPA_PROP_mute, Value::Bool(m))
+                (self.mute_key(), Value::Bool(m))
             }
             Action::Volume {
                 index,
@@ -149,7 +196,7 @@ impl Level {
                     (SPA_PROP_volume, Value::Float(v))
                 } else {
                     (
-                        SPA_PROP_channelVolumes,
+                        self.volume_key(),
                         Value::ValueArray(ValueArray::Float(self.values.clone())),
                     )
                 }
@@ -167,8 +214,8 @@ impl Level {
     }
 }
 impl Bank {
-    pub fn observe(&mut self, token: Token, pod: &Pod, write: bool) {
-        let Some(level) = Level::parse(token, pod, write) else {
+    pub fn observe(&mut self, token: Token, pod: &Pod, write: bool, null_channels: Option<bool>) {
+        let Some(level) = Level::parse(token, pod, write, null_channels) else {
             self.remove(token.id);
             return;
         };
@@ -257,6 +304,7 @@ fn native_edit_preserves_surround_and_rejects_stale_or_invalid_writes() {
         adjustable: true,
         mutable: true,
         scalar: false,
+        monitor: false,
     };
     let mut bank = Bank::default();
     bank.levels.insert(token, level.clone());
@@ -278,7 +326,7 @@ fn native_edit_preserves_surround_and_rejects_stale_or_invalid_writes() {
     }
     bank.begin(edit(false, 150.), "boost".into()).unwrap();
     bank.dispatch(|t, p| {
-        let values = Level::parse(t, p, true).unwrap();
+        let values = Level::parse(t, p, true, None).unwrap();
         assert_eq!(values.values, [3.375, 0.5, 1.]);
         assert!(values.mute.is_none());
         Some(8)
@@ -295,4 +343,86 @@ fn native_edit_preserves_surround_and_rejects_stale_or_invalid_writes() {
     bank.levels.get_mut(&token).unwrap().mute = Some(true);
     bank.dispatch(|_, _| panic!("stale"));
     assert_eq!(bank.finish(), Some(("race".into(), Confirmation::Rejected)));
+}
+
+#[test]
+fn virtual_controls_read_and_write_the_same_effective_properties() {
+    let token = crate::model::Inventory::new(1).announce(40);
+    for (null, linked, monitor) in [
+        (Some(true), false, true),
+        (Some(false), true, false),
+        (None, false, false),
+    ] {
+        let props = Value::Object(Object {
+            type_: SPA_TYPE_OBJECT_Props,
+            id: SPA_PARAM_Props,
+            properties: vec![
+                Property::new(SPA_PROP_mute, Value::Bool(true)),
+                Property::new(SPA_PROP_monitorMute, Value::Bool(false)),
+                Property::new(
+                    SPA_PROP_channelVolumes,
+                    Value::ValueArray(ValueArray::Float(vec![0.000115; 2])),
+                ),
+                Property::new(
+                    SPA_PROP_monitorVolumes,
+                    Value::ValueArray(ValueArray::Float(vec![1.; 2])),
+                ),
+                Property::new(
+                    SPA_PROP_params,
+                    Value::Struct(vec![
+                        Value::String("monitor.channel-volumes".into()),
+                        Value::Bool(linked),
+                    ]),
+                ),
+            ],
+        });
+        let bytes = PodSerializer::serialize(std::io::Cursor::new(vec![]), &props)
+            .unwrap()
+            .0
+            .into_inner();
+        let mut l = Level::parse(token, Pod::from_bytes(&bytes).unwrap(), true, null).unwrap();
+        assert_eq!(l.monitor, monitor);
+        assert_eq!(l.values, vec![if monitor { 1. } else { 0.000115 }; 2]);
+        assert_eq!(l.mute, Some(!monitor));
+        let bytes = l.apply(Action::Mute(monitor)).unwrap();
+        let p = Pod::from_bytes(&bytes)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .props()
+            .next()
+            .unwrap();
+        assert_eq!(
+            p.key().0,
+            if monitor {
+                SPA_PROP_monitorMute
+            } else {
+                SPA_PROP_mute
+            }
+        );
+        assert_eq!(p.value().get_bool().unwrap(), monitor);
+        let bytes = l
+            .apply(Action::Volume {
+                index: 0,
+                linked: false,
+                percent: 50.,
+            })
+            .unwrap();
+        let p = Pod::from_bytes(&bytes)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .props()
+            .next()
+            .unwrap();
+        assert_eq!(
+            p.key().0,
+            if monitor {
+                SPA_PROP_monitorVolumes
+            } else {
+                SPA_PROP_channelVolumes
+            }
+        );
+        assert_eq!(l.values[0], 0.125);
+    }
 }

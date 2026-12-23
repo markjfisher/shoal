@@ -771,6 +771,24 @@ impl Library {
             }
             ui.label("Choose meters on individual cards. Switching this off stops monitoring and keeps your choices.");
             ui.separator();
+            let mut hold = self.interface.hold_peaks;
+            if ui
+                .add_enabled(
+                    self.message.is_empty(),
+                    Checkbox::new(&mut hold, "Hold peaks until cleared"),
+                )
+                .changed()
+            {
+                let mut next = store::Interface::load()?;
+                next.hold_peaks = hold;
+                next.save()?;
+                self.interface = next;
+                ui.ctx().request_repaint();
+            }
+            ui.label(
+                "Double-click a meter to clear its peaks. With this off, peak markers last 650 ms.",
+            );
+            ui.separator();
             ui.heading("Connections");
             let mut confirm = self.interface.confirm_external_disconnect;
             let checkbox = ui.add_enabled(

@@ -299,8 +299,11 @@ fn bind(
             #[cfg(feature = "service")]
             let writable = Rc::new(Cell::new(false));
             #[cfg(feature = "service")]
+            let null_channels = Rc::new(Cell::new(None));
+            #[cfg(feature = "service")]
             let builder = if let Some(bank) = $access.clone() {
                 let writable = writable.clone();
+                let null_channels = null_channels.clone();
                 let current = model.clone();
                 builder.param(move |_, param, index, _, pod| {
                     // Later Props objects can describe plugins on the node.
@@ -309,7 +312,7 @@ fn bind(
                     {
                         let mut levels = bank.lock().unwrap();
                         if let Some(pod) = pod {
-                            levels.observe(token, pod, writable.get());
+                            levels.observe(token, pod, writable.get(), null_channels.get());
                         } else {
                             levels.remove(token.id);
                         }
@@ -332,6 +335,11 @@ fn bind(
                     }
                     #[cfg(feature = "service")]
                     if $node_props && inv.current(token) {
+                        if let Some(props) = $info.props() {
+                            let virtual_audio = props.get("factory.name") == Some("support.null-audio-sink")
+                                && matches!(props.get("media.class"), Some("Audio/Sink" | "Audio/Sink/Virtual" | "Audio/Source/Virtual" | "Audio/Source"));
+                            null_channels.set(virtual_audio.then(|| Properties(Some(props)).flag("monitor.channel-volumes").unwrap_or(false)));
+                        }
                         update_playback(&mut inv, id, $info.props());
                     }
                     )?

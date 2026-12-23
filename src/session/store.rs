@@ -606,6 +606,7 @@ pub struct Interface {
     pub confirm_external_disconnect: bool,
     pub show_video_nodes: bool,
     pub pause_meters: bool,
+    pub hold_peaks: bool,
     pub meters: Vec<(String, Selector)>,
 }
 impl Interface {
