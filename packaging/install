@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Select a payload and publish its user unit without starting or enabling it."""
+"""Select a payload and publish its desktop files and user unit without starting or enabling it."""
 
 import argparse, hashlib, json, os, shutil, tempfile
 from pathlib import Path
@@ -20,26 +20,43 @@ def unit_text(payload):
     return template.replace("%h/.local/bin/shoal", json.dumps(path, ensure_ascii=False))
 
 
-def publish_unit():
-    text = unit_text(dest)
-    if unit.is_symlink():
-        raise SystemExit(f"Refusing to replace linked unit {unit}")
-    if unit.exists():
-        existing = unit.read_text()
-        if existing == text:
-            return
-        previous = entry.resolve().parent
-        if not (previous / unit.name).is_file() or existing != unit_text(previous):
-            raise SystemExit(f"Refusing to overwrite modified unit {unit}")
-    unit.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=unit.parent, delete=False) as f:
-        try:
-            f.write(text)
-            f.flush()
-            os.fchmod(f.fileno(), 0o644)
-            os.replace(f.name, unit)
-        finally:
-            Path(f.name).unlink(missing_ok=True)
+def desktop_text(payload):
+    # Exec has its own quoting rules inside the desktop file's string escaping.
+    path = str(entry).replace("%", "%%")
+    for char in ("\\", '"', "`", "$"):
+        path = path.replace(char, "\\" + char)
+    path = path.replace("\\", "\\\\")
+    return (
+        (payload / "shoal.desktop")
+        .read_text()
+        .replace("Exec=shoal gui", f'Exec="{path}" gui')
+    )
+
+
+def publish_files():
+    changes = {}
+    for path, render in integrations.items():
+        text = render(dest)
+        if path.is_symlink():
+            raise SystemExit(f"Refusing to replace symlink {path}")
+        if path.exists():
+            existing = path.read_text()
+            if existing == text:
+                continue
+            previous = entry.resolve().parent
+            if not (previous / path.name).is_file() or existing != render(previous):
+                raise SystemExit(f"Refusing to overwrite modified file {path}")
+        changes[path] = text
+    for path, text in changes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+            try:
+                f.write(text)
+                f.flush()
+                os.fchmod(f.fileno(), 0o644)
+                os.replace(f.name, path)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
 
 
 a = argparse.ArgumentParser()
@@ -58,11 +75,24 @@ data = Path(os.environ.get("XDG_DATA_HOME", ""))
 if not standard or not data.is_absolute():
     data = prefix / "share"
 unit = data / "systemd/user/shoal.service"
+integrations = {
+    unit: unit_text,
+    data
+    / "icons/hicolor/scalable/apps/shoal.svg": lambda payload: (
+        payload / "shoal.svg"
+    ).read_text(),
+    data / "applications/shoal.desktop": desktop_text,
+}
 if args.uninstall:
     verify(dest, files)
     if entry.resolve() == dest / "shoal":
-        if not unit.is_symlink() and unit.is_file() and unit.read_text() == unit_text(dest):
-            unit.unlink()
+        for path, render in integrations.items():
+            if (
+                not path.is_symlink()
+                and path.is_file()
+                and path.read_text() == render(dest)
+            ):
+                path.unlink()
         entry.unlink()
     for name in files:
         (dest / name).unlink()
@@ -79,7 +109,7 @@ else:
         for name in files:
             shutil.copy2(source / name, dest / name)
     verify(dest, files)
-    publish_unit()
+    publish_files()
     tmp = entry.with_name(".shoal-" + str(os.getpid()))
     tmp.symlink_to(dest / "shoal")
     tmp.replace(entry)

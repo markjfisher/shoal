@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Shoal
+GenericName=Audio Patchbay
+Comment=Open the PipeWire graph and audio racks
+Exec=shoal gui
+Icon=shoal
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=PipeWire;Routing;Mixer;Sound;
+StartupWMClass=shoal

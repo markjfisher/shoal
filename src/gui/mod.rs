@@ -37,6 +37,7 @@ pub fn run(path: PathBuf, name: Option<String>, attach: bool) -> Result<(), Stri
     let library = sessions::Library::start(name.filter(|_| !attach))?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_app_id("shoal")
             .with_inner_size([1600., 960.])
             .with_min_inner_size([700., 480.]),
         ..Default::default()

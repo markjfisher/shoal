@@ -27,6 +27,8 @@ with contextlib.ExitStack() as stack:
     cfg.write_text('[session]\ndefault="studio.json"\n')
     cli = f.root / ".local/bin/shoal"
     unit = f.root / "data/systemd/user/shoal.service"
+    desktop = f.root / "data/applications/shoal.desktop"
+    icon = f.root / "data/icons/hicolor/scalable/apps/shoal.svg"
     wanted = f.root / "systemd/user/default.target.wants/shoal.service"
 
     def run(*args):
@@ -35,6 +37,12 @@ with contextlib.ExitStack() as stack:
     # --root forces offline unit-file operations using only the fixture's XDG paths.
     offline = ["systemctl", "--user", "--root=/", "--no-reload"]
     run(kit / "install")
+    launcher = desktop.read_text().splitlines()
+    assert f'Exec="{cli}" gui' in launcher and "Terminal=false" in launcher
+    assert (
+        "Icon=shoal" in launcher
+        and icon.read_bytes() == (kit / "shoal.svg").read_bytes()
+    )
     assert unit.is_file() and not wanted.is_symlink()
     run(*offline, "enable", unit.name)
     run(kit / "install")
@@ -84,5 +92,6 @@ with contextlib.ExitStack() as stack:
     assert not f.session.with_suffix(".running").exists()
     assert f.links() == f.original and f.session.read_bytes() == data
     run(kit / "install", "--uninstall")
+    assert not desktop.exists() and not icon.exists()
     assert not cli.is_symlink() and not unit.exists()
     print("PASS headless readiness, studio restoration, single owner and clean stop")

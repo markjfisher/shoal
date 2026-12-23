@@ -49,6 +49,10 @@ shoal
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
+## Open Shoal from the desktop
+
+On Omarchy press **Super+Space**, type **Shoal** and press **Enter**. The standard installer adds a user-local application entry and the graph waveform icon. The launcher runs `shoal gui` without a terminal. It attaches to a running studio or opens the standalone graph when the studio is stopped. Opening and closing the window leaves the service state unchanged.
+
 ## Automatic startup at login
 
 The standard installer publishes `shoal.service` under `$XDG_DATA_HOME/systemd/user` (normally `~/.local/share/systemd/user`). It leaves enablement unchanged. A custom `--prefix` stages the unit under that prefix's `share/systemd/user` instead. The unit follows the stable launcher across upgrades.

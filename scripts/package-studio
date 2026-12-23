@@ -10,12 +10,12 @@ cargo build --locked --release --features production
 mkdir -p "$kit"
 install -m755 target/release/shoal "$kit/shoal-engine"
 install -m755 target/release/shoal-ladspa packaging/{install,shoal} "$kit/"
-install -m644 packaging/{migration.py,shoal.service} "$kit/"
+install -m644 packaging/{migration.py,shoal.service,shoal.desktop,shoal.svg} "$kit/"
 cd "$kit"
 python3 - <<'PY'
 import hashlib, json, pathlib
 
-files = ["shoal", "shoal-engine", "shoal-ladspa", "migration.py", "shoal.service"]
+files = ["shoal", "shoal-engine", "shoal-ladspa", "migration.py", "shoal.service", "shoal.desktop", "shoal.svg"]
 manifest = {name: hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() for name in files}
 path = pathlib.Path("manifest.json")
 path.write_text(json.dumps(manifest, indent=2))
