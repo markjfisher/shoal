@@ -1085,7 +1085,7 @@ mod tests {
                     .filter_map(|s| {
                         let Shape::Text(t) = s.shape else { return None };
                         let rect = t.galley.rect.translate(t.pos.to_vec2());
-                        if t.galley.text() == title || t.galley.text() == "Devices · 2" {
+                        if t.galley.text() == title || t.galley.text() == "Devices" {
                             assert!(
                                 s.clip_rect.expand(1.).contains_rect(rect),
                                 "{width} {rect:?} {:?}",
@@ -1109,7 +1109,7 @@ mod tests {
                     },
                 ]
             };
-            let pos = labels["Devices · 2"];
+            let pos = labels["Devices"];
             frame(click(pos, true));
             frame(click(pos, false));
             let labels = frame(vec![]);

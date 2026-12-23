@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+# Run the native regression on a fresh policy-only server, without hardware monitors.
+set -eu
+cd "$(dirname "$0")/../.."
+root=$(mktemp -d /tmp/shoal-devices-XXXXXXXX)
+trap 'rm -rf "$root"' EXIT
+cargo test --locked --features production --bin shoal --no-run --message-format=json-render-diagnostics > "$root/build"
+testbin=$(python3 -c 'import json,sys;print(next(j["executable"] for j in map(json.loads,sys.stdin) if j.get("executable")))' < "$root/build")
+env -i PATH=/usr/bin HOME="$root" XDG_RUNTIME_DIR="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data" PIPEWIRE_RUNTIME_DIR="$root" dbus-run-session -- bash -eu -c '
+mkdir -p "$HOME/config/pipewire/pipewire.conf.d"
+{
+echo "context.objects = ["
+echo "{ factory = adapter args = { factory.name = support.null-audio-sink node.name = external node.description = External media.class = Audio/Sink audio.position = [ FL FR ] } }"
+echo "]"
+} > "$HOME/config/pipewire/pipewire.conf.d/90-test.conf"
+cleanup(){ kill $(jobs -p) 2>/dev/null || true; wait || true; }
+trap cleanup EXIT
+pipewire >"$HOME/pwlog" 2>&1 &
+sleep .2
+test -S "$HOME/pipewire-0"
+wireplumber -p policy >"$HOME/wplog" 2>&1 &
+sleep .45
+kill -0 "$!"
+"$@"
+' bash "$testbin" virtual_device_lifecycle --ignored --nocapture

@@ -792,6 +792,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                     inv.policy.metadata = None;
                     inv.policy.manager = None;
                     inv.policy.default_sink = None;
+                    inv.policy.default_source = None;
                     inv.policy.targets.clear();
                     inv.dirty = true;
                 }

@@ -5,6 +5,7 @@
 | Priorities, small improvements or an idea to add | [Roadmap and backlog](roadmap.md) |
 | What shipped and how it was verified | [Numbered deliveries](delivered/README.md) |
 | Installation, upgrades, daily use or recovery | [Owner guide](productionizing/owner.md) |
+| Creating virtual devices or importing a PipeWire drop-in | [Virtual audio](virtual-audio.md) |
 | Requirements and original milestones | [Charter](../PROJECT.md) and [milestone specifications](milestones/) |
 | Release readiness and unresolved PipeWire behaviour | [Qualification and upstream issues](qualification.md) |
 

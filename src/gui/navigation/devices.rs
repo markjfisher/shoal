@@ -4,6 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Devices {
     pub open: bool,
+    audio: super::virtual_audio::Panel,
     query: String,
     hide_empty: bool,
 }
@@ -88,7 +89,15 @@ impl Devices {
         devices.sort_by_key(|d| (d.nodes.is_empty(), d.title, d.item.key.id));
         devices
     }
-    pub(super) fn show(&mut self, ui: &mut Ui, graph: &Graph) -> Option<Target> {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        graph: &Graph,
+        patch: &crate::gui::patchbay::Patchbay,
+    ) -> Option<Target> {
+        if self.audio.show(ui, graph, patch) {
+            return None;
+        }
         let mut jump = None;
         ui.horizontal(|ui| {
             ui.add(
@@ -190,13 +199,10 @@ pub(in crate::gui) fn inventory_items(graph: &Graph) -> impl Iterator<Item = &It
 }
 
 impl Navigation {
-    pub(super) fn devices_button(&mut self, ui: &mut Ui, graph: &Graph) {
+    pub(super) fn devices_button(&mut self, ui: &mut Ui, _graph: &Graph) {
         let button = ui
-            .selectable_label(
-                self.devices.open,
-                format!("Devices · {}", graph.devices.len()),
-            )
-            .on_hover_text("Browse PipeWire devices and locate their nodes");
+            .selectable_label(self.devices.open, "Devices")
+            .on_hover_text("Manage virtual audio or locate hardware");
         if self.patch.clicked(button, "devices") {
             self.devices.open = !self.devices.open;
             self.search = false;

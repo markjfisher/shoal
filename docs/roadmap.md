@@ -6,14 +6,13 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | [Shoal-managed virtual audio devices](design/virtual-audio-devices.md) with optional migration of existing playback and microphone definitions. Review the design before implementation. | R01–03, R08–10, R12–13 |
-| 2 | Floating native editors for supported LV2 plugins under Wayland and XWayland. Retain generic controls, state synchronisation, fault isolation and headless operation. | R05–08, R12 |
-| 3 | VST3 and CLAP discovery, hosting, controls, presets, state and editors. | R05–07, R11–12 |
-| 4 | Measure end-to-end latency separately from buffer timing and plugin reports. Compensate parallel paths as the graph changes. | R04, R06, R10 |
-| 5 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
-| 6 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
-| 7 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
-| 8 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
+| Next | Review before implementation. Floating native editors for supported LV2 plugins under Wayland and XWayland. Retain generic controls, state synchronisation, fault isolation and headless operation. | R05–08, R12 |
+| 2 | VST3 and CLAP discovery, hosting, controls, presets, state and editors. | R05–07, R11–12 |
+| 3 | Measure end-to-end latency separately from buffer timing and plugin reports. Compensate parallel paths as the graph changes. | R04, R06, R10 |
+| 4 | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
+| 5 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
+| 6 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
+| 7 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
 
 ## Alongside daily use
 

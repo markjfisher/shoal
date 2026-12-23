@@ -31,6 +31,8 @@ fn native_destination() {
     let editor = Editor::open(path, doc).unwrap();
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        #[cfg(feature = "production")]
+        devices: Default::default(),
         #[cfg(feature = "studio")]
         studio: None,
         #[cfg(feature = "service-qa")]
@@ -158,7 +160,7 @@ fn native_destination() {
             .success()
     );
     wait(&mut m, |_| level().values == [1., 1.]);
-    let mut sibling = player(false);
+    let mut sibling = Some(player(false));
     wait(&mut m, |m| m.pending.is_none() && m.owned.len() == 6);
     for to in [Some(games), None] {
         let g = m.view.graph.as_ref().unwrap();
@@ -181,6 +183,7 @@ fn native_destination() {
         assert!(r.confirmed(m.view.graph.as_ref().unwrap()));
         if to.is_some() {
             assert_eq!(r.members.len(), 2);
+            let mut sibling = sibling.take().unwrap();
             sibling.kill().unwrap();
             sibling.wait().unwrap();
             wait(&mut m, |m| {

@@ -267,7 +267,11 @@ def launch(conf, foreground=False):
             "Cannot verify child",
         )
         s = wait(
-            item, lambda s: s.get("phase") == "Live" and not s["studio"]["scanning"], 60
+            item,
+            lambda s: s.get("phase") == "Live"
+            and not s["studio"]["scanning"]
+            and not s.get("virtual_devices", {}).get("busy"),
+            60,
         )
         require(
             s["uuid"] == doc["uuid"] and "live_studio" in s and proc.poll() is None,
@@ -348,6 +352,18 @@ def status(item, machine):
     print(item["file"], s["service"], s["phase"], s["uuid"], "revision", s["revision"])
     if s["fault"]:
         print("Fault", s["fault"])
+    devices = s.get("virtual_devices", {})
+    if devices.get("devices"):
+        print(
+            "Virtual devices",
+            len(devices["owned"]),
+            "live,",
+            len(devices["devices"]),
+            "defined",
+        )
+    for issue in [devices.get("error"), *devices.get("issues", [])]:
+        if issue:
+            print("Check Devices", issue)
     for w in s["muted_workers"]:
         # A newly started or quarantined worker may have no report yet.
         native = w.get("native") or {}

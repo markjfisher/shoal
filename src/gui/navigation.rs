@@ -11,8 +11,10 @@ use crate::{
 use eframe::egui::*;
 mod definitions;
 mod devices;
+mod virtual_audio;
 #[cfg(feature = "gui-qa")]
 pub(super) use devices::inventory_items;
+pub(super) use virtual_audio::device_labels;
 mod gestures;
 mod inspector;
 use inspector::details;
@@ -331,7 +333,7 @@ impl Navigation {
         ui.separator();
         let mut jump = None;
         if self.devices.open {
-            jump = self.devices.show(ui, graph);
+            jump = self.devices.show(ui, graph, &self.patch);
             if jump.is_some() {
                 self.devices.open = false;
             }

@@ -1,6 +1,6 @@
 # Shoal-managed virtual audio devices
 
-**Proposal for review** · [Roadmap](../roadmap.md) · R01–03, R08–10, R12–13
+[Original design · delivery 003](../delivered/003-virtual-audio-devices.md) · [Roadmap](../roadmap.md) · R01–03, R08–10, R12–13
 
 Create application buses directly in Shoal without requiring a PipeWire drop-in. Preserve stable application destinations across login, upgrades, server loss and optional migration.
 

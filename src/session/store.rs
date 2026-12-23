@@ -624,3 +624,14 @@ impl Interface {
         publish(&path, &data, false, false, |_| Ok(())).map_err(Into::into)
     }
 }
+
+#[cfg(feature = "production")]
+pub(crate) fn device_path() -> Result<PathBuf> {
+    Ok(interface_path()?.with_file_name("virtual-devices.json"))
+}
+
+#[cfg(feature = "production")]
+pub(crate) fn save_devices(path: &Path, bytes: &[u8], exists: bool) -> Result<()> {
+    directory(path.parent().unwrap())?;
+    publish(path, bytes, exists, !exists, |_| Ok(())).map_err(Into::into)
+}

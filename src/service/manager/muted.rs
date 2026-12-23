@@ -66,7 +66,7 @@ fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
 }
 
 impl Supervisor {
-    fn verified_socket(&self, remote: &Path) -> Result<UnixStream> {
+    pub(super) fn verified_socket(&self, remote: &Path) -> Result<UnixStream> {
         let stream = socket(remote, self.pid)?;
         #[cfg(feature = "production")]
         if let Some(server) = &self.server {

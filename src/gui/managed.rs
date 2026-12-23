@@ -43,7 +43,7 @@ impl Authority {
             release,
         }
     }
-    fn call(msg: ipc::Message) -> Result<Value> {
+    pub(super) fn call(msg: ipc::Message) -> Result<Value> {
         let mut reply = Value::Null;
         let code = ipc::exchange(msg, |v| {
             reply = v;
@@ -138,7 +138,8 @@ impl State {
         let doc: Session =
             serde_json::from_value(v["document"].take()).map_err(|e| e.to_string())?;
         doc.validate()?;
-        let graph = protocol::decode(v["projection"].take())?;
+        let mut graph = protocol::decode(v["projection"].take())?;
+        super::navigation::device_labels(&mut graph, &v["virtual_devices"]);
         let racks = super::racks::Racks::decode(&v, &doc, &graph)?;
         let view = View {
             generation: v["generation"].as_u64().ok_or("Missing generation")?,

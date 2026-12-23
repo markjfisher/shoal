@@ -23,16 +23,31 @@ pub struct Policy {
     pub manager: Option<u32>,
     pub link_clients: BTreeMap<u32, u32>,
     pub default_sink: Option<String>,
+    #[serde(default)]
+    pub default_source: Option<String>,
     pub streams: BTreeMap<u32, Stream>,
     pub targets: BTreeMap<u32, Target>,
 }
 impl Policy {
     pub fn property(&mut self, id: u32, key: Option<&str>, value: Option<&str>) -> bool {
-        if id == 0 && matches!(key, None | Some("default.audio.sink")) {
+        if id == 0
+            && matches!(
+                key,
+                None | Some("default.audio.sink" | "default.audio.source")
+            )
+        {
+            if key.is_none() {
+                return self.default_source.take().is_some() | self.default_sink.take().is_some();
+            }
             let name = value
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
                 .and_then(|v| v["name"].as_str().map(String::from));
-            return std::mem::replace(&mut self.default_sink, name.clone()) != name;
+            let target = if key == Some("default.audio.source") {
+                &mut self.default_source
+            } else {
+                &mut self.default_sink
+            };
+            return std::mem::replace(target, name.clone()) != name;
         }
         let mut t = self.targets.get(&id).cloned().unwrap_or_default();
         match key {

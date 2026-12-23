@@ -4,6 +4,8 @@
 
 The instructions below cover initial installation and future handovers. Obtain separate approval before replacing the active build or enabling login startup. [Private results](../reports/installed.md) · [Approved scope](README.md).
 
+[Create virtual devices or optionally import an existing PipeWire drop-in](../virtual-audio.md). This is independent of upgrading Shoal and of the first-time studio migration.
+
 ## Upgrade the existing daily installation after approval
 
 Build from the chosen Git revision with `scripts/package-studio` in the checkout. This prepares `target/studio-kit/install` and prints its payload ID without changing the installation. Compare with `readlink -f "$HOME/.local/bin/shoal"`. If the IDs match there is no upgrade to install. Ignore older named kit directories.

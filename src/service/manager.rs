@@ -1,3 +1,5 @@
+#[cfg(feature = "production")]
+mod devices;
 use super::*;
 mod destination;
 #[cfg(feature = "service-qa")]
@@ -38,6 +40,8 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    #[cfg(feature = "production")]
+    devices: devices::Devices,
     #[cfg(feature = "studio")]
     studio: Option<studio::Studio>,
     #[cfg(feature = "service-qa")]
@@ -152,6 +156,8 @@ pub fn run(
     }
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        #[cfg(feature = "production")]
+        devices: devices::Devices::default(),
         #[cfg(feature = "studio")]
         studio: studio.then(|| studio::Studio::new(&path)).transpose()?,
         #[cfg(feature = "service-qa")]
@@ -534,6 +540,8 @@ impl Manager {
             if pid != self.verified || self.view.generation != self.connected {
                 self.on_connection(pid);
             }
+            #[cfg(feature = "production")]
+            self.poll_devices();
             let status = self.feed.1.status();
             if self.owned != status.owned {
                 self.owned = status.owned.clone();
@@ -623,6 +631,10 @@ impl Manager {
         }
     }
     fn reconcile(&mut self) {
+        #[cfg(feature = "production")]
+        if self.devices.busy() {
+            return;
+        }
         let g = self.view.graph.as_ref().unwrap().clone();
         let mut routes = self.editor.base.routes.clone();
         let mut eligible = None;
@@ -1380,6 +1392,10 @@ impl Manager {
                 }
             }
             sup.report(s, &mut status);
+            #[cfg(feature = "production")]
+            if sup.production() {
+                status["virtual_devices"] = self.devices.status(self.view.graph.as_deref());
+            }
             #[cfg(feature = "studio")]
             if let Some(st) = &self.studio {
                 status["studio"] = st.report();
@@ -1432,6 +1448,10 @@ impl Manager {
             && let Err(e) = self.verify_fixture()
         {
             return error(2, &e);
+        }
+        #[cfg(feature = "production")]
+        if msg.op == "virtual-device" {
+            return self.device_edit(&msg);
         }
         if self.editor.base.schema >= 3
             && !(self.muted.as_ref().is_some_and(|s| s.diagnostic)
