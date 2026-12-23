@@ -15,7 +15,9 @@
 
 Build on [delivery 008 · Rack compensation and path measurement](delivered/008-latency.md) so users can determine an override when a plugin’s report is missing or unreliable.
 
-- Offer **Measure plugin latency** in the processor inspector. Run suitable test signals through an isolated copy with the current settings and sample rate, leaving live processing uninterrupted.
+- Show **Latency unknown** beside **Measure plugin latency** in the processor inspector. Explain why the value is missing or unreliable and which joins this affects. For example, Mono Amplifier exposes gain and audio ports but reports no latency. Users should never have to infer zero from a plugin’s name.
+- Offer a graph-wide review of processors in use, including nested racks. Group unknown, unreliable and stale results by rack, highlight affected joins and let users open each processor directly. Reviewing existing information sends no test signals.
+- On request, run suitable test signals through an isolated copy with the current settings and sample rate, leaving live processing uninterrupted.
 - Compare the measured delay with the plugin’s report. Show confidence and limitations. Inconclusive results stay **Unknown** and must never be treated as zero.
 - Let the user explicitly apply a reliable measurement as a latency override. Flag measurements that may need repeating after parameter, preset or sample-rate changes.
 
