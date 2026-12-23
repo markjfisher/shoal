@@ -7,9 +7,17 @@
 | Priority | Work | Charter |
 | --- | --- | --- |
 | Next | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
-| 2 | Plugin test laboratory for isolated audition and measurement outside the live studio. | R05, R10, R12 |
+| 2 | Plugin test laboratory for isolated audition and measurement outside the live studio. Proposed first use case is [individual plugin latency measurement](#individual-plugin-latency-measurement). | R05, R10, R12 |
 | 3 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
 | 4 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
+
+### Individual plugin latency measurement
+
+Build on [delivery 008 · Rack compensation and path measurement](delivered/008-latency.md) so users can determine an override when a plugin’s report is missing or unreliable.
+
+- Offer **Measure plugin latency** in the processor inspector. Run suitable test signals through an isolated copy with the current settings and sample rate, leaving live processing uninterrupted.
+- Compare the measured delay with the plugin’s report. Show confidence and limitations. Inconclusive results stay **Unknown** and must never be treated as zero.
+- Let the user explicitly apply a reliable measurement as a latency override. Flag measurements that may need repeating after parameter, preset or sample-rate changes.
 
 ## Alongside daily use
 
