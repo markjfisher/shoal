@@ -184,14 +184,7 @@ pub fn draw(
         let body = if live { nav.area(body) } else { body };
         nav.sync(graph, view.revision, body, live);
         if live {
-            if lib.blocks_input(ui)
-                || (nav.performance_open() || nav.patch.managed.as_ref().is_some_and(|a| a.open))
-                    && ui
-                        .ctx()
-                        .pointer_latest_pos()
-                        .and_then(|p| ui.ctx().layer_id_at(p))
-                        .is_some_and(|l| l != ui.layer_id())
-            {
+            if lib.blocks_input(ui) || over_floating_window(ui, nav) {
                 // Never finish a cable over a floating document panel.
                 nav.cancel_press();
                 nav.hover = None;
@@ -842,6 +835,17 @@ impl<'a> Scene<'a> {
     }
 }
 
+fn over_floating_window(ui: &Ui, nav: &Navigation) -> bool {
+    (nav.devices_open()
+        || nav.performance_open()
+        || nav.patch.managed.as_ref().is_some_and(|a| a.open))
+        && ui
+            .ctx()
+            .pointer_latest_pos()
+            .and_then(|p| ui.ctx().layer_id_at(p))
+            .is_some_and(|l| l != ui.layer_id())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,7 +1078,12 @@ mod tests {
                         nav.toolbar(ui, top, &graph);
                         nav.panel(ui, body, &graph);
                         nav.sync(&graph, 1, nav.area(body), true);
-                        nav.input(ui, nav.area(body), &graph);
+                        if nav.devices_open() {
+                            assert_eq!(nav.area(body), body);
+                        }
+                        if !over_floating_window(ui, &nav) {
+                            nav.input(ui, nav.area(body), &graph);
+                        }
                         assert_eq!(nav.size[1], body.height() - 76.);
                     },
                 );

@@ -1,10 +1,12 @@
 //! Device definitions belong to the service, independently of the open session.
 use super::*;
+mod import;
 use crate::gui::{
+    files::Browser,
     managed::{Authority, State},
     patchbay::Patchbay,
-    sessions::files::Browser,
 };
+use import::{available, preview};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,6 +35,14 @@ pub(in crate::gui) fn device_labels(graph: &mut Graph, status: &Value) {
         }
     }
 }
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Tab {
+    #[default]
+    Audio,
+    Hardware,
+    History,
+}
+
 #[derive(Default)]
 enum Form {
     #[default]
@@ -48,7 +58,9 @@ enum Form {
 }
 #[derive(Default)]
 pub(super) struct Panel {
-    hardware: bool,
+    tab: Tab,
+    pub(super) locate: Option<Target>,
+    selected: BTreeSet<String>,
     form: Form,
     browser: Option<Browser>,
     path: String,
@@ -142,30 +154,16 @@ impl Panel {
         let Some(devices) = data["devices"].as_array() else {
             return false;
         };
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(!self.hardware, "Virtual audio")
-                .clicked()
-            {
-                self.hardware = false;
-            }
-            if ui
-                .selectable_label(self.hardware, format!("Hardware · {}", g.devices.len()))
-                .clicked()
-            {
-                self.hardware = true;
-            }
-        });
-        ui.separator();
-        if self.hardware {
-            return false;
-        }
         if let Some(rx) = &self.result {
             match rx.try_recv() {
                 Ok(Ok(v)) => {
                     self.form = if v.is_object() {
+                        self.selected = available(&v, devices);
                         Form::Import(v)
                     } else {
+                        if matches!(self.form, Form::Import(_)) {
+                            self.tab = Tab::History;
+                        }
                         self.notice = v
                             .as_str()
                             .filter(|t| !t.is_empty())
@@ -188,7 +186,7 @@ impl Panel {
         if let Some(mut browser) = self.browser.take() {
             match browser.poll(ui.ctx()) {
                 Ok(None) => self.browser = Some(browser),
-                Ok(Some(path)) if path.is_empty() => self.form = Form::List,
+                Ok(Some(path)) if path.is_empty() => (),
                 Ok(Some(path)) => {
                     self.path = path;
                     if patch.enabled && data["busy"] != true {
@@ -198,197 +196,97 @@ impl Panel {
                 Err(e) => self.notice = Some(Err(e)),
             }
         }
+
+        ui.add_enabled_ui(matches!(self.form, Form::List), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut self.tab,
+                    Tab::Audio,
+                    format!("Virtual audio · {}", devices.len()),
+                );
+                ui.selectable_value(
+                    &mut self.tab,
+                    Tab::Hardware,
+                    format!("Hardware · {}", g.devices.len()),
+                );
+                ui.selectable_value(&mut self.tab, Tab::History, "Import history");
+            });
+        });
+        ui.separator();
+        if self.tab == Tab::Hardware {
+            return false;
+        }
         let enabled = patch.enabled
+            && send.is_none()
             && self.result.is_none()
             && self.browser.is_none()
             && data["busy"] != true;
-        ScrollArea::vertical().id_salt("virtual_audio").show(ui, |ui| {
-            if let Some(result) = &self.notice {
-                match result {
-                    Ok(t) => ui.colored_label(MINT, t),
-                    Err(t) => ui.colored_label(crate::gui::canvas::GOLD, t),
-                };
-            }
-            if !patch.enabled {
-                ui.small("Enable editing to manage virtual devices.");
-            }
-            if data["removing"].as_object().is_some_and(|items| !items.is_empty()) {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spinner();
-                    ui.colored_label(MINT, "Removing…");
-                    ui.label("Waiting for playback to settle. You can close this panel.");
-                });
-            } else if data["busy"] == true || self.result.is_some() {
+        if let Some(result) = &self.notice {
+            match result {
+                Ok(t) => ui.colored_label(MINT, t),
+                Err(t) => ui.colored_label(crate::gui::canvas::GOLD, t),
+            };
+        }
+        if !patch.enabled {
+            ui.small("Enable editing to manage virtual devices.");
+        }
+        if data["removing"]
+            .as_object()
+            .is_some_and(|items| !items.is_empty())
+        {
+            ui.horizontal_wrapped(|ui| {
                 ui.spinner();
-            }
-            for issue in std::iter::once(&data["error"]).chain(data["issues"].as_array().into_iter().flatten()) {
-                if let Some(t) = issue.as_str() {
-                    ui.colored_label(crate::gui::canvas::GOLD, t);
-                }
-            }
-            ui.add_enabled_ui(enabled, |ui| match &self.form {
-                Form::List => {
-                    if ui.button("+ New virtual device").clicked() {
-                        self.label.clear();
-                        self.name.clear();
-                        self.custom = false;
-                        self.mic = false;
-                        self.notice = None;
-                        self.form = Form::Create;
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("Import from file…").clicked() {
-                            self.form = Form::Choose;
-                            self.browse(ui.ctx());
-                        }
-                        if ui.small_button("Refresh").clicked() {
-                            send = Some(json!({"action":"refresh"}));
-                        }
-                    });
-                    let mut groups = BTreeMap::new();
-                    for d in devices {
-                        groups.entry(d["source"].as_str()).or_insert_with(Vec::new).push(d);
-                    }
-                    for (source, group) in groups {
-                        if let Some(source) = source {
-                            self.import_group(ui, s, source, &group);
-                        }
-                        for d in group {
-                            self.device_row(ui, g, s, d, &mut send);
-                        }
-                    }
-                    ui.separator();
-                    ui.strong("External audio devices");
-                    for c in &g.cards {
-                        if matches!(&c.node.record.facts,Facts::Node{device:None,class:Some(k),..} if matches!(k.as_str(),"Audio/Sink"|"Audio/Source/Virtual"|"Audio/Sink/Virtual")) && !devices.iter().any(|d| owned(&c.node.record, d, data)) {
-                            ui.label(friendly(g, c));
-                        }
-                    }
-                }
-                Form::Create | Form::Rename(_) => {
-                    let new = matches!(self.form, Form::Create);
-                    ui.heading(if new { "New virtual device" } else { "Rename device" });
-                    if new {
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut self.mic, false, "Playback output");
-                            ui.selectable_value(&mut self.mic, true, "Microphone");
-                        });
-                    }
-                    ui.label("Display name");
-                    if ui.text_edit_singleline(&mut self.label).changed() && !self.custom {
-                        self.name = slug(&self.label);
-                    }
-                    if new {
-                        ui.label("PipeWire name");
-                        if ui.text_edit_singleline(&mut self.name).changed() {
-                            self.custom = true;
-                        }
-                        ui.small("Stereo · FL and FR. The PipeWire name stays fixed so saved routes can find this device.");
-                    } else {
-                        ui.small("Shoal updates the label now. Other applications see it when PipeWire next creates this device.");
-                    }
-                    if ui.add_enabled(!self.label.trim().is_empty() && (!new || !self.name.is_empty()), Button::new(if new { "Create device" } else { "Save name" })).clicked() {
-                        send = Some(match &self.form {
-                            Form::Rename(uuid) => json!({"action":"rename","uuid":uuid,"label":self.label.trim()}),
-                            _ => json!({"action":"create","name":self.name,"label":self.label.trim(),"class":if self.mic{"Audio/Source/Virtual"}else{"Audio/Sink"}}),
-                        });
-                    }
-                }
-                Form::Review { action, ticket } => {
-                    let activating = action["action"] == "activate";
-                    let removing = action["action"] == "remove";
-                    let button = if activating {
-                        "Activate staged devices"
-                    } else if removing {
-                        "Remove device"
-                    } else {
-                        "Deactivate imported devices"
-                    };
-                    ui.heading(format!("{button}?"));
-                    if let Some(source) = action["source"].as_str() {
-                        ui.label(source);
-                    }
-                    ui.label(if activating {
-                        "Create these devices now and restore them on future starts."
-                    } else {
-                        "Live connections to managed devices will close. Saved routes remain in place and may wait for a device. External devices stay untouched."
-                    });
-                    for d in devices.iter().filter(|d| {
-                        if removing {
-                            d["uuid"] == action["uuid"]
-                        } else if d["source"] != action["source"] {
-                            false
-                        } else if activating {
-                            d["enabled"] == false
-                        } else {
-                            can_deactivate(d, data)
-                        }
-                    }) {
-                        ui.separator();
-                        if activating {
-                            ui.label(d["label"].as_str().unwrap());
-                        } else {
-                            impact(ui, g, s, d);
-                        }
-                    }
-                    if ticket != &s.token() {
-                        ui.label("Graph changed · cancel and review again.");
-                    } else if ui.button(button).clicked() {
-                        send = Some(action.clone());
-                    }
-                }
-                Form::Choose => {
-                    ui.heading("Import virtual devices");
-                    ui.label("PipeWire configuration file (.conf)");
-                    ui.add(TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY).hint_text("Absolute path"));
-                    ui.horizontal(|ui| {
-                        if ui.button("Browse…").clicked() {
-                            self.browse(ui.ctx());
-                        }
-                        if ui.add_enabled(!self.path.is_empty(), Button::new("Preview")).clicked() {
-                            self.notice = None;
-                            send = Some(json!({"action":"inspect","source":self.path}));
-                        }
-                    });
-                }
-                Form::Import(v) => {
-                    ui.heading("Import virtual devices");
-                    ui.add(Label::new(v["source"].as_str().unwrap()).wrap());
-                    ui.small("Preview only · no changes yet");
-                    if v["drop_in"] == true {
-                        ui.label("Before activation, back up and disable this drop-in, restart PipeWire and check your defaults.");
-                    }
-                    if ui.button("Choose another file…").clicked() {
-                        self.form = Form::Choose;
-                        self.browse(ui.ctx());
-                        return;
-                    }
-                    for d in v["devices"].as_array().unwrap() {
-                        ui.separator();
-                        ui.strong(d["label"].as_str().unwrap());
-                        ui.small(format!("{} · {} · FL / FR", d["name"].as_str().unwrap(), d["class"].as_str().unwrap()));
-                        if let Some(linked) = d["channel_volumes"].as_bool() {
-                            ui.small(if linked { "Monitor follows playback volume" } else { "Separate monitor volume" });
-                        }
-                        let matching = g.cards.iter().filter(|c| matches!(&c.node.record.facts,Facts::Node{name:Some(n),..} if d["name"]==*n)).collect::<Vec<_>>();
-                        if matching.len() > 1 || matching.iter().any(|c| !matches!(&c.node.record.facts,Facts::Node{class:Some(k),device:None,..} if d["class"]==*k)) {
-                            ui.colored_label(crate::gui::canvas::GOLD, "Name conflict · resolve before activation");
-                        } else if !matching.is_empty() {
-                            ui.small("External device currently present");
-                        }
-                    }
-                    ui.label("Staging saves inactive copies. Your file and live devices stay unchanged.");
-                    if ui.button("Stage inactive devices").clicked() {
-                        send = Some(json!({"action":"stage","source":v["source"],"digest":v["digest"]}));
-                    }
-                }
+                ui.colored_label(MINT, "Removing…");
+                ui.label("Waiting for playback to settle. You can close this window.");
             });
-            if !matches!(self.form, Form::List) && self.result.is_none() && ui.button("Cancel").clicked() {
-                self.browser = None;
-                self.form = Form::List;
-                self.notice = None;
+        } else if data["busy"] == true || self.result.is_some() {
+            ui.spinner();
+        }
+
+        let issues = std::iter::once(&data["error"])
+            .chain(data["issues"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        if !issues.is_empty() {
+            ScrollArea::vertical()
+                .id_salt("issues")
+                .max_height(70.)
+                .show(ui, |ui| {
+                    for t in issues {
+                        ui.colored_label(crate::gui::canvas::GOLD, t);
+                    }
+                });
+        }
+        match &self.form {
+            Form::List => self.list(ui, g, s, devices, enabled, &mut send),
+            Form::Import(v) => {
+                let mut choose = false;
+                ui.add_enabled_ui(enabled, |ui| {
+                    choose = preview(ui, g, devices, v, &mut self.selected, &mut send);
+                });
+                if choose {
+                    self.form = Form::Choose;
+                    self.browse(ui.ctx());
+                }
             }
-        });
+            _ => {
+                ScrollArea::vertical()
+                    .max_height((ui.available_height() - 40.).max(100.))
+                    .id_salt(std::mem::discriminant(&self.form))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add_enabled_ui(enabled, |ui| self.edit_form(ui, g, s, &mut send));
+                    });
+            }
+        }
+        if !matches!(self.form, Form::List)
+            && self.result.is_none()
+            && self.browser.is_none()
+            && send.is_none()
+            && ui.button("Cancel").clicked()
+        {
+            self.dismiss();
+        }
         if let Some(arg) = send {
             let mut msg = a.authority.message(
                 "virtual-device",
@@ -408,34 +306,299 @@ impl Panel {
         }
         true
     }
-    fn import_group(&mut self, ui: &mut Ui, s: &State, source: &str, group: &[&Value]) {
-        ui.separator();
-        ui.strong("Imported from");
-        ui.add(Label::new(source).wrap());
-        let staged = group.iter().filter(|d| d["enabled"] == false).count();
-        let active = group.len() - staged;
-        ui.small(format!("{staged} staged  ·  {active} enabled"));
-        ui.push_id(source, |ui| {
-            if staged > 0 && ui.button("Activate staged devices…").clicked() {
-                self.review(s, json!({"action":"activate","source":source}));
+
+    fn edit_form(&mut self, ui: &mut Ui, g: &Graph, s: &State, send: &mut Option<Value>) {
+        let data = &s.data["virtual_devices"];
+        let devices = data["devices"].as_array().unwrap();
+        match &self.form {
+            Form::Create | Form::Rename(_) => {
+                let new = matches!(self.form, Form::Create);
+                ui.heading(if new {
+                    "New virtual device"
+                } else {
+                    "Rename device"
+                });
+                if new {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.mic, false, "Playback output");
+                        ui.selectable_value(&mut self.mic, true, "Microphone");
+                    });
+                }
+                ui.label("Display name");
+                if ui.text_edit_singleline(&mut self.label).changed() && !self.custom {
+                    self.name = slug(&self.label);
+                }
+                if new {
+                    ui.label("PipeWire name");
+                    if ui.text_edit_singleline(&mut self.name).changed() {
+                        self.custom = true;
+                    }
+                    ui.small("Stereo · FL and FR. The PipeWire name stays fixed so saved routes can find this device.");
+                } else {
+                    ui.small("Shoal updates the label now. Other applications see it when PipeWire next creates this device.");
+                }
+                if ui
+                    .add_enabled(
+                        !self.label.trim().is_empty() && (!new || !self.name.is_empty()),
+                        Button::new(if new { "Create device" } else { "Save name" }),
+                    )
+                    .clicked()
+                {
+                    *send = Some(match &self.form {
+                        Form::Rename(uuid) => {
+                            json!({"action":"rename","uuid":uuid,"label":self.label.trim()})
+                        }
+                        _ => {
+                            json!({"action":"create","name":self.name,"label":self.label.trim(),"class":if self.mic{"Audio/Source/Virtual"}else{"Audio/Sink"}})
+                        }
+                    });
+                }
             }
-            if group
-                .iter()
-                .any(|d| can_deactivate(d, &s.data["virtual_devices"]))
-                && ui.button("Deactivate imported devices…").clicked()
+            Form::Review { action, ticket } => {
+                let activating = action["action"] == "activate";
+                let removing = action["action"] == "remove";
+                let button = if activating {
+                    "Activate staged devices"
+                } else if removing {
+                    "Remove device"
+                } else {
+                    "Deactivate imported devices"
+                };
+                ui.heading(format!("{button}?"));
+                if let Some(source) = action["source"].as_str() {
+                    ui.label(source);
+                }
+                ui.label(if activating {
+                        "Create these devices now and restore them on future starts."
+                    } else {
+                        "Live connections to managed devices will close. Saved routes remain in place and may wait for a device. External devices stay untouched."
+                    });
+                for d in devices.iter().filter(|d| {
+                    if removing {
+                        d["uuid"] == action["uuid"]
+                    } else if d["source"] != action["source"] {
+                        false
+                    } else if activating {
+                        d["enabled"] == false
+                    } else {
+                        can_deactivate(d, data)
+                    }
+                }) {
+                    ui.separator();
+                    if activating {
+                        ui.label(d["label"].as_str().unwrap());
+                    } else {
+                        impact(ui, g, s, d);
+                    }
+                }
+                if ticket != &s.token() {
+                    ui.label("Graph changed · cancel and review again.");
+                } else if ui.button(button).clicked() {
+                    *send = Some(action.clone());
+                }
+            }
+            Form::Choose => {
+                ui.heading("Import virtual devices");
+                ui.label("PipeWire configuration file (.conf)");
+                ui.add(
+                    TextEdit::singleline(&mut self.path)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Absolute path"),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("Browse…").clicked() {
+                        self.browse(ui.ctx());
+                    }
+                    if ui
+                        .add_enabled(!self.path.is_empty(), Button::new("Preview"))
+                        .clicked()
+                    {
+                        self.notice = None;
+                        *send = Some(json!({"action":"inspect","source":self.path}));
+                    }
+                });
+            }
+
+            _ => unreachable!(),
+        }
+    }
+    pub(super) fn dismiss(&mut self) {
+        self.browser = None;
+        self.form = Form::List;
+        self.notice = None;
+    }
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        g: &Graph,
+        s: &State,
+        devices: &[Value],
+        enabled: bool,
+        send: &mut Option<Value>,
+    ) {
+        let data = &s.data["virtual_devices"];
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                if self.tab == Tab::Audio && ui.button("+ New device").clicked() {
+                    self.label.clear();
+                    self.name.clear();
+                    self.custom = false;
+                    self.mic = false;
+                    self.notice = None;
+                    self.form = Form::Create;
+                }
+
+                if ui.button("Import from file…").clicked() {
+                    self.form = Form::Choose;
+                    self.browse(ui.ctx());
+                }
+                if ui.button("Refresh").clicked() {
+                    *send = Some(json!({"action":"refresh"}));
+                }
+            });
+            let count = devices.iter().filter(|d| d["enabled"] == false).count();
+            if self.tab == Tab::Audio
+                && count > 0
+                && ui
+                    .link(format!("{count} inactive · Review imports"))
+                    .clicked()
             {
-                self.review(s, json!({"action":"deactivate","source":source}));
+                self.tab = Tab::History;
             }
         });
+        if self.tab == Tab::History {
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .id_salt("imports")
+                .show(ui, |ui| {
+                    let mut groups = BTreeMap::new();
+                    for d in devices {
+                        if let Some(source) = d["source"].as_str() {
+                            groups.entry(source).or_insert_with(Vec::new).push(d);
+                        }
+                    }
+                    if groups.is_empty() {
+                        ui.label("No imported devices.");
+                    }
+                    for (source, group) in groups {
+                        ui.push_id(source, |ui| {
+                            ui.separator();
+                            ui.strong(
+                                std::path::Path::new(source)
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy(),
+                            );
+                            ui.add(Label::new(source).wrap());
+                            let staged = group.iter().filter(|d| d["enabled"] == false).count();
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(
+                                    DIM,
+                                    format!(
+                                        "{} enabled   ·   {staged} inactive",
+                                        group.len() - staged
+                                    ),
+                                );
+                                ui.add_enabled_ui(enabled, |ui| {
+                                    if staged > 0 && ui.button("Activate staged devices…").clicked()
+                                    {
+                                        self.review(
+                                            s,
+                                            json!({"action":"activate","source":source}),
+                                        );
+                                    }
+                                    if group.iter().any(|d| can_deactivate(d, data)) {
+                                        ui.menu_button("More", |ui| {
+                                            if ui.button("Deactivate imported devices…").clicked()
+                                            {
+                                                self.review(
+                                                    s,
+                                                    json!({"action":"deactivate","source":source}),
+                                                );
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                });
+                            });
+                            ui.collapsing("Devices in this file", |ui| {
+                                for d in group {
+                                    ui.label(format!(
+                                        "{}   ·   {}",
+                                        d["label"].as_str().unwrap(),
+                                        if d["enabled"] == true {
+                                            "Enabled"
+                                        } else {
+                                            "Inactive"
+                                        }
+                                    ));
+                                }
+                            });
+                        });
+                    }
+                });
+            return;
+        }
+        let width = ui.available_width();
+        ScrollArea::both()
+            .id_salt("audio_devices")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if devices.is_empty() {
+                    ui.label("No Shoal devices yet. Create a device or import a configuration.");
+                } else {
+                    grid("audio").show(ui, |ui| {
+                        headings(ui, &["Device", "Type", "Monitor volume", "Status", ""]);
+                        for d in devices {
+                            if let Some(action) = self.row(ui, g, s, d, width, enabled) {
+                                *send = Some(action);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                }
+                let external = g
+                    .cards
+                    .iter()
+                    .filter(|c| {
+                        let Facts::Node {
+                            device: None,
+                            class: Some(k),
+                            ..
+                        } = &c.node.record.facts
+                        else {
+                            return false;
+                        };
+                        matches!(
+                            k.as_str(),
+                            "Audio/Sink" | "Audio/Source/Virtual" | "Audio/Sink/Virtual"
+                        ) && !devices.iter().any(|d| owned(&c.node.record, d, data))
+                    })
+                    .collect::<Vec<_>>();
+                if !external.is_empty() {
+                    ui.collapsing(
+                        format!("External audio devices · {}", external.len()),
+                        |ui| {
+                            for c in external {
+                                if ui.link(friendly(g, c)).clicked() {
+                                    self.locate = Some(Target::node(c.node.key));
+                                }
+                            }
+                        },
+                    );
+                }
+            });
     }
-    fn device_row(
+    fn row(
         &mut self,
         ui: &mut Ui,
         g: &Graph,
         s: &State,
         d: &Value,
-        send: &mut Option<Value>,
-    ) {
+        width: f32,
+        enabled: bool,
+    ) -> Option<Value> {
+        let mut send = None;
         let data = &s.data["virtual_devices"];
         let id = d["uuid"].as_str().unwrap();
         let label = d["label"].as_str().unwrap();
@@ -448,39 +611,82 @@ impl Panel {
             _ if d["enabled"] == false => "Inactive",
             _ => "Unavailable",
         };
-        ui.separator();
+        let name = ui.add_sized(
+            [(width - 440.).max(145.), 24.],
+            Label::new(label)
+                .sense(if c.is_some() {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                })
+                .halign(Align::Min)
+                .truncate(),
+        );
+        if let Some(c) = c
+            && name.clicked()
+        {
+            self.locate = Some(Target::node(c.node.key));
+        }
+        name.on_hover_text(format!(
+            "{}  ·  {}",
+            d["name"].as_str().unwrap(),
+            if c.is_some() {
+                "Locate on graph"
+            } else {
+                state
+            }
+        ));
+        ui.label(kind(d));
+        if d["enabled"] == false
+            && d["imported"] == true
+            && d["class"] == "Audio/Sink"
+            && c.is_none()
+            && !removing
+        {
+            let mut linked = d["channel_volumes"] == true;
+            if ui
+                .add_enabled(enabled, Checkbox::new(&mut linked, "Linked"))
+                .on_hover_text("Follow playback volume when activated")
+                .changed()
+            {
+                send = Some(json!({"action":"monitor_channels","uuid":id,"linked":linked}));
+            }
+        } else {
+            ui.label(monitor(d)).on_hover_text(
+                "Monitor settings can be changed on inactive imports before activation.",
+            );
+        }
+        ui.colored_label(if state == "Live" { MINT } else { DIM }, state);
         ui.push_id(id, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(label);
-                ui.colored_label(if state == "Live" { MINT } else { DIM }, state);
-            });
-            ui.small(format!("{}  ·  {}", if d["class"] == "Audio/Sink" { "Playback" } else { "Microphone" }, d["name"].as_str().unwrap()));
-            if removing {
-                return;
-            }
-            if d["enabled"] == false && d["imported"] == true && d["class"] == "Audio/Sink" && c.is_none() {
-                let mut linked = d["channel_volumes"] == true;
-                if ui
-                    .checkbox(&mut linked, "Monitor follows playback volume")
-                    .on_hover_text("Use the playback volume for the monitor outputs when activated. This leaves the external device unchanged.")
-                    .changed()
-                {
-                    *send = Some(json!({"action":"monitor_channels","uuid":id,"linked":linked}));
-                }
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Rename").clicked() {
-                    self.label = label.into();
-                    self.form = Form::Rename(id.into());
-                }
-                if c.is_none() && d["enabled"] == true && ui.small_button("Retry").clicked() {
-                    *send = Some(json!({"action":"retry","uuid":id}));
-                }
-                if ui.small_button(if c.is_some() { "Remove…" } else { "Forget…" }).clicked() {
-                    self.review(s, json!({"action":"remove","uuid":id}));
-                }
+            ui.menu_button("More", |ui| {
+                ui.label(d["name"].as_str().unwrap());
+                ui.small(id);
+                ui.separator();
+                ui.add_enabled_ui(enabled && !removing, |ui| {
+                    if ui.button("Rename…").clicked() {
+                        self.label = label.into();
+                        self.form = Form::Rename(id.into());
+                        ui.close();
+                    }
+                    if c.is_none() && d["enabled"] == true && ui.button("Retry").clicked() {
+                        send = Some(json!({"action":"retry","uuid":id}));
+                        ui.close();
+                    }
+                    if ui
+                        .button(if c.is_some() {
+                            "Remove…"
+                        } else {
+                            "Forget…"
+                        })
+                        .clicked()
+                    {
+                        self.review(s, json!({"action":"remove","uuid":id}));
+                        ui.close();
+                    }
+                });
             });
         });
+        send
     }
     fn browse(&mut self, ctx: &Context) {
         self.notice = None;
@@ -498,5 +704,35 @@ impl Panel {
             action,
             ticket: s.token(),
         };
+    }
+}
+
+fn grid(id: &str) -> Grid {
+    Grid::new(id)
+        .striped(true)
+        .spacing([18., 6.])
+        .min_row_height(26.)
+}
+fn headings(ui: &mut Ui, labels: &[&str]) {
+    for label in labels {
+        ui.colored_label(DIM, *label);
+    }
+    ui.end_row();
+}
+fn kind(d: &Value) -> &'static str {
+    if d["class"] == "Audio/Sink" {
+        "Playback"
+    } else {
+        "Microphone"
+    }
+}
+fn monitor(d: &Value) -> &'static str {
+    if d["class"] != "Audio/Sink" {
+        return "—";
+    }
+    match d["channel_volumes"].as_bool() {
+        Some(true) => "Linked",
+        Some(false) => "Separate",
+        None => "Default",
     }
 }

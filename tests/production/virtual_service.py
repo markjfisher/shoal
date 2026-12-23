@@ -107,7 +107,8 @@ with ExitStack() as stack:
     assert settled(0)["devices"][0]["channel_volumes"]
     send("monitor_channels", uuid=null["uuid"], linked=False)
     send("activate", source=source, fail=True)
-    send("inspect", source=source, fail=True)
+    assert len(send("inspect", source=source)["devices"]) == 11
+    send("stage", source=source, digest=preview["digest"], fail=True)
     send("stage", source=str(copy), digest=other["digest"])
     send("activate", source=str(copy))
     group = settled(1)

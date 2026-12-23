@@ -177,6 +177,7 @@ enum Edit {
     Stage {
         source: PathBuf,
         digest: String,
+        names: Option<Vec<String>>,
     },
     Activate {
         source: PathBuf,
@@ -356,13 +357,18 @@ impl Devices {
                     next.devices.remove(i);
                 }
             }
-            Edit::Inspect { source } => return migration::preview(&next, &source),
-            Edit::Stage { source, digest } => {
+            Edit::Inspect { source } => return migration::preview(&source),
+            Edit::Stage {
+                source,
+                digest,
+                names,
+            } => {
                 let (batch, hash) = migration::read(&source)?;
                 if hash != digest {
                     return Err("Drop-in changed · preview again".into());
                 }
-                next.devices.extend(batch.devices);
+                next.devices.extend(migration::selected(batch, names)?);
+                next.validate()?;
                 self.commit(next)?;
                 return Ok(json!("Staged · external devices unchanged"));
             }

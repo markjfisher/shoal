@@ -8,6 +8,8 @@ A PipeWire-native modular audio patchbay, plugin host and effects rack manager f
 
 ## Development walkthroughs
 
+For desktop changes, follow the [UI and file chooser conventions](docs/design/ui-conventions.md).
+
 The following commands cover earlier milestones and diagnostics. Use the owner guide for the installed service.
 
 ## Build a microphone chain offline

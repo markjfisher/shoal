@@ -1,10 +1,12 @@
 //! Desktop file selection. The chooser returns a path, never an open writer.
-use super::*;
+use crate::session::Result;
+use eframe::egui::{Context, ViewportCommand};
 use std::{
     env,
     path::Path,
     process::{Child, Command, Stdio},
 };
+use std::{path::PathBuf, time::Duration};
 
 pub(super) fn home() -> PathBuf {
     env::var_os("HOME")
@@ -16,7 +18,7 @@ pub(super) fn home() -> PathBuf {
 
 pub(in crate::gui) struct Browser(Option<Child>);
 impl Browser {
-    pub(super) fn new(file: &str, export: bool) -> Result<Self> {
+    pub(super) fn session(file: &str, export: bool) -> Result<Self> {
         Self::open(
             file,
             export,
@@ -24,7 +26,7 @@ impl Browser {
             if export {
                 "Export saved session"
             } else {
-                "Open a Shoal session"
+                "Import a Shoal session"
             },
         )
     }
@@ -75,7 +77,11 @@ impl Browser {
 
     pub(in crate::gui) fn poll(&mut self, ctx: &Context) -> Result<Option<String>> {
         let child = self.0.as_mut().unwrap();
-        match child.try_wait().map_err(|e| e.to_string())? {
+        let status = child.try_wait().map_err(|e| e.to_string())?;
+        if status.is_some() {
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        match status {
             None => {
                 ctx.request_repaint_after(Duration::from_millis(80));
                 Ok(None)
@@ -109,6 +115,37 @@ impl Drop for Browser {
         if let Some(mut child) = self.0.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chooser_preserves_spaces_and_distinguishes_cancel_from_failure() {
+        for (output, code, expected) in [
+            ("/tmp/a file.json", 0, Some("/tmp/a file.json")),
+            ("", 1, Some("")),
+            ("relative", 0, None),
+            ("/tmp/a\n/tmp/b", 0, None),
+            ("", 2, None),
+        ] {
+            let mut child = Command::new("sh")
+                .args([
+                    "-c",
+                    r#"echo "$1"; exit "$2""#,
+                    "chooser",
+                    output,
+                    &code.to_string(),
+                ])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.wait().unwrap();
+            let mut picker = Browser(Some(child));
+            let result = picker.poll(&Context::default());
+            assert_eq!(result.ok().flatten().as_deref(), expected);
         }
     }
 }

@@ -119,12 +119,7 @@ impl Navigation {
     }
 
     pub fn area(&self, body: Rect) -> Rect {
-        if self.devices.open
-            || self.search
-            || self.inspector
-            || self.rack_list
-            || self.rack_detail.is_some()
-        {
+        if self.search || self.inspector || self.rack_list || self.rack_detail.is_some() {
             let width = if self.patch.rack_state().is_some() {
                 398.
             } else {
@@ -142,7 +137,6 @@ impl Navigation {
         }
     }
     fn clear(&mut self) {
-        self.devices.open = false;
         self.rack_detail = None;
         self.rack_list = false;
         self.ws.selected = Selection::default();
@@ -177,7 +171,6 @@ impl Navigation {
         if search.clicked() || open {
             self.search = open || !self.search;
             self.focus_search = self.search;
-            self.devices.open = false;
         }
         if !wide {
             self.devices_button(controls, graph);
@@ -285,9 +278,7 @@ impl Navigation {
                 .and_then(|t| state.racks.as_ref()?.worker(t.node))
                 .map(|w| w.id);
         }
-        if self.inspector || self.rack_detail.is_some() || self.rack_list || self.search {
-            self.devices.open = false;
-        }
+        self.devices_window(ui, graph);
         let edge = self.area(body).right();
         if edge >= body.right() {
             return;
@@ -305,9 +296,7 @@ impl Navigation {
         let ui = &mut panel;
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.heading(if self.devices.open {
-                "Devices"
-            } else if self.search {
+            ui.heading(if self.search {
                 "Search"
             } else if self.rack_list || self.rack_detail.is_some() {
                 "Racks"
@@ -319,9 +308,7 @@ impl Navigation {
             });
         });
         if close {
-            if self.devices.open {
-                self.devices.open = false;
-            } else if self.search {
+            if self.search {
                 self.search = false;
             } else {
                 self.inspector = false;
@@ -332,12 +319,7 @@ impl Navigation {
         }
         ui.separator();
         let mut jump = None;
-        if self.devices.open {
-            jump = self.devices.show(ui, graph, &self.patch);
-            if jump.is_some() {
-                self.devices.open = false;
-            }
-        } else if self.search {
+        if self.search {
             let response = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .hint_text("Name, description, port or ID")

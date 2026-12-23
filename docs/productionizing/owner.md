@@ -49,7 +49,7 @@ shoal status
 shoal
 ```
 
-Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Optional Zenity provides the desktop file chooser. Direct paths work without it. See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
+Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Session **Import** and **Export** open the desktop chooser directly through optional Zenity. Cancel the chooser to type an absolute path. **Save as** creates an independent library session and offers Export for a portable JSON file. See [file workflows](../design/ui-conventions.md#files-and-library-objects). See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
 
 ## If PipeWire restarts
 

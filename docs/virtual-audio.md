@@ -6,14 +6,14 @@ An ordinary [upgrade](productionizing/owner.md#upgrade-the-existing-daily-instal
 
 ## Create a device
 
-1. Enable editing and open **Devices → Virtual audio → + New virtual device**. The Hardware tab still lists physical devices.
+1. Enable editing and open **Devices → Virtual audio → + New device**. The Hardware tab still lists physical devices.
 2. Choose **Playback output** for an application bus like Chrome Audio, or **Microphone** to offer a signal to recording or voice apps.
 3. Enter a display name and check the suggested PipeWire name. Choose a unique name before pressing **Create device**. That name stays fixed so saved routes can find the device.
 4. Wait for **Live**. Connect both channels. For playback, send application outputs to the playback inputs and take the monitors to Master. For a microphone, feed the inputs from a rack and select the new microphone in the receiving app.
 
-**Rename** updates the label in Shoal immediately. Other applications see it on device recreation. **Remove** shows connected peers, the current session's saved route count and available default information before confirmation. Other sessions can also reference this name. Saved routes remain and can wait for a missing device.
+The floating window can be moved and resized. Click a live device name to locate it on the graph. Open **More** on its row for identifiers and management actions. **Rename** updates the label in Shoal immediately. Other applications see it on device recreation. **Remove** shows connected peers, the current session's saved route count and available default information before confirmation. Other sessions can also reference this name. Saved routes remain and can wait for a missing device.
 
-When you remove a connected playback output, its wires disappear first. **Removing…** remains visible under Devices while WirePlumber suspends the output, normally about five seconds. You can close the panel or GUI and keep working. `shoal status` also names pending removals. Other device changes wait until removal finishes. Ordinary routing on other devices continues.
+When you remove a connected playback output, its wires disappear first. **Removing…** remains visible under Devices while WirePlumber suspends the output, normally about five seconds. You can close the window or GUI and keep working. `shoal status` also names pending removals. Other device changes wait until removal finishes. Ordinary routing on other devices continues.
 
 If a connection returns, ownership changes or suspension takes longer than eight seconds, Shoal stops the removal and reports the problem under Devices. Some wires may already be disconnected. Check remaining connections before retrying **Remove**. A device with no links can be removed directly. The same checks apply when deactivating imported devices. Wait for completion before stopping the service or restoring the drop-in.
 
@@ -22,15 +22,15 @@ The service stores up to 64 stereo definitions in `$XDG_CONFIG_HOME/shoal/virtua
 ## Optional import
 
 1. Enable editing and choose **Devices → Virtual audio → Import from file…**. The desktop chooser starts in `$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/` (normally `~/.config/pipewire/pipewire.conf.d/`) if available. Choose a `.conf` file anywhere. If Zenity is unavailable, enter an absolute path and click **Preview**.
-2. Check the full path, names, device types, monitor options and live matches. **Choose another file…** changes the selection. **Cancel** leaves the library unchanged.
-3. **Stage inactive devices** saves a copy of the definitions and their source path in Shoal. If the selected file changed, preview it again. You can stop here or use **Forget** on individual inactive entries.
-4. Repeat for additional files. Each full path has its own group, including when two files have the same filename. **Activate staged devices…** and **Deactivate imported devices…** apply to the selected group. The review lists the devices affected.
+2. Check the path, names, types, monitor options and live matches. Hover over a label for the PipeWire name. Tick the rows to import or use **Select all** and **Select none**. Existing library names cannot be added twice. Resolve name conflicts before activation. **Choose another file…** changes the selection. **Cancel** leaves the library unchanged.
+3. **Stage** shows the selected count and saves a copy of those definitions and their source path in Shoal. If the selected file changed, preview it again. You can stop here or use **Forget** on individual inactive entries.
+4. Repeat for additional files. Each full path has its own group, including when two files have the same filename. In **Import history**, **Activate staged devices…** enables every inactive entry from that path, including earlier selections. **More → Deactivate imported devices…** stops the group and keeps its definitions. History lists files with retained definitions. The review lists the devices affected.
 
 Shoal reads the selected file using `/usr/bin/spa-json-dump`. It accepts stereo FL/FR null adapters as described in the [design](design/virtual-audio-devices.md). Unsupported settings, duplicate device names or modules block import. It never changes the selected file. The live graph is used to check names and connections. Staged definitions do not track subsequent file edits.
 
 **Standalone files** can stay in place when activating a group. A file in a `pipewire.conf.d` directory is treated as a potential live drop-in. Back it up and disable it before activation. For either kind, matching live devices block activation. If you copied a live drop-in elsewhere, disable the original before taking over its devices.
 
-For this studio, select `99-custom-sinks.conf` and expect eight playback outputs and three microphones. Keep **Monitor follows playback volume** as imported initially. Chrome Audio has it on and Null Audio has it off. To make them consistent, tick it on the staged Null Audio entry before activation. This affects monitor outputs and leaves the desktop default unchanged.
+For this studio, select `99-custom-sinks.conf` and expect eight playback outputs and three microphones. Check the **Monitor volume** column under **Virtual audio**. Chrome Audio has it on and Null Audio has it off. To make them consistent, tick **Linked** on the inactive Null Audio entry before activation. Live entries show their configured behaviour read-only. This affects monitor outputs and leaves the desktop default unchanged.
 
 ### Desktop handover only after approval
 
@@ -49,6 +49,8 @@ cp -p -- "$file" "$backup/original"
 cmp -- "$file" "$backup/original"
 ```
 
+If you selected only some devices, first preserve the others in a separate PipeWire configuration. Disabling the original removes every definition it supplied. Keep track of the separate file so you can avoid duplicates during reversal.
+
 After checking the staged list against the original, move the drop-in outside PipeWire’s configuration and reload the audio services.
 
 ```bash
@@ -62,7 +64,7 @@ Run `shoal status` and `wpctl status -n`. Check for one instance of each device,
 
 ### Undo the handover
 
-Pause audio again. Choose **Deactivate imported devices…** under that source path, review the impact and confirm. Check that the managed instances have disappeared. Leave the inactive definitions for later or forget them. If activation never happened, skip deactivation. With the same shell variables, verify the original, restore it only if the path is free and restart the services.
+Pause audio again. Choose **Import history → More → Deactivate imported devices…** under that source path, review the impact and confirm. Check that the managed instances have disappeared. Leave the inactive definitions for later or forget them. If activation never happened, skip deactivation. If you split out any unselected devices, move that separate file outside the drop-in directory before restoring the complete original. With the same shell variables, verify the original, restore it only if the path is free and restart the services.
 
 ```bash
 cmp -- "$backup/original" "$backup/disabled"

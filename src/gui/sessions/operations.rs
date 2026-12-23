@@ -38,11 +38,16 @@ impl Library {
             }
             self.browser = None;
             self.focus_field = true;
-            ui.ctx().send_viewport_cmd(ViewportCommand::Focus);
+
             if let Some(file) = result?
                 && !file.is_empty()
             {
-                self.file = file;
+                self.last_folder = Path::new(&file).parent().map(Path::to_owned);
+                self.file = if export && Path::new(&file).extension().is_none() {
+                    format!("{file}.json")
+                } else {
+                    file
+                };
                 selected = true;
                 changed = true;
             }
@@ -60,7 +65,7 @@ impl Library {
             changed |= field.changed();
             nav.patch.clicked(field, "path");
             if action(ui, nav, "Browse…", "browse", true) {
-                self.browser = Some(files::Browser::new(&self.file, export)?);
+                self.browser = Some(files::Browser::session(&self.file, export)?);
                 ui.ctx().request_repaint();
             }
             Ok::<_, String>(())
@@ -165,7 +170,15 @@ impl Library {
             Page::New | Page::SaveAs => {
                 if page == Page::SaveAs {
                     let d = self.active.as_ref().ok_or("Open a session first")?;
+                    ui.strong("Save a copy in your Shoal library");
                     ui.label(format!("Copy {} revision {} with a new session ID. Runtime holds stay with the original.", d.name,d.editor.base.revision));
+                    if ui
+                        .link("Choose a file location instead… (Export JSON)")
+                        .clicked()
+                    {
+                        self.begin(Page::Export);
+                        return Ok(());
+                    }
                 } else if self.attached {
                     ui.label("Create an empty studio. Your running session stays open.");
                 } else {
@@ -317,6 +330,11 @@ impl Library {
         } else {
             destination(&name)
         };
+        if page == Page::SaveAs
+            && let Ok(path) = &target
+        {
+            ui.add(Label::new(path.display().to_string()).wrap());
+        }
         if let Err(e) = &target {
             ui.colored_label(Color32::LIGHT_YELLOW, e);
         }

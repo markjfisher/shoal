@@ -96,7 +96,7 @@ impl Devices {
         patch: &crate::gui::patchbay::Patchbay,
     ) -> Option<Target> {
         if self.audio.show(ui, graph, patch) {
-            return None;
+            return self.audio.locate.take();
         }
         let mut jump = None;
         ui.horizontal(|ui| {
@@ -204,12 +204,53 @@ impl Navigation {
             .selectable_label(self.devices.open, "Devices")
             .on_hover_text("Manage virtual audio or locate hardware");
         if self.patch.clicked(button, "devices") {
-            self.devices.open = !self.devices.open;
-            self.search = false;
-            self.inspector = false;
-            self.deferred_inspector = None;
-            self.rack_list = false;
-            self.rack_detail = None;
+            if self.devices.open {
+                self.devices.close();
+            } else {
+                self.devices.open = true;
+            }
         }
+    }
+    pub(in crate::gui) fn devices_open(&self) -> bool {
+        self.devices.open
+    }
+    pub(super) fn devices_window(&mut self, ui: &Ui, graph: &Graph) {
+        if !self.devices.open {
+            return;
+        }
+        let mut open = true;
+        let mut locate = None;
+        Window::new("Devices")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([760., 490.])
+            .min_size([440., 260.])
+            .resizable(true)
+            .frame(Frame::window(ui.style()).fill(PANEL).inner_margin(14.))
+            .show(ui.ctx(), |ui| {
+                ui.visuals_mut().override_text_color = Some(TEXT);
+                ui.spacing_mut().item_spacing = vec2(10., 8.);
+                ui.set_min_size(ui.available_size());
+                locate = self.devices.show(ui, graph, &self.patch);
+            });
+        if !open
+            || locate.is_some()
+            || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.devices.close();
+        }
+        if let Some(t) = locate {
+            self.ws.select(t, false);
+            self.pending_center = Some(t);
+            self.search = false;
+            self.inspector = true;
+            ui.ctx().request_repaint();
+        }
+    }
+}
+impl Devices {
+    pub(super) fn close(&mut self) {
+        self.open = false;
+        self.audio.dismiss();
     }
 }

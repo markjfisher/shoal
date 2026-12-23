@@ -6,6 +6,7 @@
 | What shipped and how it was verified | [Numbered deliveries](delivered/README.md) |
 | Installation, upgrades, daily use or recovery | [Owner guide](productionizing/owner.md) |
 | Creating virtual devices or importing a PipeWire drop-in | [Virtual audio](virtual-audio.md) |
+| UI behaviour for developers and coding assistants | [Interaction conventions](design/ui-conventions.md) |
 | Requirements and original milestones | [Charter](../PROJECT.md) and [milestone specifications](milestones/) |
 | Release readiness and unresolved PipeWire behaviour | [Qualification and upstream issues](qualification.md) |
 

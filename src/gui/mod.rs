@@ -1,5 +1,6 @@
 mod boundary;
 mod canvas;
+mod files;
 mod managed;
 mod mixer;
 mod navigation;

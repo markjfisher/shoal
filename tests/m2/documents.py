@@ -41,8 +41,7 @@ printf '%s\n' "$HOME/files/mix desk.json"
     env["PATH"] = f"{home}:/usr/bin"
     d = Panel(start, screen, env, root / f.REMOTE)
 
-    def choose():
-        d.button("browse")
+    def wait_for_picker():
         limit = time.monotonic() + 4
         while True:
             d.send("frame")
@@ -79,13 +78,16 @@ printf '%s\n' "$HOME/files/mix desk.json"
         ]
 
     d.send("import")
+    wait_for_picker()
     fill("path", folder)
     anchor = d.view["buttons"]["session_close"]
     (home / "cancel").touch()
-    choose()
+    d.button("browse")
+    wait_for_picker()
     assert d.view["session"]["file"] == str(folder)
     (home / "cancel").unlink()
-    choose()
+    d.button("browse")
+    wait_for_picker()
     state(name=None, visible=True)
     assert d.view["buttons"]["session_close"] == anchor
     assert d.view["session"]["candidate"] == "mix_desk", d.view["session"]
@@ -94,6 +96,7 @@ printf '%s\n' "$HOME/files/mix desk.json"
     state(name=None)
     assert not sessions.exists()
     d.send("import")
+    wait_for_picker()
     bad = home / "invalid.json"
     bad.write_text('{"schema":999}')
     fill("path", bad)
@@ -124,16 +127,19 @@ printf '%s\n' "$HOME/files/mix desk.json"
     assert snapshot() == initial
     d.send("redo")
     state(True)
-    d.send("export")
-    fill("path", folder)
     (home / "save").touch()
-    choose()
+    d.send("export")
+    wait_for_picker()
+    fill("path", folder)
+    d.button("browse")
+    wait_for_picker()
     d.send("frame")
     assert "export_saved" in d.view["disabled"]
     d.send("escape")
     state(True)
     assert source.read_bytes() == SOURCE.read_bytes()
     d.send("export")
+    wait_for_picker()
     output = home / "saved.json"
     fill("path", output)
     assert d.view["buttons"]["session_close"] == anchor

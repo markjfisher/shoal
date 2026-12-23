@@ -106,10 +106,42 @@ pub(super) fn read(path: &Path) -> Result<(Library, String)> {
         .finalize();
     Ok((parse(&out.stdout, path)?, format!("{digest:x}")))
 }
-pub(super) fn preview(current: &Library, path: &Path) -> Result<Value> {
+pub(super) fn preview(path: &Path) -> Result<Value> {
     let (batch, digest) = read(path)?;
-    let mut union = current.clone();
-    union.devices.extend(batch.devices.clone());
-    union.validate()?;
+
     Ok(json!({"source":path,"drop_in":drop_in(path),"digest":digest,"devices":batch.devices}))
+}
+
+// Match names from the digest-verified file. Preview UUIDs are ephemeral.
+pub(super) fn selected(mut batch: Library, names: Option<Vec<String>>) -> Result<Vec<Device>> {
+    if let Some(names) = names {
+        let count = names.len();
+        let wanted: HashSet<_> = names.into_iter().collect();
+        batch.devices.retain(|d| wanted.contains(&d.name));
+        if count == 0 || batch.devices.len() != count {
+            return Err("Select one or more distinct devices from this preview".into());
+        }
+    }
+    Ok(batch.devices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selected_virtual_devices() {
+        let batch = Library {
+            devices: ["a", "b"]
+                .map(|n| Device::new(n.into(), n.into(), SINK.into()).unwrap())
+                .to_vec(),
+        };
+        assert_eq!(selected(batch.clone(), None).unwrap(), batch.devices);
+        assert_eq!(
+            selected(batch.clone(), Some(vec!["b".into()])).unwrap(),
+            batch.devices[1..]
+        );
+        for bad in [vec![], vec!["c".into()], vec!["b".into(), "b".into()]] {
+            assert!(selected(batch.clone(), Some(bad)).is_err());
+        }
+    }
 }

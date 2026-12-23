@@ -11,7 +11,7 @@ use crate::{
 use eframe::egui::*;
 use std::{path::PathBuf, time::Duration};
 
-pub(super) mod files;
+use super::files;
 mod operations;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -118,6 +118,7 @@ pub struct Library {
     attached: bool,
     page: Option<Page>,
     browser: Option<files::Browser>,
+    last_folder: Option<PathBuf>,
     closing: bool,
     camera_failed: bool,
     name: String,
@@ -482,13 +483,28 @@ impl Library {
                 Err(e) => self.message = e,
             }
         }
-        if page == Page::Export
-            && let Some(doc) = &self.active
-        {
-            self.file = files::home()
-                .join(format!("{}.json", doc.name))
-                .display()
-                .to_string();
+        if matches!(page, Page::Import | Page::Export) {
+            let export = page == Page::Export;
+            let folder = self
+                .last_folder
+                .clone()
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(files::home);
+            if export && let Some(doc) = &self.active {
+                self.file = folder
+                    .join(format!("{}.json", doc.name))
+                    .display()
+                    .to_string();
+            }
+            let initial = if export {
+                self.file.clone()
+            } else {
+                format!("{}/", folder.display())
+            };
+            match files::Browser::session(&initial, export) {
+                Ok(browser) => self.browser = Some(browser),
+                Err(e) => self.message = e,
+            }
         }
     }
     pub fn sessions(&mut self) {
@@ -894,8 +910,8 @@ impl Library {
                     "open",
                 ),
                 (Page::SaveAs, "Save as…", "save_as"),
-                (Page::Import, "Import   Ctrl+I", "import"),
-                (Page::Export, "Export   Ctrl+E", "export"),
+                (Page::Import, "Import…   Ctrl+I", "import"),
+                (Page::Export, "Export…   Ctrl+E", "export"),
                 (Page::Recovery, "Recovery", "recovery"),
                 (Page::Diagnostics, "Diagnostics", "diagnostics"),
             ] {
