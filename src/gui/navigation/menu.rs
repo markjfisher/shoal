@@ -244,6 +244,9 @@ impl Navigation {
                     .unwrap_or_else(|| friendly(g, c)),
                 k.id
             ));
+            if self.meter_toggle(ui, g, k) {
+                return false;
+            }
             if let Some(id) = self.rack_key(k)
                 && self.patch.clicked(ui.button("Open rack"), "menu_open")
             {

@@ -121,6 +121,27 @@ impl Graph {
     // PipeWire scheduling helpers have nothing to patch. Keep unknown nodes
     // visible if they have ports, a parent device or a declared media class.
     pub fn for_canvas(mut self) -> Self {
+        // The passive level displays are private to the GUI. Keep their
+        // links in the service inventory but out of selection and layout.
+        let monitors: HashSet<_> = self
+            .cards
+            .iter()
+            .filter_map(|c| match &c.node.record.facts {
+                Facts::Node {
+                    name: Some(n),
+                    class: Some(class),
+                    ..
+                } if n == "shoal.level-monitor" && class == "Stream/Input/Audio" => {
+                    Some(c.node.key)
+                }
+                _ => None,
+            })
+            .collect();
+        if !monitors.is_empty() {
+            self.cards.retain(|c| !monitors.contains(&c.node.key));
+            self.wires
+                .retain(|w| !monitors.contains(&w.to.0) && !monitors.contains(&w.from.0));
+        }
         self.cards.retain(|card| {
             !card.inputs.is_empty()
                 || !card.outputs.is_empty()

@@ -460,8 +460,9 @@ impl Navigation {
                     modifiers,
                 } if self.press.is_none() => {
                     if button == PointerButton::Primary
-                        && self.patch.enabled
-                        && self.volume.cards.iter().any(|(_, r)| r.contains(pos))
+                        && (self.over_meter(pos)
+                            || self.patch.enabled
+                                && self.volume.cards.iter().any(|(_, r)| r.contains(pos)))
                     {
                         self.canvas_focus = false;
                         continue;

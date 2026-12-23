@@ -126,7 +126,7 @@ pub struct Library {
     focus_field: bool,
     preview: Option<Preview>,
     remap: Option<(String, Option<Selector>, u64)>,
-    interface: store::Interface,
+    pub(super) interface: store::Interface,
     message: String,
     old_size: Option<[f32; 2]>,
 }
@@ -747,13 +747,29 @@ impl Library {
             if nav.patch.clicked(checkbox, "show_video") {
                 let next = store::Interface {
                     show_video_nodes: video,
-                    ..self.interface
+                    ..store::Interface::load()?
                 };
                 next.save()?;
                 self.interface = next;
                 ui.ctx().request_repaint();
             }
             ui.label("Hiding video leaves audio nodes and existing connections unchanged.");
+            ui.separator();
+            let mut enabled = !self.interface.pause_meters;
+            if ui
+                .add_enabled(
+                    self.message.is_empty(),
+                    Checkbox::new(&mut enabled, "Show enabled level meters"),
+                )
+                .changed()
+            {
+                let mut next = store::Interface::load()?;
+                next.pause_meters = !enabled;
+                next.save()?;
+                self.interface = next;
+                ui.ctx().request_repaint();
+            }
+            ui.label("Choose meters on individual cards. Switching this off stops monitoring and keeps your choices.");
             ui.separator();
             ui.heading("Connections");
             let mut confirm = self.interface.confirm_external_disconnect;
@@ -767,7 +783,7 @@ impl Library {
             if nav.patch.clicked(checkbox, "confirm_external") {
                 let next = store::Interface {
                     confirm_external_disconnect: confirm,
-                    ..self.interface
+                    ..store::Interface::load()?
                 };
                 next.save()?;
                 self.interface = next;

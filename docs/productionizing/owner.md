@@ -175,6 +175,14 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 
 Click the session name in the footer, then **Settings → Graph visibility → Show video-only nodes**. Video-only nodes and their wires are hidden by default and excluded from Fit all. The setting saves immediately across sessions. It leaves audio capture visible, including the audio side of a video capture device. Showing video again restores saved positions. No PipeWire links change.
 
+## Live card meters
+
+Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS and double-click to clear peak hold. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.
+
+Meters start off. Shoal saves each choice locally in `interface.json` by session and unique card identity. A card without a unique identity can be metered for its current lifetime. In **Sessions → Settings**, clear **Show enabled level meters** to pause all meters in the window without forgetting your choices.
+
+Rack meters use existing output readings. Other cards need an audio output or monitor port. While a selected card is running and visible at 50% zoom or above, Shoal uses temporary passive PipeWire links. Other tools may display a capture stream called `shoal.level-monitor`. It keeps peak values only and writes no audio files. Closing the GUI, leaving the system graph or hiding the meter releases the subscription. An HDMI monitor port measures the monitor signal, which may differ from the loudness at the hardware output.
+
 ## Hardware without a serial number
 
 For PCI audio devices such as the NVIDIA AD104, choose **Add** with **Remember** enabled. Select **Stereo** for paired FL and FR ports. Drag an output to a playback input. HDMI monitor outputs carry a copy of audio sent to that card.

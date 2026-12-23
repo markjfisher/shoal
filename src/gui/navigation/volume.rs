@@ -427,16 +427,13 @@ enum CardOutput<'a> {
 }
 
 fn card_rect(origin: Pos2, scale: f32) -> Option<Rect> {
-    // Keep the title and the live status readable at normal overview zoom.
+    // Keep a usable hit target at overview zoom, then scale with the header.
     if scale < 0.5 {
         return None;
     }
-    let size = vec2(
-        (110. * scale).clamp(82., 150.),
-        (28. * scale).clamp(18., 32.),
-    );
+    let size = vec2((110. * scale).max(82.), (28. * scale).max(18.));
     Some(Rect::from_center_size(
-        origin + vec2(286. * scale - size.x * 0.5, 23. * scale),
+        origin + vec2(350. * scale - size.x * 0.5, 23. * scale),
         size,
     ))
 }
@@ -474,7 +471,10 @@ impl Navigation {
             {
                 continue;
             }
-            let rect = card_rect(origin(c), scale).unwrap();
+            let mut rect = card_rect(origin(c), scale).unwrap();
+            if self.meter_rect(c.node.key).is_some() {
+                rect = rect.translate(vec2(-26. * scale, 0.));
+            }
             if clip.contains_rect(rect)
                 && !ordered[i + 1..].iter().any(|other| {
                     Rect::from_min_size(
@@ -534,7 +534,7 @@ impl Navigation {
             };
             let mute = rect.with_min_x(rect.right() - rect.height() * 1.3);
             let level = if muted.is_some() {
-                rect.with_max_x(mute.left() - 3.)
+                rect.with_max_x(mute.left() - rect.height() * 0.12)
             } else {
                 rect
             };
@@ -579,9 +579,9 @@ impl Navigation {
                         CardOutput::Rack(_) => "Drag horizontally to adjust output trim. Double-click to reset to 0.0 dB.",
                     });
             }
-            let font = FontId::proportional((rect.height() * 0.54).clamp(10., 14.));
+            let font = FontId::proportional((rect.height() * 0.5).max(10.));
             let p = ui.painter();
-            p.rect_filled(level, 4, super::super::canvas::BG);
+            p.rect_filled(level, rect.height() / 7., super::super::canvas::BG);
             p.text(
                 level.center(),
                 Align2::CENTER_CENTER,
@@ -619,7 +619,7 @@ impl Navigation {
             button.on_hover_text(if muted { "Unmute" } else { "Mute" });
             p.rect_filled(
                 mute,
-                4,
+                rect.height() / 7.,
                 if muted {
                     Color32::from_rgb(100, 42, 46)
                 } else {
@@ -637,7 +637,7 @@ fn card_drag_tracks_total_motion_and_keeps_the_preview_on_release() {
     let mut db = -8.;
     let mut released = 0;
     let mut frame = |x, pressed: Option<bool>| {
-        let pos = pos2(x, 24.);
+        let pos = pos2(card_rect(Pos2::ZERO, 1.).unwrap().left() + x - 176., 24.);
         let mut events = vec![Event::PointerMoved(pos)];
         if let Some(pressed) = pressed {
             events.push(Event::PointerButton {
@@ -698,7 +698,7 @@ fn desktop_card_respects_balance_and_commits_only_on_release_or_reset() {
     ctx.data_mut(|d| d.insert_temp(key, true));
     let mut drag = None;
     let mut frame = |x, pressed: Option<bool>, current: &Level| {
-        let pos = pos2(x, 24.);
+        let pos = pos2(card_rect(Pos2::ZERO, 1.).unwrap().left() + x - 176., 24.);
         let mut events = vec![Event::PointerMoved(pos)];
         if let Some(pressed) = pressed {
             events.push(Event::PointerButton {
@@ -755,4 +755,18 @@ fn desktop_card_respects_balance_and_commits_only_on_release_or_reset() {
             ..
         }
     ));
+}
+
+#[test]
+fn card_controls_scale_with_header_and_leave_room_for_meter() {
+    let base = card_rect(Pos2::ZERO, 1.).unwrap();
+    for scale in [0.5, 1., 2., 4.] {
+        let rect = card_rect(Pos2::ZERO, scale).unwrap();
+        assert!(rect.right() < crate::graph::CARD_WIDTH * scale);
+        assert!(rect.left() - 26. * scale > 24. * scale);
+        if scale >= 1. {
+            assert_eq!(rect.size(), base.size() * scale);
+        }
+    }
+    assert!(card_rect(Pos2::ZERO, 0.49).is_none());
 }

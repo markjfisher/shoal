@@ -605,6 +605,8 @@ fn interface_path() -> Result<PathBuf> {
 pub struct Interface {
     pub confirm_external_disconnect: bool,
     pub show_video_nodes: bool,
+    pub pause_meters: bool,
+    pub meters: Vec<(String, Selector)>,
 }
 impl Interface {
     pub fn load() -> Result<Self> {

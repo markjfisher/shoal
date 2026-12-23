@@ -17,6 +17,7 @@ mod gestures;
 mod inspector;
 use inspector::details;
 mod menu;
+mod meters;
 mod racks;
 mod volume;
 use gestures::Press;
@@ -25,6 +26,7 @@ use menu::Menu;
 #[derive(Default)]
 pub struct Navigation {
     volume: volume::Volume,
+    meters: meters::Meters,
     pub(super) defs: definitions::Definitions,
     pub mixer: Option<super::mixer::Page>,
     last_click: Option<Token>,
@@ -400,6 +402,7 @@ impl Navigation {
                 }
                 self.patch
                     .destination_controls(ui, graph, card.node.key, None);
+                self.meter_toggle(ui, graph, card.node.key);
                 self.patch.node_volume(ui, card.node.key);
                 details(ui, &card.node);
                 if let Facts::Node {

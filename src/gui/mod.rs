@@ -171,6 +171,7 @@ impl eframe::App for App {
             .patch
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
         let retry = if self.nav.mixer.is_some() {
+            self.nav.stop_meters();
             self.nav.show_mixer(ui, &self.view);
             false
         } else {

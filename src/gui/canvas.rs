@@ -166,6 +166,12 @@ pub fn draw(
         next = lib.footer(ui, bottom.with_min_x(next), nav, live) + 12.;
     }
     if let Some(graph) = &view.graph {
+        nav.meter_settings(
+            ui.ctx(),
+            graph,
+            &mut lib.interface,
+            (view.generation, view.revision),
+        );
         nav.visibility(lib.show_video());
         nav.sync(graph, view.revision, nav.area(body), live);
         if live {
@@ -194,9 +200,12 @@ pub fn draw(
                 nav.input(ui, body, graph);
             }
             lib.track(ui.ctx(), nav);
-            nav.prepare_levels(ui.ctx(), graph, body.shrink2(vec2(22., 4.)));
+            let clip = body.shrink2(vec2(22., 4.));
+            nav.prepare_meters(ui.ctx(), graph, clip);
+            nav.prepare_levels(ui.ctx(), graph, clip);
         } else {
             nav.clear_levels();
+            nav.stop_meters();
         }
         nav.patch.feedback(ui, bottom, next, graph);
         if live
@@ -229,6 +238,7 @@ pub fn draw(
         scene.paint(ui, body, graph, nav);
         if live && !lib.blocks_input(ui) {
             nav.card_levels(ui);
+            nav.paint_meters(ui);
         }
         nav.paint_definitions(ui, body, live);
         if let Some(r) = nav.marquee {
@@ -617,6 +627,8 @@ impl<'a> Scene<'a> {
             unreachable!()
         };
         let class = class.as_deref().unwrap_or("Unknown");
+        let state = state.as_deref().unwrap_or("unknown");
+        let idle = matches!(state, "idle" | "suspended" | "creating");
         let (kind, accent) = if nav.patch.rack_name(card.node.key).is_some() {
             (
                 if nav.patch.diagnostic() {
@@ -655,11 +667,22 @@ impl<'a> Scene<'a> {
         p.rect(
             r,
             8,
-            PANEL,
+            if state == "error" {
+                Color32::from_rgb(53, 32, 40)
+            } else if idle {
+                Color32::from_rgb(18, 25, 33)
+            } else {
+                PANEL
+            },
             Stroke::new(if selected || hover { 2. } else { 1. }, outline),
             StrokeKind::Inside,
         );
         let header = r.with_max_y(r.top() + 46. * s);
+        let accent = match state {
+            "error" => RED,
+            _ if idle => DIM,
+            _ => accent,
+        };
         p.rect_filled(
             Rect::from_min_size(r.min + vec2(12., 10.) * s, vec2(3., 28.) * s),
             2,
@@ -669,16 +692,12 @@ impl<'a> Scene<'a> {
             .as_deref()
             .or(description.as_deref())
             .unwrap_or("Unnamed");
-        let state = state.as_deref().unwrap_or("unknown");
-        let tag = if let Some(d) = device {
-            format!("{kind} #{d}")
-        } else {
-            kind.to_owned()
-        };
+        let tag = kind;
         let id = card.node.key.id;
         let left = header.with_max_x(
             nav.level_rect(card.node.key)
-                .map_or(r.right() - 100. * s, |rect| rect.left() - 3.),
+                .or_else(|| nav.meter_rect(card.node.key))
+                .map_or(r.right() - 12. * s, |rect| rect.left() - 6. * s),
         );
         let at = r.min + vec2(24., 15.) * s;
         let mut job = text::LayoutJob::simple_singleline(
@@ -689,7 +708,8 @@ impl<'a> Scene<'a> {
         job.wrap = text::TextWrapping::truncate_at_width((left.right() - at.x).max(1.));
         let title_line = p.layout_job(job);
         let pos = Align2::LEFT_CENTER.anchor_size(at, title_line.size()).min;
-        p.with_clip_rect(left).galley(pos, title_line, TEXT);
+        p.with_clip_rect(left)
+            .galley(pos, title_line, if idle { DIM } else { TEXT });
         label(
             &p.with_clip_rect(left),
             r.min + vec2(24., 32.) * s,
@@ -697,26 +717,6 @@ impl<'a> Scene<'a> {
             tag,
             12. * s,
             accent,
-        );
-        label(
-            p,
-            r.right_top() + vec2(-13., 15.) * s,
-            Align2::RIGHT_CENTER,
-            format!("#{id}"),
-            13. * s,
-            DIM,
-        );
-        label(
-            p,
-            r.right_top() + vec2(-13., 32.) * s,
-            Align2::RIGHT_CENTER,
-            state,
-            12. * s,
-            match state {
-                "running" => MINT,
-                "error" => RED,
-                _ => DIM,
-            },
         );
         ui.interact(
             header.intersect(ui.clip_rect()),
@@ -922,6 +922,38 @@ mod tests {
                 .collect::<Vec<_>>(),
             [3, 4, 5]
         );
+    }
+
+    #[test]
+    fn passive_meter_links_never_enter_the_canvas_or_saved_layout() {
+        let mut inv = Inventory::new(1);
+        add(&mut inv, 1, node());
+        let mut monitor = node();
+        if let Facts::Node { name, class, .. } = &mut monitor {
+            *name = Some("shoal.level-monitor".into());
+            *class = Some("Stream/Input/Audio".into());
+        }
+        add(&mut inv, 2, monitor);
+        add(&mut inv, 3, port(1, Direction::Output, 0));
+        add(&mut inv, 4, port(2, Direction::Input, 0));
+        add(
+            &mut inv,
+            5,
+            Facts::Link {
+                output_node: 1,
+                output_port: 3,
+                input_node: 2,
+                input_port: 4,
+                state: Some("active".into()),
+                error: None,
+            },
+        );
+        let raw = project(&inv);
+        assert_eq!(raw.wires.len(), 1);
+        let visible = raw.for_canvas();
+        assert!(visible.wires.is_empty());
+        assert_eq!(visible.cards.len(), 1);
+        assert_eq!(visible.cards[0].node.key, inv.token(1));
     }
 
     #[test]

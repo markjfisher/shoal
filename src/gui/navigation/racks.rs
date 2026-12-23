@@ -215,6 +215,17 @@ impl Navigation {
             .and_then(|t| t.port);
         let (state, color) = status(w);
         ui.heading(&d.name);
+        if let Some(b) = live {
+            if let Some(c) = g.cards.iter().find(|c| c.node.key == b.node)
+                && let Facts::Node {
+                    state: Some(status),
+                    ..
+                } = &c.node.record.facts
+            {
+                ui.small(format!("Node #{} · {status}", b.node.id));
+            }
+            self.meter_toggle(ui, g, b.node);
+        }
         self.level_inspector(ui, s, w, &d.plan);
         CollapsingHeader::new("Rack and port identifiers")
             .id_salt(("identifiers", w.id))
