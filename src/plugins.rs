@@ -483,21 +483,7 @@ pub struct Job {
 }
 
 pub fn can_map(r: &Rack) -> bool {
-    r.stages.is_empty()
-        && r.inputs.len() == r.outputs.len()
-        && r.outputs.iter().zip(&r.inputs).all(|(o, i)| {
-            o.sends.is_empty()
-                && o.dry_input.is_none()
-                && !o.bypass
-                && (r.inputs.len() == 1
-                    || (i.port.channel.is_some()
-                        && i.port.channel == o.port.channel
-                        && r.inputs
-                            .iter()
-                            .filter(|p| p.port.channel == i.port.channel)
-                            .count()
-                            == 1))
-        })
+    r.default_returns().is_some()
 }
 
 // LV2 support is deliberately restricted to self-contained flat bundles.

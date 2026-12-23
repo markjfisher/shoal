@@ -175,7 +175,7 @@ def create(stack):
             else:
                 assert all(x["channel"] is None for x in pins)
         assert all(
-            x["mute"] and not x["sends"] and x["dry_input"] is None
+            x["mute"] and bool(x["sends"]) == (index < 3) and x["dry_input"] is None
             for x in p["outputs"]
         )
         assert not doc()["routes"] and not f.audit()

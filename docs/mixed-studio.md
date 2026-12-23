@@ -8,7 +8,7 @@ scripts/start-fixture --plugin-studio
 ```
 
 1. Choose **Enable editing**, **+ New rack**, **Mono**. Name it **Voice**, create it and open it.
-2. **Add processor** and search for `amp_mono`. Select **LADSPA Mono Amplifier**, tick **Map 1:1 to mixer outputs** and choose **Insert & save**. This sends the processed input to the rack output. Click the Gain number, enter **2** and press Enter. **Unmute** lets the test signal reach the meter. Native audio stays silent.
+2. **Add processor** and search for `amp_mono`. Select **LADSPA Mono Amplifier** and choose **Insert & save**. This sends the processed input to the rack output. Click the Gain number, enter **2** and press Enter. **Unmute** lets the test signal reach the meter. Native audio stays silent.
 3. Add another processor. If needed enter `~/audio/plugins/lv2/rnnoise_mono.lv2` in **Plugin folder** and choose **Trust LV2 folder** once. Search for **RNNoise**. Choose the **LV2** mono result, review **Upgrade session** and insert it. Set **Threshold** to **70%**, **Grace** to **500 ms** and **Retroactive** to **0 ms**. Release a slider or press Enter in a number field to save. The suppressor can silence a test tone.
 4. Add another `amp_mono`, set its Gain to **1.5** and try **Up**, then **Down**. Select RNNoise. In the inspector name a preset **Speech** and choose **Save preset**. Click **Factory default** to compare, apply it, then apply **Speech** to restore your settings.
 

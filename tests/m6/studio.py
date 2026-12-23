@@ -101,7 +101,8 @@ def check(stack, old=False):
         print("PASS schema 4")
         return
     if not old:
-        edit("map_returns")
+        assert "map_returns" not in d.view["buttons"]
+        assert disk()["racks"][0]["plan"]["outputs"][0]["sends"]
         for label in ["amp_mono", uri]:
             d.button("wire0")
             d.button("plugin_add")

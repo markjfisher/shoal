@@ -89,7 +89,7 @@ def check(stack, old):
         frame()
         assert disk()["revision"] == rev + 1
 
-    def add(label, first=False):
+    def add(label):
         d.button("plugin_add")
         if label == uri:
             d.text("plugin_folder", str(bundle))
@@ -106,8 +106,6 @@ def check(stack, old):
             assert disk() == dict(
                 json.loads(saved), schema=4, revision=json.loads(saved)["revision"] + 1
             )
-        if first:
-            d.button("plugin_map")
         d.action("plugin_insert")
         frame()
 
@@ -129,7 +127,7 @@ def check(stack, old):
         d.action("plugin_remove")
         frame()
     else:
-        add("amp_mono", True)
+        add("amp_mono")
         d.action("offline_mute0")
         frame()
         inline("0_0", 2)

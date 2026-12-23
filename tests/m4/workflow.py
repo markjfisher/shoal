@@ -62,7 +62,7 @@ def check(stack, profile):
             and v["plugin_feedback"]["frames"] >= 4800
         )
 
-    def insert(label, first=False):
+    def insert(label):
         d.button("plugin_add")
         if label.startswith("noise"):
             d.text("plugin_folder", str(RN.parent))
@@ -71,8 +71,6 @@ def check(stack, profile):
         d.text("plugin_search", "RNNoise" if label.startswith("noise") else label)
         d.wait(lambda v: "pick_" + label in v["buttons"])
         d.button("pick_" + label)
-        if first:
-            d.button("plugin_map")
         if label.startswith("noise"):
             d.shot("discover")
         d.action("plugin_insert")
@@ -87,7 +85,7 @@ def check(stack, profile):
         d.wait(lambda v: disk()["revision"] == rev + 1 and not v["pending"])
         frame()
 
-    insert("amp_mono", True)
+    insert("amp_mono")
     d.action("offline_mute0")
     frame()
     target(0, 2)

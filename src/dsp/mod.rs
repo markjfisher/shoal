@@ -125,6 +125,64 @@ pub struct Rack {
 }
 
 impl Rack {
+    /// One wet return per output, in output order. Never guess an anonymous
+    /// multichannel order or overwrite even a partial hand-built mix.
+    pub fn default_returns(&self) -> Option<Vec<Id>> {
+        if !self.stages.is_empty()
+            || self.outputs.is_empty()
+            || self
+                .outputs
+                .iter()
+                .any(|o| !o.sends.is_empty() || o.dry_input.is_some() || o.bypass)
+        {
+            return None;
+        }
+        if let [input] = self.inputs.as_slice() {
+            match self.outputs.as_slice() {
+                [_] => return Some(vec![input.port.id]),
+                [a, b]
+                    if matches!(
+                        (a.port.channel.as_deref(), b.port.channel.as_deref()),
+                        (None, None) | (Some("FL"), Some("FR")) | (Some("FR"), Some("FL"))
+                    ) =>
+                {
+                    return Some(vec![input.port.id; 2]);
+                }
+                _ => return None,
+            }
+        }
+        if self.inputs.len() != self.outputs.len() {
+            return None;
+        }
+        let mut sources = Vec::with_capacity(self.outputs.len());
+        for output in &self.outputs {
+            let channel = output.port.channel.as_deref()?;
+            let mut matching = self
+                .inputs
+                .iter()
+                .filter(|i| i.port.channel.as_deref() == Some(channel));
+            let id = matching.next()?.port.id;
+            if matching.next().is_some() || sources.contains(&id) {
+                return None;
+            }
+            sources.push(id);
+        }
+        Some(sources)
+    }
+
+    pub fn connect_returns(&mut self) -> bool {
+        let Some(sources) = self.default_returns() else {
+            return false;
+        };
+        for (o, source) in self.outputs.iter_mut().zip(sources) {
+            o.sends.push(Send {
+                source,
+                coefficient: 1.,
+            });
+        }
+        true
+    }
+
     /// Set one target on a control-side draft. Validate the complete plan
     /// before publication, including changes to the matrix itself.
     pub fn set_target(
@@ -290,4 +348,76 @@ pub enum Error {
     MissingBuffer,
     Discontinuity,
     SafetyStop,
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+
+    fn rack(ins: &[&str], outs: &[&str]) -> Rack {
+        let port = |id, channel: &str| Port {
+            id: Id(id),
+            label: id.to_string(),
+            channel: (!channel.is_empty()).then(|| channel.into()),
+        };
+        Rack {
+            id: Id(500),
+            stages: vec![],
+            inputs: ins
+                .iter()
+                .enumerate()
+                .map(|(i, ch)| Inlet {
+                    port: port(i as u128 + 1, ch),
+                    gain_db: 0.,
+                })
+                .collect(),
+            outputs: outs
+                .iter()
+                .enumerate()
+                .map(|(i, ch)| Outlet::muted(port(i as u128 + 100, ch)))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn automatic_returns_follow_channels_not_row_numbers() {
+        assert_eq!(rack(&[""], &[""]).default_returns(), Some(vec![Id(1)]));
+        assert_eq!(
+            rack(&[""], &["FL", "FR"]).default_returns(),
+            Some(vec![Id(1), Id(1)])
+        );
+        assert_eq!(
+            rack(&["FL", "FR"], &["FL", "FR"]).default_returns(),
+            Some(vec![Id(1), Id(2)])
+        );
+        assert_eq!(
+            rack(&["FL", "FR", "FC"], &["FC", "FR", "FL"]).default_returns(),
+            Some(vec![Id(3), Id(2), Id(1)])
+        );
+    }
+
+    #[test]
+    fn ambiguous_or_custom_mixes_are_untouched() {
+        for mut r in [
+            rack(&["", ""], &["", ""]),
+            rack(&["FL", "FR"], &[""]),
+            rack(&["FL", "FL"], &["FL", "FR"]),
+            rack(&["FL", "FR"], &["FR", "FR"]),
+            rack(&[""], &["FC", "LFE"]),
+        ] {
+            let original = r.clone();
+            assert!(!r.connect_returns());
+            assert_eq!(r, original);
+        }
+        let mut r = rack(&[""], &["FL", "FR"]);
+        r.outputs[0].dry_input = Some(Id(1));
+        assert!(!r.connect_returns());
+        r.outputs[0].dry_input = None;
+        assert!(r.connect_returns());
+        r.outputs[0].sends.clear();
+        r.outputs[1].sends[0].coefficient = 0.3;
+        let original = r.clone();
+        assert!(!r.connect_returns());
+        assert_eq!(r, original);
+    }
 }

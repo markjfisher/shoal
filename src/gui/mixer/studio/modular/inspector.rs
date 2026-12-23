@@ -219,12 +219,17 @@ impl Editor {
         });
         if scope == r.id {
             ui.strong("Rack outputs");
-            if can_map(r) && click(ui, p, edit, "Connect returns 1:1 to outputs", "map_returns") {
+            if shoal::plugins::can_map(r)
+                && click(ui, p, edit, "Connect returns to outputs", "map_returns")
+            {
                 *unity = true
             }
             for (i, o) in r.outputs.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(&o.port.label);
+                    if !o.bypass && o.sends.is_empty() {
+                        ui.colored_label(GOLD, "Unmapped");
+                    }
                     if click(ui, p, edit, if o.mute { "Unmute" } else { "Mute" }, &format!("graph_mute{i}")) {
                         let arg = json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
                         p.managed.as_mut().unwrap().action = Some(("rack-commit",arg.to_string(),false))

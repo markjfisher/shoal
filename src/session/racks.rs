@@ -456,6 +456,12 @@ pub(crate) fn configure(
             g.inputs.clone_from(&next);
             g.outputs = next;
         }
+        // Apply once, after checking the blank boundary. Never infer intent
+        // from an empty send list on edits, reloads or recovery.
+        let mut d = d;
+        if create {
+            d.plan.connect_returns();
+        }
         propose(&mut draft, at, d);
     } else {
         defs.remove(at.ok_or("Unknown rack")?);
@@ -474,6 +480,51 @@ mod tests {
     use super::*;
     fn studio() -> Session {
         Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap()
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn new_rack_maps_once_and_preserves_deliberate_silence() {
+        use shoal::dsp::{Inlet, Outlet, Send};
+        let mut base = studio();
+        base.nodes.clear();
+        base.routes.clear();
+        base.racks = Some(vec![]);
+        let id = Id(1000);
+        let port = |i| Port {
+            id: Id(i),
+            label: i.to_string(),
+            channel: None,
+        };
+        let d = Definition {
+            name: "Split".into(),
+            plan: Rack {
+                id,
+                inputs: vec![Inlet {
+                    port: port(1),
+                    gain_db: 0.,
+                }],
+                stages: vec![],
+                outputs: vec![Outlet::muted(port(2)), Outlet::muted(port(3))],
+            },
+        };
+        let (mut saved, _) = configure(&base, id, Some(d), true).unwrap();
+        let d = &mut saved.racks.as_mut().unwrap()[0];
+        for o in &mut d.plan.outputs {
+            assert!(o.mute);
+            assert_eq!(
+                o.sends,
+                [Send {
+                    source: Id(1),
+                    coefficient: 1.
+                }]
+            );
+            o.sends.clear();
+        }
+        let mut edit = d.clone();
+        edit.name = "Silent".into();
+        let (renamed, _) = configure(&saved, id, Some(edit.clone()), false).unwrap();
+        assert_eq!(renamed.racks.unwrap()[0], edit);
     }
 
     #[test]

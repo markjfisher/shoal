@@ -92,6 +92,14 @@ shoal status
 
 Resume manual operation with `shoal start`. For startup failures inspect `systemctl --user status shoal.service`, `journalctl --user -u shoal.service -b` and the engine log under `~/.local/state/shoal/logs/service.log`. After correcting the problem, start the unit again. For a planned PipeWire restart, stop Shoal first and start it again afterwards.
 
+## Rack connections
+
+A new rack starts muted. Shoal connects mono to mono, duplicates a mono return to both stereo outputs and matches named channels even when their order differs. Each send starts at unity. A custom pair of unlabelled outputs with a single input also gets the mono signal on both sides. Ambiguous layouts stay unmapped.
+
+A cable to **Mixer returns** brings the processed signal into the mixer. The output sends select which returns reach each output. If the graph reports **No mixer sends**, choose **Open Mixer → Edit output map…**, select each destination and add the desired source under **Wet sum**. Review and save the map. Check the output level before unmuting. Existing racks keep their saved mix, including deliberately empty outputs.
+
+Disconnecting a cable leaves the live rack available. An input without a buffer contributes silence. Effects can still produce tails. When all ports are disconnected PipeWire may stop scheduling the rack until a cable returns. An explicitly stopped or quarantined rack still requires a restart.
+
 ## Live volume and rack gain
 
 Select an application or device node on the system graph. **Live volume** appears in the Inspector when the node reports levels or mute. Enable editing to change writable controls. Release the slider to apply a change, choose **100%** for unity, or toggle mute. Scrolling over the slider leaves the level alone. Amber indicates amplification. Shoal uses the desktop volume scale from 0 to 150% and displays the corresponding dB value. External changes appear here too. The desktop controls persistence of these levels. Shoal never restores them from the studio document.

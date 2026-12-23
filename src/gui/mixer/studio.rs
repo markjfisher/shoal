@@ -7,7 +7,7 @@ mod native_editor;
 mod values;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
-use shoal::plugins::{Catalog, Edit, Instance, can_map};
+use shoal::plugins::{Catalog, Edit, Instance};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -310,6 +310,32 @@ impl Panel {
                     send(p, Edit::Recover { rack })
                 }
             });
+        }
+        if !self.browse && self.modular.graph {
+            let unmapped: Vec<_> = r
+                .outputs
+                .iter()
+                .filter(|o| !o.bypass && o.sends.is_empty())
+                .map(|o| o.port.label.as_str())
+                .collect();
+            if !unmapped.is_empty() {
+                main.horizontal_wrapped(|ui| {
+                    let label = match unmapped.as_slice() {
+                        [one] => format!("No mixer sends · {one}"),
+                        [a, b] => format!("No mixer sends · {a}, {b}"),
+                        _ => format!("{} outputs have no mixer sends", unmapped.len()),
+                    };
+                    ui.colored_label(GOLD, label)
+                        .on_hover_text(unmapped.join(", "));
+                    if ui
+                        .add_enabled(temp.is_null(), Button::new("Open Mixer"))
+                        .clicked()
+                    {
+                        self.modular.leave_canvas();
+                        self.mixer = true;
+                    }
+                });
+            }
         }
         if !self.browse && (self.modular.graph || chain.is_some_and(|c| c.network.is_some())) {
             let mut editor = std::mem::take(&mut self.modular);
@@ -974,14 +1000,18 @@ impl Panel {
                     }
                 }
             }
-            if empty && can_map(r) {
+            if empty && let Some(sources) = r.default_returns() {
                 ui.separator();
                 p.clicked(
-                    ui.checkbox(&mut self.unity, "Map 1:1 to mixer outputs"),
+                    ui.checkbox(&mut self.unity, "Connect returns to mixer outputs"),
                     "plugin_map",
                 );
-                for (i, o) in r.inputs.iter().zip(&r.outputs) {
-                    ui.label(format!("{} to {}   × 1", i.port.label, o.port.label));
+                for (source, o) in sources.into_iter().zip(&r.outputs) {
+                    ui.label(format!(
+                        "{} to {}   × 1",
+                        lane(r, Some(source)),
+                        o.port.label
+                    ));
                 }
             } else {
                 self.unity = false

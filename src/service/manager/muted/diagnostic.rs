@@ -215,11 +215,15 @@ impl Manager {
             .unwrap_or_default();
         let sup = self.muted.as_mut().unwrap();
         let st = self.studio.as_ref().unwrap();
+        // Only the fixed diagnostic graph promises buffers on every linked
+        // port. Live cables can disappear before the registry event arrives.
+        // The callback zeroes absent inputs and queues only borrowed outputs.
+        let required = if sup.production() { None } else { graph };
         sup.workers.retain(|id, w| {
             let result = if !safe || risks.iter().any(|(rack, _)| rack == id) {
                 Err("Unsafe topology or lost authority".to_string())
             } else {
-                w.dispatch(*id, base, graph.unwrap(), st, self.sequence, {
+                w.dispatch(*id, base, required, st, self.sequence, {
                     #[cfg(feature = "production")]
                     {
                         sup.live_gate
@@ -249,7 +253,7 @@ impl Worker {
         &mut self,
         id: Id,
         s: &Session,
-        g: &Graph,
+        required: Option<&Graph>,
         studio: &Studio,
         sequence: u64,
         inhibit: bool,
@@ -267,13 +271,15 @@ impl Worker {
         }
         let mut inputs = 0;
         let mut outputs = 0;
-        for (i, (_, t, _)) in b.ports.iter().enumerate() {
-            if i < d.plan.inputs.len() {
-                if g.wires.iter().any(|w| w.to.1 == *t) {
-                    inputs |= 1 << i
+        if let Some(g) = required {
+            for (i, (_, t, _)) in b.ports.iter().enumerate() {
+                if i < d.plan.inputs.len() {
+                    if g.wires.iter().any(|w| w.to.1 == *t) {
+                        inputs |= 1 << i
+                    }
+                } else if g.wires.iter().any(|w| w.from.1 == *t) {
+                    outputs |= 1 << (i - d.plan.inputs.len())
                 }
-            } else if g.wires.iter().any(|w| w.from.1 == *t) {
-                outputs |= 1 << (i - d.plan.inputs.len())
             }
         }
         let key = (sequence, inputs, outputs);

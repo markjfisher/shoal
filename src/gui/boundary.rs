@@ -657,7 +657,15 @@ impl Patchbay {
                 }
                 changes(ui, old, &next);
             } else {
-                ui.label("Starts silent. No connections or processing paths.");
+                if let Some(sources) = next.plan.default_returns() {
+                    ui.label(if sources.len() == 2 && next.plan.inputs.len() == 1 {
+                        "Mono feeds both outputs. Outputs start muted."
+                    } else {
+                        "Mixer returns feed matching outputs. Outputs start muted."
+                    });
+                } else {
+                    ui.colored_label(Color32::LIGHT_YELLOW, "Outputs start muted and unmapped. Choose sends in Mixer → Edit output map.");
+                }
             }
             proposed = Some(next);
         } else if let Some(d) = old {

@@ -10,14 +10,14 @@ scripts/start-fixture --rack-studio
 
 ## 1. Try the short form
 
-Select **Enable editing** in **Racks**, then **+ New rack**. Type **Game mix** and leave **Stereo** selected. Check the generated Left and Right names and the green FL and blue FR dots. **Create rack** saves the definition and selects it. It starts stopped with no internal paths or external routes.
+Select **Enable editing** in **Racks**, then **+ New rack**. Type **Game mix** and leave **Stereo** selected. Check the generated Left and Right names and the green FL and blue FR dots. **Create rack** saves the definition and selects it. It starts stopped with matching mixer sends, muted outputs and no external routes.
 
-Choose **Open rack** before activation. You should see two inputs, two destinations and four dashes. A dash means no send. Select an output and check the saved wet sum, trim, dry source, bypass and mute. **Silence · unmapped** describes the plan. No live levels are available.
+Choose **Open rack** before activation. You should see two inputs, two destinations and two unity sends on the diagonal. A dash means no send. Select an output and check the saved wet sum, trim, dry source, bypass and mute. An empty wet sum shows **Silence · unmapped**. No live levels are available.
 
 ## 2. Check that the system view survives
 
 - Click **System graph** or press Escape. **Review activation…** and **Activate session**. Choose **Centre node** if necessary. The external Stereo cable checkbox remains independent of the creation preset.
-- Move the card and leave the layout unsaved. Zoom until the port rows are clear. Optionally enable stereo patching and drag **Games sink / monitor_FL** to the Left input of Game mix. Expect two confirmed links. The internal matrix stays empty.
+- Move the card and leave the layout unsaved. Zoom until the port rows are clear. Optionally enable stereo patching and drag **Games sink / monitor_FL** to the Left input of Game mix. Expect two confirmed links. The internal matrix keeps its two sends.
 - Double-click the card header. Return via **System graph**. Verify the camera, selection, inspector, layout change and cables. Also try **Open rack** from the card's context menu. Double-clicking a port should keep you in the graph.
 - Press Ctrl+S in the graph to save positions. **External ports…** inside the workspace returns to the existing guarded configuration dialog. With a bound worker, names are editable and the boundary is locked.
 

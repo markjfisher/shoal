@@ -139,8 +139,8 @@ def build(stack):
         (len(r["plan"]["inputs"]), len(r["plan"]["outputs"])) for r in doc()["racks"]
     ] == [(1, 1), (2, 2), (3, 2)]
     assert all(
-        o["mute"] and not o["sends"]
-        for r in doc()["racks"]
+        o["mute"] and bool(o["sends"]) == (index < 2)
+        for index, r in enumerate(doc()["racks"])
         for o in r["plan"]["outputs"]
     )
     ids = [b["node"]["id"] for _, b in before]

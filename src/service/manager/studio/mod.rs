@@ -399,16 +399,8 @@ impl Manager {
                 }
                 return self.save_chain(draft, id, true);
             }
-            if unity {
-                if !shoal::plugins::can_map(plan) {
-                    return Err("Review mixer assignment".into());
-                }
-                for (o, i) in plan.outputs.iter_mut().zip(&plan.inputs) {
-                    o.sends.push(shoal::dsp::Send {
-                        source: i.port.id,
-                        coefficient: 1.,
-                    })
-                }
+            if unity && !plan.connect_returns() {
+                return Err("Review mixer assignment".into());
             }
             for new in &chain.processors {
                 if let Some(old) = c.processors.iter().find(|p| p.id == new.id)
@@ -571,16 +563,8 @@ impl Manager {
                     return Err("Wait for discovery".into());
                 }
                 st.scan.catalog.resolve(&instance.plugin)?;
-                if unity {
-                    if !list.is_empty() || !shoal::plugins::can_map(plan) {
-                        return Err("Review mixer mapping".into());
-                    }
-                    for (o, i) in plan.outputs.iter_mut().zip(&plan.inputs) {
-                        o.sends.push(shoal::dsp::Send {
-                            source: i.port.id,
-                            coefficient: 1.,
-                        })
-                    }
+                if unity && (!list.is_empty() || !plan.connect_returns()) {
+                    return Err("Review mixer mapping".into());
                 }
                 list.push(*instance);
             }
