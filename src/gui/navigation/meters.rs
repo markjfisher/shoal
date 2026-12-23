@@ -18,8 +18,8 @@ use std::{
 };
 use tap::{Source, Tap};
 
-type Reports = Arc<Mutex<Option<(Instant, Value)>>>;
-fn watch(attachment: &Attachment) -> Reports {
+pub(super) type Reports = Arc<Mutex<Option<(Instant, Value)>>>;
+pub(super) fn watch(attachment: &Attachment) -> Reports {
     let data = Arc::new(Mutex::new(None));
     let slot = Arc::downgrade(&data);
     let msg = attachment
@@ -70,10 +70,25 @@ pub(super) struct Meters {
     selected: HashSet<Token>,
     paused: bool,
     resolved: Option<(u64, u64)>,
-    watch: Option<Reports>,
+    pub(super) watch: Option<Reports>,
     taps: HashMap<Token, Tap>,
     displays: HashMap<Token, Display>,
     change: Option<(String, Selector, bool)>,
+}
+
+impl Meters {
+    pub(super) fn threads(&self) -> impl Iterator<Item = u32> + '_ {
+        self.taps
+            .values()
+            .filter(|tap| Arc::weak_count(&tap.frame) > 0)
+            .filter_map(|tap| tap.tid.get().copied())
+    }
+    pub(super) fn active_racks(&self) -> usize {
+        self.displays
+            .iter()
+            .filter(|(k, d)| d.running && !d.unavailable && !self.taps.contains_key(k))
+            .count()
+    }
 }
 
 #[derive(Default)]

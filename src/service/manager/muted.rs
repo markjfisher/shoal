@@ -266,7 +266,7 @@ impl Supervisor {
             v["private_diagnostic"] = json!(true);
             #[cfg(feature = "production")]
             if self.live_gate.is_some() {
-                v["live_studio"] = json!({});
+                v["live_studio"] = json!({"engine_pid":std::process::id()});
                 if let Some(server) = &self.server {
                     v["live_studio"]["server_pid"] = json!(server.pid);
                     v["live_studio"]["socket_peer_pid"] = json!(self.pid);

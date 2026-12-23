@@ -26,6 +26,7 @@ pub(super) struct Source {
 type Frame = Option<(Instant, Vec<f32>)>;
 pub(super) struct Tap {
     pub source: Source,
+    pub tid: Arc<std::sync::OnceLock<u32>>,
     pub frame: Arc<Mutex<Frame>>,
 }
 impl Tap {
@@ -34,12 +35,15 @@ impl Tap {
         let weak = Arc::downgrade(&frame);
         let node = source.node;
         let ports = source.ports.clone();
+        let tid = Arc::new(std::sync::OnceLock::new());
+        let thread_id = tid.clone();
         std::thread::spawn(move || {
+            let _ = thread_id.set(rustix::thread::gettid().as_raw_nonzero().get() as u32);
             if let Err(e) = run(path, Source { node, ports }, weak) {
                 eprintln!("Meter #{}: {e}", node.0);
             }
         });
-        Self { source, frame }
+        Self { source, frame, tid }
     }
 }
 

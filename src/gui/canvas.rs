@@ -185,7 +185,7 @@ pub fn draw(
         nav.sync(graph, view.revision, body, live);
         if live {
             if lib.blocks_input(ui)
-                || nav.patch.managed.as_ref().is_some_and(|a| a.open)
+                || (nav.performance_open() || nav.patch.managed.as_ref().is_some_and(|a| a.open))
                     && ui
                         .ctx()
                         .pointer_latest_pos()

@@ -18,6 +18,7 @@ mod inspector;
 use inspector::details;
 mod menu;
 mod meters;
+mod performance;
 mod racks;
 mod volume;
 use gestures::Press;
@@ -27,6 +28,7 @@ use menu::Menu;
 pub struct Navigation {
     volume: volume::Volume,
     meters: meters::Meters,
+    performance: performance::Performance,
     pub(super) defs: definitions::Definitions,
     pub mixer: Option<super::mixer::Page>,
     last_click: Option<Token>,
@@ -72,6 +74,7 @@ impl Navigation {
         self.patch.stereo = false;
         self.defs = Default::default();
         self.devices = Default::default();
+        self.performance = Default::default();
         if restore {
             self.revision = None;
         } else {
@@ -227,6 +230,14 @@ impl Navigation {
         }
         self.racks_button(controls);
         self.routes_button(controls);
+        if self.patch.rack_state().is_some()
+            && controls
+                .selectable_label(self.performance.open, "Performance")
+                .on_hover_text("CPU, rack timing and audio dropouts")
+                .clicked()
+        {
+            self.performance.open = !self.performance.open;
+        }
         if width > if self.patch.enabled { 1850. } else { 1590. } {
             let n = graph.cards.len();
             let p: usize = graph

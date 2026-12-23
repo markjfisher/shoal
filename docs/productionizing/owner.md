@@ -175,6 +175,16 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 
 Click the session name in the footer, then **Settings → Graph visibility → Show video-only nodes**. Video-only nodes and their wires are hidden by default and excluded from Fit all. The setting saves immediately across sessions. It leaves audio capture visible, including the audio side of a video capture device. Showing video again restores saved positions. No PipeWire links change.
 
+## Performance
+
+Open **Performance** in the System graph toolbar in View or Edit. The two lines show the last 60 seconds of CPU usage. Hover to compare values at a point in time. Shoal reads Linux CPU counters once a second and averages up to five intervals. The first reading needs two samples. 100% means one logical CPU.
+
+- **Service** measures the dedicated `shoal.service` cgroup, including the supervisor. Without that accounting, **Engine + racks** sums the routing process and current rack workers.
+- **GUI** covers this window’s process, including the panel itself. **Meter threads** is the portion spent on the dedicated passive tap threads. It excludes drawing, shared PipeWire work and rack meters that reuse existing readings. To compare the overall effect, toggle **Show enabled level meters** and allow five seconds for the average to settle.
+- Racks appear in descending CPU order. **Peak** is the longest render since the worker started. **Buffer** uses the current frame count and sample rate, which may have changed since that peak. **Late** counts renders that reached or exceeded their actual cycle budget. **Xruns** counts PipeWire recovery flags observed by that rack. Both counters cover the worker lifetime. Several racks can observe the same incident, so avoid adding their counts.
+
+A dash means no reading is available. Closing the panel, minimising the GUI or leaving the live system graph releases panel sampling and discards history. No samples are written to the session or disk.
+
 ## Live card meters
 
 Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS and double-click to clear peak hold. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.

@@ -185,6 +185,12 @@ impl eframe::App for App {
             self.nav.routes(ui.ctx(), &self.view);
             retry
         };
+        self.nav.performance_window(
+            ui.ctx(),
+            matches!(self.view.phase, Phase::Live)
+                && self.nav.mixer.is_none()
+                && self.view.graph.is_some(),
+        );
         if let Some(g) = self.view.graph.as_deref() {
             self.nav.patch.boundary_dialog(ui.ctx(), g);
         }

@@ -23,7 +23,7 @@ lv2 = ["studio"]
 studio = ["gui", "dep:sha2", "dep:libloading"]
 service = ["dep:rustix"]
 service-qa = ["service"]
-gui = ["dep:eframe", "service"]
+gui = ["dep:eframe", "service", "rustix/param", "rustix/thread"]
 gui-qa = ["gui"]
 
 [dev-dependencies]
