@@ -145,7 +145,7 @@ impl Unit {
             for &(pin, i) in &self.outs {
                 let out = std::slice::from_raw_parts(lv_plane(self.h, pin), n);
                 if out.iter().any(|x| !x.is_finite()) {
-                    return Err("Invalid LV2 output");
+                    return Err(crate::INVALID_AUDIO);
                 }
                 lanes[i][..n].copy_from_slice(out)
             }

@@ -699,7 +699,7 @@ impl Manager {
                 return Err("Stale preparation · review and retry".into());
             }
             self.verify_fixture()?;
-            let mut states = state?;
+            let mut states = state.map_err(|reason| format!("Rack unchanged. {reason}"))?;
             for key in keys {
                 draft
                     .chains

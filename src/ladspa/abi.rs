@@ -313,7 +313,7 @@ impl Unit {
         for &(i, lane) in &self.outputs {
             let output = &self.buffers[i][..n];
             if !output.iter().all(|v| v.is_finite()) {
-                return Err("Invalid plugin output");
+                return Err(crate::INVALID_AUDIO);
             }
             lanes[lane][..n].copy_from_slice(output);
         }

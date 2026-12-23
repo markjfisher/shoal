@@ -6,6 +6,8 @@ mod lv2;
 mod modern;
 #[cfg(feature = "private-d5")]
 mod native;
+const INVALID_AUDIO: &str = "Non-finite audio output";
+
 enum Unit {
     Ladspa(abi::Unit),
     #[cfg(feature = "lv2")]
@@ -282,7 +284,20 @@ impl Engine {
                 &mut lanes,
                 &mut outputs,
                 n,
-            )?;
+            )
+            .map_err(|(index, reason)| match index {
+                Some(i) => {
+                    let p = &self.processors[i];
+                    if reason == INVALID_AUDIO {
+                        let defaults =
+                            p.state.is_empty() && p.controls == Instance::defaults(&p.plugin);
+                        invalid_audio_message(&p.plugin.name, defaults)
+                    } else {
+                        format!("{} · {reason}", p.plugin.name)
+                    }
+                }
+                None => reason.to_owned(),
+            })?;
             #[cfg(test)]
             assert_eq!(audit.change(), stats_alloc::Stats::default());
             let ns = start.elapsed().as_nanos();
@@ -341,6 +356,27 @@ impl Engine {
         Ok(result)
     }
 }
+fn invalid_audio_message(name: &str, defaults: bool) -> String {
+    let settings = if defaults {
+        "its default settings"
+    } else {
+        "these settings"
+    };
+    format!("{name} produced invalid audio at {settings} (NaN or infinity).")
+}
+
+#[test]
+fn invalid_audio_reports_the_failed_processor_and_settings() {
+    assert_eq!(
+        invalid_audio_message("EQ", true),
+        "EQ produced invalid audio at its default settings (NaN or infinity)."
+    );
+    assert_eq!(
+        invalid_audio_message("Gate", false),
+        "Gate produced invalid audio at these settings (NaN or infinity)."
+    );
+}
+
 // The same borrowed, allocation-free block path for PCM verification and
 // supervised processing. Preparation, feedback and collection belong outside.
 #[allow(clippy::too_many_arguments)]
@@ -353,13 +389,22 @@ fn render_block(
     lanes: &mut [Vec<f32>],
     outputs: &mut [Vec<f32>],
     n: usize,
-) -> std::result::Result<u64, &'static str> {
+) -> std::result::Result<u64, (Option<usize>, &'static str)> {
+    // Carry only the failing index out of the callback. Graph and mixer
+    // errors have no processor, even if earlier plugins ran successfully.
     let mut elapsed = 0;
     if let Some(program) = program {
-        elapsed += program.process(lanes, n, |i, scratch| units[i].process(scratch, n))?;
+        let mut failed = None;
+        elapsed += program
+            .process(lanes, n, |i, scratch| {
+                units[i]
+                    .process(scratch, n)
+                    .inspect_err(|_| failed = Some(i))
+            })
+            .map_err(|reason| (failed, reason))?;
     } else {
-        for unit in units {
-            elapsed += unit.process(lanes, n)?;
+        for (i, unit) in units.iter_mut().enumerate() {
+            elapsed += unit.process(lanes, n).map_err(|reason| (Some(i), reason))?;
         }
     }
     let mut ins = raw
@@ -377,7 +422,7 @@ fn render_block(
     });
     renderer
         .render(RATE, n, true, &ins[..raw.len()], &mut outs[..count])
-        .map_err(|_| "Mixer safety stop")?;
+        .map_err(|_| (None, "Mixer safety stop"))?;
     Ok(elapsed)
 }
 fn send(v: &Value) -> Result<()> {

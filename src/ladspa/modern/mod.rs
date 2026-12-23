@@ -229,7 +229,7 @@ impl Unit {
             for (i, &j) in self.outs.iter().enumerate() {
                 let src = std::slice::from_raw_parts(fx_plane(h, 1, i as _), n);
                 if !src.iter().all(|x| x.is_finite()) {
-                    return Err("Invalid plugin audio");
+                    return Err(crate::INVALID_AUDIO);
                 }
                 lanes[j][..n].copy_from_slice(src)
             }
