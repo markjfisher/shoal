@@ -39,8 +39,10 @@ In the baseline trace WirePlumber logged its pause decision at 12:41:13.691285, 
 
 The replacement service now waits in the background for suspension of playback sinks losing input links. It allows eight seconds for the policy event and checks link absence and device ownership again before destruction. Devices and CLI status report pending removals. Meter subscriptions and automatic restoration skip retiring endpoints. Unrelated routes remain eligible. A reconnect or timeout leaves the node for review and a later retry. See [removal behaviour](../virtual-audio.md#create-a-device).
 
-The opt-in `tests/production/devices chromium` regression uses a temporary profile, local WAV, private Pulse server and D-Bus monitor. Chromium kept the original stereo path and stream, playback time advanced and neither a D-Bus Pause nor a browser pause was observed. The separate native sample check covered playback continuity. Desktop confirmation with YouTube remains pending.
+The opt-in `tests/production/devices chromium` regression uses a temporary profile, local WAV, private Pulse server and D-Bus monitor. Chromium kept the original stereo path and stream, playback time advanced and neither a D-Bus Pause nor a browser pause was observed. The separate native sample check covered playback continuity.
 
-## Owner evaluation pending
+**Desktop pass** · On build `51ff167309e566cc` the owner removed a connected secondary playback device during YouTube playback in Chromium. Audio continued uninterrupted and the owner accepted the delay and messaging. After removal the managed device list was empty, both Chromium channels were active on Chrome Audio and the playback and capture defaults remained Null Audio and Clarett.
+
+## Optional migration evaluation pending
 
 The running desktop has not been migrated. After an optional handover, check desktop defaults, login order, GUI-independent restoration, application choices, stereo routes, positions and ordinary upgrades. Include Chrome, WoW, Omaview, Discord, recording, transcription and Carla fallback as used. Apps starting before Shoal may need to reopen a stream. This delivery leaves [public qualification and historical timing findings](../qualification.md) unchanged.
