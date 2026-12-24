@@ -23,6 +23,8 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 
 ## Alongside daily use
 
+- Review the [Sessions redesign](design/sessions.md) for graph previews, switching under systemd, library cleanup and global preferences.
+
 - Track native editor compatibility, vendor presets, larger states and changed-build recovery.
 
 - Investigate pointer and meter redraw costs under hardware acceleration. Check focus, scaling, clipboard, file dialogs and peripheral positions during ordinary use.
