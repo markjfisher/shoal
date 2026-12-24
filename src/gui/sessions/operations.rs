@@ -158,7 +158,7 @@ impl Library {
     ) -> Result<()> {
         match page {
             Page::Export => return self.export_saved(ui, nav),
-            Page::Discard | Page::Switch | Page::Rename | Page::Trash => {
+            Page::Discard | Page::Switch | Page::Rename => {
                 return self.review(ui, nav, g, page);
             }
             Page::New => {

@@ -26,7 +26,6 @@ enum Page {
     SaveAs,
     Switch,
     Rename,
-    Trash,
     Discard,
     Import,
     Export,
@@ -459,6 +458,7 @@ impl Library {
     }
     fn exclusive(&self) -> bool {
         self.closing
+            || !self.desk.trash.is_empty()
             || self.desk.pending.is_some()
             || self.page.is_some_and(|p| {
                 !matches!(
@@ -468,6 +468,7 @@ impl Library {
             })
     }
     fn dismiss(&mut self) {
+        self.desk.trash.clear();
         self.desk.saved = None;
         self.page = None;
         self.closing = false;
@@ -625,7 +626,6 @@ impl Library {
                 Page::Diagnostics => "Session diagnostics",
                 Page::Discard => "Discard layout changes",
                 Page::Switch => "Switch session",
-                Page::Trash => "Move to Trash",
                 Page::Rename => "Rename session",
                 Page::New => "New session",
                 Page::SaveAs => "Duplicate session",
@@ -652,11 +652,9 @@ impl Library {
                 return;
             }
             if self.exclusive()
+                && self.desk.trash.is_empty()
                 && !self.closing
-                && !matches!(
-                    page,
-                    Page::Switch | Page::Rename | Page::Trash | Page::Discard
-                )
+                && !matches!(page, Page::Switch | Page::Rename | Page::Discard)
                 && ui.button("‹ Sessions").clicked()
             {
                 self.sessions();
@@ -707,6 +705,8 @@ impl Library {
         }
         if !open {
             self.dismiss();
+        } else if !closing && !self.desk.trash.is_empty() {
+            self.confirm_trash(ctx);
         }
     }
     fn contents(&mut self, ui: &mut Ui, nav: &mut Navigation, v: &View) -> Result<()> {

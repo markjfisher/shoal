@@ -68,7 +68,7 @@ See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/repor
 
 Open **Sessions** in the footer or from the canvas context menu. The footer shows the session name and **Saved** or **Unsaved changes** when a document is open. Click that name to return to the session controls.
 
-Use **Session → Sessions** or Ctrl+O in either workspace to inspect saved routing and switch studios. Switching may interrupt audio. **More → Use at startup** chooses what opens next time. See [Sessions and startup](docs/productionizing/owner.md#sessions-and-startup) for rename, previous saves, Trash and preferences.
+Use **Session → Sessions** or Ctrl+O in either workspace to inspect saved routing and switch studios. Switching may interrupt audio. **Use at startup** chooses what opens next time. See [Sessions and startup](docs/productionizing/owner.md#sessions-and-startup) for rename, previous saves, Trash and preferences.
 
 | Action | Shortcut | Behaviour |
 | --- | --- | --- |

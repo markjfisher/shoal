@@ -10,6 +10,8 @@ The graph and rack workspaces share Session, View, Tools and Shoal menus. The cu
 
 New sessions can open immediately. Duplicate, import and previous-save recovery select a separate copy. Export and duplicate use the saved revision. Switching offers to save or discard pending positions and views. Rename preserves the UUID, previous save, rack sidecars, local camera, meter choices and startup selection. Inactive sessions can move together to desktop Trash.
 
+The library shows actions directly above the saved graph, wrapping on narrow windows. A compact warning names one session or counts the checked sessions. Cancel or Escape keeps the selection for review.
+
 ## Handover and limits
 
 The service locks and validates the target and prepares muted workers against a second observation of the same PipeWire server. The outgoing session retains its workers and links until preparation and launcher publication succeed. Failure during preparation leaves it running. The old recovery marker is rearmed if publication fails. The service keeps its PID, control socket, canvas subscribers and shared device inventory. The GUI checks the reported session name and UUID.

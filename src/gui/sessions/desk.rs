@@ -18,7 +18,7 @@ pub(super) struct Desk {
     startup: Option<PathBuf>,
     query: String,
     marked: BTreeSet<String>,
-    trash: Vec<(String, String, u64)>,
+    pub(super) trash: Vec<(String, String, u64)>,
     pub(super) waiting: Option<(String, String, std::time::Instant)>,
 }
 impl Library {
@@ -147,6 +147,7 @@ impl Library {
         }
         self.poll_library(ui.ctx());
         if self.visible()
+            && self.desk.trash.is_empty()
             && !self.closing
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -287,13 +288,17 @@ impl Library {
         );
         msg.edit = true;
         self.desk.expected = Some(id.into());
-        self.submit(ui, move || Authority::call(msg).map(|_| Some(name)));
+        self.submit(ui.ctx(), move || Authority::call(msg).map(|_| Some(name)));
         Ok(())
     }
-    fn submit(&mut self, ui: &Ui, work: impl FnOnce() -> Result<Option<String>> + Send + 'static) {
+    fn submit(
+        &mut self,
+        ctx: &Context,
+        work: impl FnOnce() -> Result<Option<String>> + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         self.desk.pending = Some(rx);
-        let ctx = ui.ctx().clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let _ = tx.send(work());
             ctx.request_repaint();
@@ -360,15 +365,6 @@ impl Library {
                 d.layout
                     .reconcile_indexed(g, &mut nav.ws, nav.size, nav.patch.rack_index(g));
                 self.dismiss();
-            }
-        } else if page == Page::Trash {
-            ui.label("Move these sessions and their previous saves to desktop Trash? Shared devices, presets and exports stay in place.");
-            for (name, _, _) in &self.desk.trash {
-                ui.strong(name);
-            }
-            if ui.button("Move to Trash").clicked() {
-                let rows = self.desk.trash.clone();
-                self.submit(ui, move || fileset::trash(&rows).map(|_| None));
             }
         } else if page == Page::Rename {
             self.name_field(ui, nav);
@@ -473,8 +469,71 @@ impl Library {
                 Ok((name, s.uuid, s.revision))
             })
             .collect::<Result<_>>()?;
-        self.begin(Page::Trash);
+        self.message.clear();
         Ok(())
+    }
+    pub(super) fn confirm_trash(&mut self, ctx: &Context) {
+        let warning = Color32::from_rgb(255, 186, 94);
+        let frame = Frame::new()
+            .fill(PANEL)
+            .inner_margin(20.)
+            .corner_radius(10.)
+            .stroke(Stroke::new(1., warning.gamma_multiply(0.65)));
+        let modal = Modal::new(Id::unique("confirm-session-trash"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width((ctx.content_rect().width() - 70.).clamp(230., 410.));
+                ui.spacing_mut().item_spacing = vec2(12., 9.);
+                ui.horizontal_top(|ui| {
+                    // Draw the icon directly so it works with the bundled fonts.
+                    let (rect, _) = ui.allocate_exact_size(vec2(28., 26.), Sense::hover());
+                    let p = ui.painter_at(rect);
+                    p.add(Shape::convex_polygon(
+                        vec![rect.center_top(), rect.right_bottom(), rect.left_bottom()],
+                        warning,
+                        Stroke::NONE,
+                    ));
+                    let c = rect.center();
+                    p.line_segment(
+                        [c - vec2(0., 5.), c + vec2(0., 3.)],
+                        Stroke::new(2.5, PANEL),
+                    );
+                    p.circle_filled(c + vec2(0., 7.5), 1.5, PANEL);
+                    ui.vertical(|ui| {
+                        let title = match self.desk.trash.as_slice() {
+                            [(name, _, _)] => format!("Move “{name}” to Trash?"),
+                            rows => format!("Move {} selected sessions to Trash?", rows.len()),
+                        };
+                        ui.add(
+                            Label::new(RichText::new(title).size(18.).strong().color(TEXT)).wrap(),
+                        );
+                        let detail = concat!(
+                            "Previous saves will also move to Trash. ",
+                            "Shared devices, presets and exports stay in place."
+                        );
+                        ui.label(RichText::new(detail).size(13.).color(DIM));
+                    });
+                });
+                ui.add_space(4.);
+                ui.spacing_mut().button_padding = vec2(13., 7.);
+                ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        ui.close();
+                    }
+                    ui.add(
+                        Button::new(RichText::new("Move to Trash").strong().color(PANEL))
+                            .fill(warning),
+                    )
+                    .clicked()
+                })
+                .inner
+            });
+        if modal.inner {
+            let rows = std::mem::take(&mut self.desk.trash);
+            self.submit(ctx, move || fileset::trash(&rows).map(|_| None));
+        } else if modal.should_close() {
+            self.desk.trash.clear();
+        }
     }
     pub(super) fn menu(&mut self, ui: &mut Ui, nav: &mut Navigation, g: &Graph) -> Result<()> {
         let active = self.current();
@@ -536,6 +595,9 @@ impl Library {
             let mut list = ui
                 .new_child(UiBuilder::new().max_rect(Rect::from_min_size(rect.min, vec2(pane, h))));
             list.strong("Sessions");
+            list.spacing_mut().interact_size.y = 26.;
+            list.spacing_mut().button_padding.y = 3.;
+            list.spacing_mut().item_spacing.y = 2.;
             let q = self.desk.query.to_lowercase();
             let mut pick = None;
             ScrollArea::vertical()
@@ -577,7 +639,7 @@ impl Library {
                             let b = Button::selectable(selected, name)
                                 .truncate()
                                 .right_text(RichText::new(status).small().color(MINT))
-                                .min_size(vec2(ui.available_width(), 33.));
+                                .min_size(vec2(ui.available_width(), ui.spacing().interact_size.y));
                             if ui.add(b).on_hover_text(name).clicked() {
                                 pick = Some(name.clone());
                             }
@@ -656,6 +718,7 @@ impl Library {
         if self.selected_dirty() {
             ui.small("Preview uses saved positions and named views.");
         }
+        let actions_top = ui.cursor().top();
         ui.horizontal_wrapped(|ui| -> Result<()> {
             let Some((name, _)) = &self.desk.selected else {
                 return Ok(());
@@ -672,64 +735,57 @@ impl Library {
             let path = store::session_path(&name)?;
             let startup = Some(&path) == self.desk.startup.as_ref();
             let running = self.current() == name;
-            ui.menu_button("More", |ui| -> Result<()> {
-                if running
-                    && self.attached
-                    && !nav.patch.enabled
-                    && ui.button("Enable editing").clicked()
-                {
-                    nav.patch.enabled = true;
-                }
-                if ui
-                    .add_enabled(
-                        !running || !self.attached || nav.patch.enabled,
-                        Button::new("Rename…"),
-                    )
-                    .clicked()
-                {
-                    self.begin(Page::Rename);
-                    self.name = name.clone();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(!startup, Button::new("Use at startup"))
-                    .clicked()
-                {
-                    fileset::use_at_startup(&name, &self.desk.selected.as_ref().unwrap().1)?;
-                    self.desk.startup = Some(path.clone());
-                    ui.close();
-                }
-                let prev = store::previous(&path);
-                if ui
-                    .add_enabled(
-                        prev.is_file(),
-                        Button::new("Restore previous save as copy…"),
-                    )
-                    .clicked()
-                {
-                    let data = store::load(&prev)?;
-                    self.begin(Page::Recovery);
-                    self.preview = Some(Preview { path: prev, data });
-                    self.name = format!("{name}-recovered");
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(!startup && !running, Button::new("Move to Trash…"))
-                    .clicked()
-                {
-                    self.start_trash(vec![name])?;
-                    ui.close();
-                }
-                Ok(())
-            })
-            .inner
-            .transpose()?;
+            if running
+                && self.attached
+                && !nav.patch.enabled
+                && ui.button("Enable editing").clicked()
+            {
+                nav.patch.enabled = true;
+            }
+            if ui
+                .add_enabled(
+                    !running || !self.attached || nav.patch.enabled,
+                    Button::new("Rename…"),
+                )
+                .clicked()
+            {
+                self.begin(Page::Rename);
+                self.name = name.clone();
+            }
+            if ui
+                .add_enabled(!startup, Button::new("Use at startup"))
+                .clicked()
+            {
+                fileset::use_at_startup(&name, &self.desk.selected.as_ref().unwrap().1)?;
+                self.desk.startup = Some(path.clone());
+            }
+            let prev = store::previous(&path);
+            if ui
+                .add_enabled(prev.is_file(), Button::new("Restore previous…"))
+                .on_hover_text("Restore the previous save as an independent copy")
+                .clicked()
+            {
+                let data = store::load(&prev)?;
+                self.begin(Page::Recovery);
+                self.preview = Some(Preview { path: prev, data });
+                self.name = format!("{name}-recovered");
+            }
+            if ui
+                .add_enabled(
+                    !startup && !running && self.desk.marked.is_empty(),
+                    Button::new("Move to Trash…"),
+                )
+                .clicked()
+            {
+                self.start_trash(vec![name])?;
+            }
             Ok(())
         })
         .inner?;
         let s = &self.desk.selected.as_ref().unwrap().1;
         ui.small(format!("Saved graph · revision {}", s.revision));
-        graph(ui, s, nav, g, (h - 176.).max(105.));
+        let actions_height = ui.cursor().top() - actions_top;
+        graph(ui, s, nav, g, (h - 118. - actions_height).max(105.));
         ui.collapsing("Details", |ui| {
             for line in resolve::preview(s, g, &nav.patch.status.owned) {
                 ui.label(line);

@@ -12,8 +12,8 @@ Press **Ctrl+O** from a rack or the system graph, use **Session → Sessions**, 
 
 - **Switch to…** changes the running studio in the same service. Enable editing in the window if prompted. Review both studios and any unavailable endpoints. Save or discard unsaved layout edits, or cancel to keep working. Switching may interrupt audio. An empty session can leave you with no sound.
 - **New session** offers **Create and switch** or **Create only**. A successful creation remains in the library if switching fails.
-- **More → Use at startup** changes `session.default` in `config.toml`. Switching alone leaves it unchanged. **More → Rename** keeps the same identity and updates startup if needed.
-- **Duplicate** and **Export** use the saved revision. Press Ctrl+S first to include recent moves and named views. Import, Duplicate and **More → Restore previous save as copy** select independent copies without changing audio.
+- **Use at startup** changes `session.default` in `config.toml`. Switching alone leaves it unchanged. **Rename** keeps the same identity and updates startup if needed.
+- **Duplicate** and **Export** use the saved revision. Press Ctrl+S first to include recent moves and named views. Import, Duplicate and **Restore previous** select independent copies without changing audio.
 - Tick inactive sessions and choose **Move to Trash**. Shoal moves the files and previous saves together using `gio trash`. Restore the bundle from desktop Trash and return its contents to the sessions directory if needed. Choose another startup session before removing the current default. Sessions in use are protected.
 
 A session owns racks, routes, positions and named views. **View → Named views** recalls a camera within the current session. The last camera saves locally. **Shoal → Preferences** saves scale, visibility, meter behaviour and external wire confirmation globally in `interface.json`. Individual card meter choices follow the session UUID. **Tools → Diagnostics** shows resolution details. **Tools → Service status and recovery** opens the live routing controls. Offline recovery and service upgrades still follow the procedures below.

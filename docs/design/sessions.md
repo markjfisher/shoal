@@ -36,8 +36,8 @@ Remove the separate Preview command. Show the selected session’s saved graph a
 - **Switch to …** validates the target before interrupting audio. Show the outgoing and incoming names, important routing changes and any unavailable requirements. Offer **Save layout**, **Discard layout changes** or **Cancel** only for a dirty layout. Combine the interruption warning and final action in one review. No terminal instructions.
 - **Rename…** preserves session identity, previous saves, camera and meter preferences. Update the startup selection if it points to the old name.
 - Keep **Use at startup** separate and explicit. Switching alone leaves the startup preference intact. Show both labels even when they refer to different sessions.
-- **Move to Trash…** supports one or several inactive sessions. Name the affected sessions and include their previous saves in the review. Protect the running session, the startup session and sessions open elsewhere. Recheck identity and locks before moving anything. Keep shared devices, presets and exported files intact. If Trash is unavailable, explain the failure and leave the files in place.
-- Put previous saves in the selected session’s More menu. Keep service recovery near service status and show problems where they arise. Link to Diagnostics for technical detail.
+- **Move to Trash…** supports one or several inactive sessions. Use a compact warning modal naming a single session or giving the selected count. Mention previous saves and unaffected shared items below the question. Protect the running session, the startup session and sessions open elsewhere. Recheck identity and locks before moving anything. Keep shared devices, presets and exported files intact. If Trash is unavailable, explain the failure and leave the files in place.
+- Show Restore previous alongside the other actions above the saved graph. Keep service recovery near service status and show problems where they arise. Link to Diagnostics for technical detail.
 
 ## Navigation and persistence
 
