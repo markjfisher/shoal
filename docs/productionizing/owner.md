@@ -6,6 +6,18 @@ The instructions below cover initial installation and future handovers. Obtain s
 
 [Create virtual devices or optionally import an existing PipeWire drop-in](../virtual-audio.md). This is independent of upgrading Shoal and of the first-time studio migration.
 
+## Sessions and startup
+
+Press **Ctrl+O** from a rack or the system graph, use **Session → Sessions**, or click the session name below the graph. Select a row to see saved routing. At narrow widths, **All sessions** returns to the list. Selection leaves audio alone.
+
+- **Switch to…** changes the running studio in the same service. Enable editing in the window if prompted. Review both studios and any unavailable endpoints. Save or discard unsaved layout edits, or cancel to keep working. Switching may interrupt audio. An empty session can leave you with no sound.
+- **New session** offers **Create and switch** or **Create only**. A successful creation remains in the library if switching fails.
+- **More → Use at startup** changes `session.default` in `config.toml`. Switching alone leaves it unchanged. **More → Rename** keeps the same identity and updates startup if needed.
+- **Duplicate** and **Export** use the saved revision. Press Ctrl+S first to include recent moves and named views. Import, Duplicate and **More → Restore previous save as copy** select independent copies without changing audio.
+- Tick inactive sessions and choose **Move to Trash**. Shoal moves the files and previous saves together using `gio trash`. Restore the bundle from desktop Trash and return its contents to the sessions directory if needed. Choose another startup session before removing the current default. Sessions in use are protected.
+
+A session owns racks, routes, positions and named views. **View → Named views** recalls a camera within the current session. The last camera saves locally. **Shoal → Preferences** saves scale, visibility, meter behaviour and external wire confirmation globally in `interface.json`. Individual card meter choices follow the session UUID. **Tools → Diagnostics** shows resolution details. **Tools → Service status and recovery** opens the live routing controls. Offline recovery and service upgrades still follow the procedures below.
+
 ## Upgrade the existing daily installation after approval
 
 Build from the chosen Git revision with `scripts/package-studio` in the checkout. This prepares `target/studio-kit/install` and prints its payload ID without changing the installation. Compare with `readlink -f "$HOME/.local/bin/shoal"`. If the IDs match there is no upgrade to install. Ignore older named kit directories.
@@ -189,13 +201,13 @@ In **Managed · edit**, click one wire and Shift-click the other, or drag a box 
 
 - Deleting an external or temporary wire without a saved match changes only the live graph. Shoal does not take ownership of external links.
 - Deleting a wire matching a saved route also forgets that channel's rule, including restoration for future matching streams. Other live wires remain connected. Use **Routes → Forget** to leave an external match connected while removing the rule.
-- For one confirmation per selection containing external wires, click the session name in the footer, then **Settings → Confirm before disconnecting external connections**. This defaults off and saves across sessions in `$XDG_CONFIG_HOME/shoal/interface.json` (normally `~/.config/shoal/interface.json`). An unreadable preference prompts for confirmation.
+- For one confirmation per selection containing external wires, choose **Shoal → Preferences → Confirm before disconnecting external connections**. This defaults off and saves across sessions in `$XDG_CONFIG_HOME/shoal/interface.json` (normally `~/.config/shoal/interface.json`). An unreadable preference prompts for confirmation.
 - The service checks all selected identities before starting, then removes wires individually. If a wire changes or an operation fails, check the result for completed and unattempted removals. Layout undo does not restore routing.
-- **Peripheral positions** are saved with Ctrl+S alongside named views. Move previously temporary cards into place once and save. Shoal can restore them by unique node and device details even if PipeWire renumbers them. These hints cannot authorize connections. Indistinguishable cards are placed automatically. Sessions → Diagnostics lists skipped moves. **Saved** means all persistable changes are saved. Existing sessions open unchanged. Older builds with strict JSON readers cannot load the optional `placements` field once saved, so retain a compatible session copy for downgrades.
+- **Peripheral positions** are saved with Ctrl+S alongside named views. Move previously temporary cards into place once and save. Shoal can restore them by unique node and device details even if PipeWire renumbers them. These hints cannot authorize connections. Indistinguishable cards are placed automatically. Tools → Diagnostics lists skipped moves. **Saved** means all persistable changes are saved. Existing sessions open unchanged. Older builds with strict JSON readers cannot load the optional `placements` field once saved, so retain a compatible session copy for downgrades.
 
 ## Graph visibility
 
-Click the session name in the footer, then **Settings → Graph visibility → Show video-only nodes**. Video-only nodes and their wires are hidden by default and excluded from Fit all. The setting saves immediately across sessions. It leaves audio capture visible, including the audio side of a video capture device. Showing video again restores saved positions. No PipeWire links change.
+Choose **Shoal → Preferences → Graph visibility → Show video-only nodes**. Video-only nodes and their wires are hidden by default and excluded from Fit all. The setting saves immediately across sessions. It leaves audio capture visible, including the audio side of a video capture device. Showing video again restores saved positions. No PipeWire links change.
 
 ## Performance
 
@@ -209,9 +221,9 @@ A dash means no reading is available. Closing the panel, minimising the GUI or l
 
 ## Live card meters
 
-Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS. Peak markers last 650 ms by default. Enable **Sessions → Settings → Hold peaks until cleared** to retain the highest observed level per channel through silence. Double-click a meter to clear its peaks. Only the preference is saved. Disabling the meter, pausing all meters or replacing the node clears the readings. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.
+Right-click an audio card and select **Show level meter**, or use the same checkbox in the Inspector or rack details. It works in View and Edit. Hover the segments for output peaks in dBFS. Peak markers last 650 ms by default. Enable **Shoal → Preferences → Hold peaks until cleared** to retain the highest observed level per channel through silence. Double-click a meter to clear its peaks. Only the preference is saved. Disabling the meter, pausing all meters or replacing the node clears the readings. Stereo shows left and right separately. Larger channel groups show the highest peak with individual values on hover. Red indicates a peak above 0 dBFS. The gain readout is still the configured gain.
 
-Meters start off. Shoal saves each choice locally in `interface.json` by session and unique card identity. A card without a unique identity can be metered for its current lifetime. In **Sessions → Settings**, clear **Show enabled level meters** to pause all meters in the window without forgetting your choices.
+Meters start off. Shoal saves each choice locally in `interface.json` by session and unique card identity. A card without a unique identity can be metered for its current lifetime. In **Shoal → Preferences**, clear **Show enabled level meters** to pause all meters in the window without forgetting your choices.
 
 Rack meters use existing output readings. Other cards need an audio output or monitor port. While a selected card is running and visible at 50% zoom or above, Shoal uses temporary passive PipeWire links. Other tools may display a passive filter called `shoal.level-monitor`. It keeps peak values only and writes no audio files. Closing the GUI, leaving the system graph or hiding the meter releases the subscription. An HDMI monitor port measures the monitor signal, which may differ from the loudness at the hardware output.
 

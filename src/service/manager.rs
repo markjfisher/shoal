@@ -1,5 +1,7 @@
 #[cfg(feature = "production")]
 mod devices;
+#[cfg(feature = "production")]
+mod library;
 use super::*;
 mod destination;
 #[cfg(feature = "service-qa")]
@@ -40,6 +42,10 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    #[cfg(feature = "production")]
+    switching: Option<library::Transition>,
+    #[cfg(feature = "production")]
+    retiring: HashSet<u64>,
     #[cfg(feature = "production")]
     devices: devices::Devices,
     #[cfg(feature = "studio")]
@@ -87,14 +93,15 @@ fn connect(remote: &Path, generation: u64) -> (Feed, View, Arc<AtomicI32>) {
     (feed, view, pid)
 }
 
-pub fn run(
+fn prepare(
     remote: PathBuf,
     name: &str,
     model: Option<bool>,
     fixture: Option<(i32, bool)>,
     studio: bool,
     live_hash: Option<&str>,
-) -> Result<()> {
+    generation: u64,
+) -> Result<Manager> {
     let mut muted = fixture
         .map(|(pid, routing)| muted::Supervisor::new(&remote, pid, routing, live_hash.is_some()))
         .transpose()?;
@@ -109,7 +116,7 @@ pub fn run(
         #[cfg(not(feature = "production"))]
         s.authorize(&remote, studio)?;
     }
-    let mut listener = Listener::bind(&remote)?;
+
     let path = store::session_path(name)?;
     let mut editor = Editor::open(path.clone(), store::load(&path)?)?;
     #[cfg(feature = "production")]
@@ -154,8 +161,12 @@ pub fn run(
         editor.routing(routes)?;
         editor.running(false)?;
     }
-    let (feed, view, peer) = connect(&remote, 1);
-    let mut m = Manager {
+    let (feed, view, peer) = connect(&remote, generation);
+    Ok(Manager {
+        #[cfg(feature = "production")]
+        switching: None,
+        #[cfg(feature = "production")]
+        retiring: HashSet::new(),
         #[cfg(feature = "production")]
         devices: devices::Devices::default(),
         #[cfg(feature = "studio")]
@@ -194,7 +205,19 @@ pub fn run(
         peak: 0,
         queue_peak: 0,
         dropped: 0,
-    };
+    })
+}
+
+pub fn run(
+    remote: PathBuf,
+    name: &str,
+    model: Option<bool>,
+    fixture: Option<(i32, bool)>,
+    studio: bool,
+    live_hash: Option<&str>,
+) -> Result<()> {
+    let mut listener = Listener::bind(&remote)?;
+    let mut m = prepare(remote, name, model, fixture, studio, live_hash, 1)?;
     let mut sent = 0;
     loop {
         listener.accept();
@@ -216,12 +239,15 @@ pub fn run(
                 .map_err(|e| e.to_string())?;
         }
         m.poll();
+
         #[cfg(feature = "production")]
         m.bind_new();
         #[cfg(feature = "studio")]
         {
             m.studio_poll(before);
             m.finish_capture(sent);
+            #[cfg(feature = "production")]
+            m.advance_switch(sent);
         }
         #[cfg(feature = "service-qa")]
         m.lab_poll();
@@ -631,6 +657,18 @@ impl Manager {
         }
     }
     fn reconcile(&mut self) {
+        #[cfg(feature = "production")]
+        if !self.retiring.is_empty() {
+            let g = self.view.graph.as_ref().unwrap();
+            self.retiring.retain(|serial| {
+                g.wires
+                    .iter()
+                    .any(|w| w.link.record.serial == Some(*serial))
+            });
+            if !self.retiring.is_empty() {
+                return;
+            }
+        }
         #[cfg(feature = "production")]
         if self.devices.restoring() {
             return;
@@ -1455,6 +1493,16 @@ impl Manager {
             && let Err(e) = self.verify_fixture()
         {
             return error(2, &e);
+        }
+        #[cfg(feature = "production")]
+        if matches!(msg.op.as_str(), "session-switch" | "session-rename") {
+            return self
+                .library_edit(&msg, reply)
+                .unwrap_or_else(|e| error(2, &e));
+        }
+        #[cfg(feature = "production")]
+        if self.switching.is_some() && msg.edit && msg.op != "stop" {
+            return error(2, "Switch in progress");
         }
         #[cfg(feature = "production")]
         if msg.op == "virtual-device" {

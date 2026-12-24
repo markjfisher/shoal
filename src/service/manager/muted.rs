@@ -1204,3 +1204,33 @@ fn held_rack_accepts_saved_processor_edits_only() {
     assert!(!PathEdit::Temporary.allowed_stopped(true, false, false, false));
     assert!(PathEdit::Structure.allowed_stopped(true, false, false, false));
 }
+
+#[cfg(feature = "production")]
+impl Supervisor {
+    pub(super) fn check_external(&self, g: &Graph, owned: &HashSet<Token>) -> Result<()> {
+        for b in self.workers.values().filter_map(|w| w.binding.as_ref()) {
+            if let Some(w) = g
+                .wires
+                .iter()
+                .find(|w| (w.from.0 == b.node || w.to.0 == b.node) && !owned.contains(&w.link.key))
+            {
+                return Err(format!(
+                    "External link #{} uses a rack that would close. Save or disconnect that link before switching.",
+                    w.link.key.id
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn prepared(&self) -> Result<bool> {
+        if let Some(e) = self.failures.values().next() {
+            return Err(e.clone());
+        }
+        Ok(self.workers.values().all(|w| {
+            w.binding.is_some()
+                && w.native
+                    .as_ref()
+                    .is_some_and(|n| n.sent > 0 && n.feedback["received"] == n.sent)
+        }))
+    }
+}

@@ -189,7 +189,7 @@ enum Edit {
 }
 #[derive(Default)]
 pub(super) struct Devices {
-    generation: u64,
+    pub(super) generation: u64,
     library: Library,
     observed: native::Observed,
     job: Option<std::thread::JoinHandle<Result<native::Observed>>>,

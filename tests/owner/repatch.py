@@ -14,7 +14,7 @@ from lab import Lab, REMOTE
 
 
 class Repatch(Fixture):
-    def __init__(self, stack, setup=None):
+    def __init__(self, stack, setup=None, *, runtime_info=False):
         self.__dict__.update(vars(Lab(stack)))
         self.socket = self.root / REMOTE
         self.session = self.root / "studio.json"
@@ -31,6 +31,8 @@ class Repatch(Fixture):
             SHOAL_D5_PRIVATE=f"{self.socket}:{self.server.pid}",
             SHOAL_SESSION_FILE=self.session,
         )
+        if runtime_info:
+            self.env["SHOAL_RUNTIME_INFO"] = self.root / "runtime.json"
         doc = json.loads(Path("tests/m4/empty.json").read_text())
         rack = deepcopy(studio["racks"][0])
         rack["plan"]["outputs"][0]["mute"] = False

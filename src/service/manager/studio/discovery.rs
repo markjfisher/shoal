@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, env, fs, io::BufReader, thread};
 type Cache = HashMap<String, Result<Vec<Descriptor>>>;
 pub(super) struct Scan {
     pub catalog: Catalog,
-    cache_path: PathBuf,
+    pub(super) cache_path: PathBuf,
     cache: Cache,
     pending: Option<thread::JoinHandle<(Catalog, Cache)>>,
 }

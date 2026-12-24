@@ -171,6 +171,9 @@ impl eframe::App for App {
         self.nav
             .patch
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
+        self.library.menubar(ui, &mut self.nav);
+        let ui =
+            &mut ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
         let retry = if self.nav.mixer.is_some() {
             self.nav.stop_meters();
             self.nav.show_mixer(ui, &self.view);

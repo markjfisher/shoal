@@ -1,4 +1,4 @@
-//! Local layout and viewport editor. No routing command handle.
+//! Local layout, viewport and session library. The service owns live handover.
 use super::{
     canvas::{DIM, MINT, PANEL, TEXT},
     navigation::Navigation,
@@ -12,7 +12,9 @@ use eframe::egui::*;
 use std::{path::PathBuf, time::Duration};
 
 use super::files;
+mod desk;
 mod operations;
+mod preview;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -22,7 +24,10 @@ enum Page {
     Diagnostics,
     New,
     SaveAs,
-    Open,
+    Switch,
+    Rename,
+    Trash,
+    Discard,
     Import,
     Export,
     Recovery,
@@ -110,11 +115,11 @@ impl Document {
 struct Preview {
     path: PathBuf,
     data: Session,
-    version: (u64, u64),
 }
 #[derive(Default)]
 pub struct Library {
     active: Option<Document>,
+    desk: desk::Desk,
     attached: bool,
     page: Option<Page>,
     browser: Option<files::Browser>,
@@ -231,6 +236,10 @@ impl Library {
         Ok(lib)
     }
     pub fn before_close(&mut self, ctx: &Context) -> bool {
+        if self.desk.pending.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            return true;
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && let Some(doc) = &mut self.active
         {
@@ -450,19 +459,16 @@ impl Library {
     }
     fn exclusive(&self) -> bool {
         self.closing
-            || matches!(
-                self.page,
-                Some(
-                    Page::New
-                        | Page::SaveAs
-                        | Page::Open
-                        | Page::Import
-                        | Page::Export
-                        | Page::Recovery
+            || self.desk.pending.is_some()
+            || self.page.is_some_and(|p| {
+                !matches!(
+                    p,
+                    Page::Session | Page::Settings | Page::Views | Page::Diagnostics
                 )
-            )
+            })
     }
     fn dismiss(&mut self) {
+        self.desk.saved = None;
         self.page = None;
         self.closing = false;
         self.camera_failed = false;
@@ -474,6 +480,16 @@ impl Library {
     fn begin(&mut self, page: Page) {
         self.dismiss();
         self.page = Some(page);
+        if page == Page::Session {
+            self.desk.refresh = true;
+            self.desk.detail = false;
+        }
+        if matches!(page, Page::Export | Page::SaveAs) && self.desk.selected.is_none() {
+            self.desk.selected = self
+                .active
+                .as_ref()
+                .map(|d| (d.name.clone(), d.editor.base.clone()));
+        }
         self.focus_field = true;
         self.file.clear();
         self.name.clear();
@@ -490,11 +506,8 @@ impl Library {
                 .clone()
                 .filter(|p| p.is_dir())
                 .unwrap_or_else(files::home);
-            if export && let Some(doc) = &self.active {
-                self.file = folder
-                    .join(format!("{}.json", doc.name))
-                    .display()
-                    .to_string();
+            if export && let Some((name, _)) = &self.desk.selected {
+                self.file = folder.join(format!("{name}.json")).display().to_string();
             }
             let initial = if export {
                 self.file.clone()
@@ -523,12 +536,19 @@ impl Library {
             if let Err(e) = d.save(nav) {
                 self.sessions();
                 self.message = e;
+            } else if self
+                .desk
+                .selected
+                .as_ref()
+                .is_some_and(|(name, _)| name == &d.name)
+            {
+                self.desk.selected = Some((d.name.clone(), d.editor.base.clone()));
             }
         }
     }
     pub fn blocks_input(&self, ui: &Ui) -> bool {
         self.exclusive()
-            || self.visible()
+            || (self.visible() || Popup::is_any_open(ui.ctx()))
                 && (ui.ctx().egui_wants_keyboard_input()
                     || ui
                         .input(|i| i.pointer.hover_pos())
@@ -536,33 +556,7 @@ impl Library {
                         .is_some_and(|id| id != ui.layer_id()))
     }
     pub fn footer(&mut self, ui: &mut Ui, bottom: Rect, nav: &mut Navigation, live: bool) -> f32 {
-        let ctx = ui.ctx();
-        let ready = live && !nav.patch.busy() && nav.idle();
-        if self.visible()
-            && !nav.patch.busy()
-            && nav.idle()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-            && self.browser.take().is_none()
-        {
-            self.dismiss();
-        }
-        let available = ready && !self.exclusive();
-        if available {
-            let key = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
-            if key(Key::S) {
-                self.save(nav);
-            } else if self.dirty() && (key(Key::N) || key(Key::O) || key(Key::I)) {
-                self.sessions();
-            } else if key(Key::N) {
-                self.begin(Page::New);
-            } else if key(Key::O) {
-                self.begin(Page::Open);
-            } else if key(Key::I) {
-                self.begin(Page::Import);
-            } else if key(Key::E) && self.active.is_some() {
-                self.begin(Page::Export);
-            }
-        }
+        let available = live && !nav.patch.busy() && nav.idle() && !self.exclusive();
         let title = self.active.as_ref().map_or_else(
             || "Sessions".into(),
             |d| {
@@ -620,94 +614,99 @@ impl Library {
             self.dismiss();
             return;
         }
-        if nav.patch.busy() && !self.closing {
-            return;
-        }
+
         let title = if self.closing {
             "Unsaved layout"
         } else {
             match page {
                 Page::Session => "Sessions",
-                Page::Settings => "Settings",
+                Page::Settings => "Preferences",
                 Page::Views => "Named views",
                 Page::Diagnostics => "Session diagnostics",
-                Page::Open => "Open session",
+                Page::Discard => "Discard layout changes",
+                Page::Switch => "Switch session",
+                Page::Trash => "Move to Trash",
+                Page::Rename => "Rename session",
                 Page::New => "New session",
-                Page::SaveAs => "Save session as",
+                Page::SaveAs => "Duplicate session",
                 Page::Import => "Import session",
                 Page::Export => "Export saved session",
-                Page::Recovery => "Recover previous session",
+                Page::Recovery => "Restore previous save as copy",
             }
         };
-        let exclusive = self.exclusive();
-        let width = (ctx.content_rect().width() - 96.).clamp(
-            320.,
-            if exclusive || page == Page::Diagnostics {
-                720.
-            } else {
-                510.
-            },
-        );
-        let height = (ctx.content_rect().height() - 190.).clamp(150., 480.);
-        // Give the workflow a stable frame even when a validation message or
-        // file list appears. Keep the body painted through the cancel frame.
-        let fixed = exclusive && !self.closing && !matches!(page, Page::New | Page::SaveAs);
-        let mut cancel = false;
+        let mut open = true;
+        let closing = self.closing;
         let mut body = |ui: &mut Ui| {
-            ui.set_width(width);
-            if fixed {
-                ui.set_height(height + 52.);
+            if !closing {
+                ui.set_min_size(ui.available_size());
             }
             ui.visuals_mut().override_text_color = Some(TEXT);
-            ui.spacing_mut().button_padding = vec2(10., 6.);
-            ui.spacing_mut().item_spacing = vec2(8., 8.);
-            ui.horizontal(|ui| {
-                ui.heading(title);
-                ui.with_layout(eframe::egui::Layout::right_to_left(Align::Center), |ui| {
-                    if !self.closing
-                        && nav.patch.clicked(
-                            ui.button(if exclusive { "Cancel" } else { "Close" }),
-                            "session_close",
-                        )
-                    {
-                        cancel = true;
-                    }
-                });
-            });
-            ui.separator();
+            ui.spacing_mut().button_padding = vec2(9., 5.);
+            ui.spacing_mut().item_spacing = vec2(8., 7.);
+            if !self.message.is_empty() {
+                ui.colored_label(Color32::LIGHT_YELLOW, &self.message);
+            }
+            if (self.desk.pending.is_some() || self.desk.waiting.is_some()) && !self.closing {
+                ui.spinner();
+                ui.label("Waiting for confirmation…");
+                return;
+            }
+            if self.exclusive()
+                && !self.closing
+                && !matches!(
+                    page,
+                    Page::Switch | Page::Rename | Page::Trash | Page::Discard
+                )
+                && ui.button("‹ Sessions").clicked()
             {
+                self.sessions();
+                return;
+            }
+            let result = if page == Page::Session || self.closing {
+                self.contents(ui, nav, v)
+            } else {
                 ScrollArea::vertical()
                     .id_salt(title)
-                    .max_height(height)
-                    .auto_shrink([false, !fixed])
-                    .show(ui, |ui| {
-                        if let Err(e) = self.contents(ui, nav, v) {
-                            self.message = e;
-                        }
-                        if !self.message.is_empty() {
-                            ui.colored_label(Color32::LIGHT_YELLOW, &self.message);
-                        }
-                    });
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.contents(ui, nav, v))
+                    .inner
+            };
+            if let Err(e) = result
+                && self.message != e
+            {
+                self.message = e;
+                ctx.request_repaint();
             }
         };
         let frame = Frame::new()
-            .inner_margin(18.)
-            .fill(PANEL)
-            .corner_radius(8.)
-            .stroke(Stroke::new(1., DIM.gamma_multiply(0.45)));
-        if exclusive {
-            Modal::new(Id::unique(title)).frame(frame).show(ctx, body);
+            .inner_margin(14.)
+            .corner_radius(7.)
+            .stroke(Stroke::new(1., DIM.gamma_multiply(0.5)))
+            .fill(PANEL);
+        if closing {
+            Modal::new(Id::unique(title)).frame(frame).show(ctx, |ui| {
+                ui.set_width(430.);
+                ui.heading(title);
+                body(ui);
+            });
         } else {
+            let large = !matches!(page, Page::Settings | Page::Diagnostics | Page::Views);
             Window::new(title)
+                .id(Id::unique(("sessions", large)))
                 .frame(frame)
-                .title_bar(false)
-                .resizable(false)
-                .default_pos(pos2(20., 90.))
-                .show(ctx, |ui| body(ui));
+                .collapsible(false)
+                .resizable(true)
+                .default_size(if large {
+                    vec2(860., 510.)
+                } else {
+                    vec2(520., 360.)
+                })
+                .min_size(vec2(370., 280.))
+                .open(&mut open)
+                .show(ctx, body);
         }
-        if cancel {
+        if !open {
             self.dismiss();
-            ctx.request_repaint();
         }
     }
     fn contents(&mut self, ui: &mut Ui, nav: &mut Navigation, v: &View) -> Result<()> {
@@ -754,6 +753,28 @@ impl Library {
             return Ok(());
         }
         if self.page == Some(Page::Settings) {
+            ui.heading("Interface");
+            ui.horizontal(|ui| -> Result<()> {
+                ui.label("Interface scale");
+                let zoom = ui.ctx().zoom_factor();
+                for (label, next) in [
+                    ("Smaller", zoom - 0.1),
+                    ("100%", 1.),
+                    ("Larger", zoom + 0.1),
+                ] {
+                    if ui.button(label).clicked() {
+                        let scale = next.clamp(0.75, 2.);
+                        let mut prefs = store::Interface::load()?;
+                        prefs.scale = Some(scale);
+                        prefs.save()?;
+                        self.interface = prefs;
+                        ui.ctx().set_zoom_factor(scale);
+                    }
+                }
+                ui.label(format!("{:.0}%", 100. * zoom));
+                Ok(())
+            })
+            .inner?;
             ui.heading("Graph visibility");
             let mut video = self.interface.show_video_nodes;
             let checkbox = ui.add_enabled(
@@ -841,101 +862,6 @@ impl Library {
             Some(page) => self.operation(ui, nav, v, g, page),
             None => Ok(()),
         }
-    }
-    fn menu(&mut self, ui: &mut Ui, nav: &mut Navigation, g: &Graph) -> Result<()> {
-        let dirty = self.dirty();
-        ui.horizontal_wrapped(|ui| {
-            if nav.patch.clicked(ui.button("Settings"), "settings") {
-                self.begin(Page::Settings);
-            }
-            ui.label("Interface scale");
-            let zoom = ui.ctx().zoom_factor();
-            for (label, next) in [
-                ("Smaller", zoom - 0.1),
-                ("100%", 1.),
-                ("Larger", zoom + 0.1),
-            ] {
-                if ui.button(label).clicked() {
-                    ui.ctx().set_zoom_factor(next.clamp(0.75, 2.));
-                }
-            }
-            ui.label(format!("{:.0}%", 100. * zoom));
-        });
-        ui.separator();
-        if let Some(doc) = &self.active {
-            ui.colored_label(
-                MINT,
-                format!(
-                    "{}   ·   {}",
-                    doc.name,
-                    if dirty { "Unsaved changes" } else { "Saved" }
-                ),
-            );
-            ui.horizontal_wrapped(|ui| {
-                if action(ui, nav, "Save layout   Ctrl+S", "save_layout", dirty) {
-                    self.save(nav);
-                }
-                if action(ui, nav, "Discard layout changes", "discard", dirty) {
-                    let d = self.active.as_mut().unwrap();
-                    d.editor.conflict = false;
-                    d.layout.discard(&d.editor.base, &mut nav.ws);
-                    d.layout
-                        .reconcile_indexed(g, &mut nav.ws, nav.size, nav.patch.rack_index(g));
-                    ui.ctx().request_repaint();
-                    self.remap = None;
-                    self.message.clear();
-                }
-                if action(ui, nav, "Named views", "named", true) {
-                    self.begin(Page::Views);
-                }
-            });
-            ui.label("Save includes positions and named views. The camera saves automatically.");
-            if !self.active.as_ref().unwrap().layout.blocked.is_empty() {
-                ui.small("Some cards will be placed automatically. See Diagnostics for details.");
-            }
-        } else {
-            ui.label("Create a session to keep this arrangement or open a saved layout.");
-        }
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            for (page, label, id) in [
-                (Page::New, "New   Ctrl+N", "new"),
-                (
-                    Page::Open,
-                    if self.attached {
-                        "Preview   Ctrl+O"
-                    } else {
-                        "Open   Ctrl+O"
-                    },
-                    "open",
-                ),
-                (Page::SaveAs, "Save as…", "save_as"),
-                (Page::Import, "Import…   Ctrl+I", "import"),
-                (Page::Export, "Export…   Ctrl+E", "export"),
-                (Page::Recovery, "Recovery", "recovery"),
-                (Page::Diagnostics, "Diagnostics", "diagnostics"),
-            ] {
-                let enabled = match page {
-                    Page::Export => self.active.is_some(),
-                    Page::Diagnostics => true,
-                    Page::SaveAs => !dirty && self.active.is_some(),
-                    _ => !dirty,
-                };
-                if action(ui, nav, label, id, enabled) {
-                    self.begin(page);
-                }
-            }
-        });
-        if self.attached {
-            ui.label("New, Save as and Import create independent sessions. The current studio keeps running. Preview before switching.");
-        }
-        if dirty {
-            ui.colored_label(
-                DIM,
-                "Save or discard your changes before switching sessions.",
-            );
-        }
-        Ok(())
     }
     fn views(&mut self, ui: &mut Ui, nav: &mut Navigation) -> Result<()> {
         let Some(doc) = self.active.as_mut() else {

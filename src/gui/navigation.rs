@@ -62,6 +62,13 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub(super) fn inventory(&mut self) {
+        self.mixer = None;
+        self.devices.open = true;
+    }
+    pub(super) fn performance_panel(&mut self) {
+        self.performance.open = true;
+    }
     pub fn idle(&self) -> bool {
         self.press.is_none() && self.menu.is_none()
     }

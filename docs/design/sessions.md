@@ -1,6 +1,6 @@
 # Sessions redesign
 
-Proposal for review · [Interaction conventions](ui-conventions.md) · [Roadmap](../roadmap.md)
+[Delivered for desktop review](../delivered/009-sessions.md) · [Interaction conventions](ui-conventions.md) · [Roadmap](../roadmap.md)
 
 ## One place to choose a studio
 
@@ -34,6 +34,7 @@ Remove the separate Preview command. Show the selected session’s saved graph a
 - **New session…** asks for a name. Prefer **Create and switch** with **Create only** alongside. Explain that an empty session has no saved racks or routes and audio may go silent. A creation failure leaves the running session alone.
 - **Duplicate…** replaces Save As for library copies. Select the independent copy after saving it. Import and **Restore previous save as copy…** work the same way. Export writes the saved revision. Use the shared desktop chooser for import and export.
 - **Switch to …** validates the target before interrupting audio. Show the outgoing and incoming names, important routing changes and any unavailable requirements. Offer **Save layout**, **Discard layout changes** or **Cancel** only for a dirty layout. Combine the interruption warning and final action in one review. No terminal instructions.
+- **Rename…** preserves session identity, previous saves, camera and meter preferences. Update the startup selection if it points to the old name.
 - Keep **Use at startup** separate and explicit. Switching alone leaves the startup preference intact. Show both labels even when they refer to different sessions.
 - **Move to Trash…** supports one or several inactive sessions. Name the affected sessions and include their previous saves in the review. Protect the running session, the startup session and sessions open elsewhere. Recheck identity and locks before moving anything. Keep shared devices, presets and exported files intact. If Trash is unavailable, explain the failure and leave the files in place.
 - Put previous saves in the selected session’s More menu. Keep service recovery near service status and show problems where they arise. Link to Diagnostics for technical detail.
@@ -46,6 +47,4 @@ Keep existing storage boundaries. Session documents own racks, routing, position
 
 ## Switching contract for implementation
 
-The current attached GUI only creates files and previews restore information. Its suggested CLI restart is rejected under systemd. Implement a service-owned switch that works with the existing supervisor and manual launches, including a one-time target distinct from the startup default. Validate and recheck the saved revision, retain supervision, reconnect the GUI and confirm the active session identity before showing success. If activation fails after stopping the old studio, attempt to restore it and report the actual running state. Keep the new copy if creation succeeded. Closing the window cannot cancel an already submitted switch.
-
-Review with a running studio and an inactive test session. Check selection without audio changes, empty and missing-device previews, dirty-layout cancellation, failed activation, switching back, startup persistence and recoverable cleanup. Check compact and wide windows, keyboard use and pointer isolation from the graph.
+The service prepares the target before retiring the current session. If preparation or publication fails, retain the outgoing studio. Keep one-time switching independent of the startup default. Confirm the new identity on the live subscription. Preserve external links and shared devices. Refuse to remove a rack that an external wire still needs. See the [handover details and checks](../delivered/009-sessions.md#handover-and-limits).

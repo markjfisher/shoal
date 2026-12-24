@@ -1,4 +1,4 @@
-//! Exclusive file workflows. Each preview is tied to one document and graph.
+//! File workflows operate on a reviewed saved revision.
 use super::*;
 use std::path::Path;
 
@@ -90,7 +90,7 @@ impl Library {
         }
         Ok(submit && self.browser.is_none())
     }
-    fn name_field(&mut self, ui: &mut Ui, nav: &mut Navigation) {
+    pub(super) fn name_field(&mut self, ui: &mut Ui, nav: &mut Navigation) {
         ui.horizontal(|ui| {
             ui.label("Session name");
             let field = ui.text_edit_singleline(&mut self.name);
@@ -104,7 +104,7 @@ impl Library {
         });
     }
     fn export_saved(&mut self, ui: &mut Ui, nav: &mut Navigation) -> Result<()> {
-        if self.dirty() {
+        if self.selected_dirty() {
             ui.colored_label(
                 Color32::LIGHT_YELLOW,
                 "Unsaved changes will be excluded. Save layout first to include them.",
@@ -114,7 +114,7 @@ impl Library {
         if self.browser.is_some() {
             return Ok(());
         }
-        let doc = self.active.as_ref().ok_or("Open a session first")?;
+        let (name, doc) = self.desk.selected.as_ref().ok_or("Select a session")?;
         let path = Path::new(&self.file);
         let problem = if !path.is_absolute() || !path.parent().is_some_and(Path::is_dir) {
             Some("Choose an existing folder and enter an absolute file path.")
@@ -125,7 +125,7 @@ impl Library {
         };
         ui.label(format!(
             "Export {} · saved revision {}. Existing files are protected.",
-            doc.name, doc.editor.base.revision
+            name, doc.revision
         ));
         if let Some(msg) = problem {
             ui.colored_label(Color32::LIGHT_YELLOW, msg);
@@ -138,11 +138,11 @@ impl Library {
             problem.is_none(),
         ) || submit && problem.is_none()
         {
-            if store::load(&store::session_path(&doc.name)?)? != doc.editor.base {
+            if store::load(&store::session_path(name)?)? != *doc {
                 return Err("Session changed on disk · reopen to verify".into());
             }
-            store::export(&doc.editor.base, path)?;
-            let revision = doc.editor.base.revision;
+            store::export(doc, path)?;
+            let revision = doc.revision;
             self.sessions();
             self.message = format!("Exported saved revision {revision}");
         }
@@ -152,238 +152,117 @@ impl Library {
         &mut self,
         ui: &mut Ui,
         nav: &mut Navigation,
-        v: &View,
+        _v: &View,
         g: &Graph,
         page: Page,
     ) -> Result<()> {
-        if page == Page::Export {
-            return self.export_saved(ui, nav);
-        }
-        if self.dirty() {
-            ui.label("Save or discard layout changes before switching sessions.");
-            return Ok(());
-        }
-        let recovery = page == Page::Recovery;
-        let import = page == Page::Import || recovery;
-        let mut source = None;
         match page {
-            Page::New | Page::SaveAs => {
-                if page == Page::SaveAs {
-                    let d = self.active.as_ref().ok_or("Open a session first")?;
-                    ui.strong("Save a copy in your Shoal library");
-                    ui.label(format!("Copy {} revision {} with a new session ID. Runtime holds stay with the original.", d.name,d.editor.base.revision));
-                    if ui
-                        .link("Choose a file location instead… (Export JSON)")
-                        .clicked()
-                    {
-                        self.begin(Page::Export);
-                        return Ok(());
-                    }
-                } else if self.attached {
-                    ui.label("Create an empty studio. Your running session stays open.");
-                } else {
-                    ui.label("Keep the current arrangement in a new session. Connections stay temporary.");
-                }
-                self.name_field(ui, nav);
+            Page::Export => return self.export_saved(ui, nav),
+            Page::Discard | Page::Switch | Page::Rename | Page::Trash => {
+                return self.review(ui, nav, g, page);
+            }
+            Page::New => {
+                ui.label("An empty session has no racks or routes. Switching can silence audio. Shared devices stay available.");
             }
             Page::Import => {
-                ui.label("Choose a session file to validate and preview. Import creates a separate copy.");
-                let submit = self.choose_file(ui, nav, false)?;
-                if self.browser.is_some() || !submit && self.preview.is_none() {
+                if self.choose_file(ui, nav, false)? {
+                    let path = PathBuf::from(&self.file);
+                    if !path.is_absolute() {
+                        return Err("Select an absolute path".into());
+                    }
+                    self.preview = Some(Preview {
+                        data: store::load(&path)?,
+                        path,
+                    });
+                }
+                if self.preview.is_none() {
                     return Ok(());
                 }
-                if !self.file.is_empty() {
-                    source = Some(PathBuf::from(&self.file));
+            }
+            Page::SaveAs => {
+                let (name, s) = self.desk.selected.as_ref().ok_or("Select a session")?;
+                ui.label(format!(
+                    "Copy {name} from saved revision {}. The copy has its own identity.",
+                    s.revision
+                ));
+                if self.selected_dirty() {
+                    ui.colored_label(Color32::LIGHT_YELLOW,"Unsaved positions and named views are excluded. Save layout first to include them.");
                 }
             }
-            Page::Recovery | Page::Open => {
-                ui.label(if recovery {
-                    "Select a previous save to recover under a new name."
-                } else {
-                    "Select a session to preview its layout."
-                });
-                let mut choices = Vec::new();
-                for name in store::names()? {
-                    let mut path = store::session_path(&name)?;
-                    if recovery {
-                        path = store::previous(&path);
-                    }
-                    if path.is_file() {
-                        choices.push((name, path));
-                    }
-                }
-                if choices.is_empty() {
-                    ui.label(if recovery {
-                        "No previous saves available."
-                    } else {
-                        "No saved sessions yet."
-                    });
-                }
-                ScrollArea::vertical()
-                    .id_salt("sessions list")
-                    .max_height(130.)
-                    .show(ui, |ui| {
-                        for (name, path) in choices {
-                            let selected = self.preview.as_ref().is_some_and(|p| p.path == path);
-                            let current =
-                                !recovery && self.active.as_ref().is_some_and(|d| d.name == name);
-                            let label = if current {
-                                format!("{name}   ·   Open")
-                            } else {
-                                name.clone()
-                            };
-                            let item =
-                                ui.add_enabled(!current, Button::selectable(selected, label));
-                            if nav.patch.clicked(item, &format!("open_{name}")) {
-                                self.name = if recovery {
-                                    format!("{name}-recovered")
-                                } else {
-                                    name
-                                };
-                                source = Some(path);
-                                self.message.clear();
-                            }
-                        }
-                    });
-            }
+            Page::Recovery => {}
             _ => unreachable!(),
         }
-        let version = (v.generation, v.revision);
-        if let Some(path) = source
-            && self.preview.as_ref().is_none_or(|p| p.path != path)
-        {
-            self.preview = None;
-            if !path.is_absolute() || !path.is_file() {
-                ui.label("Select an existing file or enter its absolute path.");
-                return Ok(());
-            }
-            match store::load(&path) {
-                Ok(data) => {
-                    self.message.clear();
-                    self.preview = Some(Preview {
-                        path,
-                        data,
-                        version,
-                    })
-                }
-                Err(e) => {
-                    ui.colored_label(Color32::LIGHT_YELLOW, format!("Invalid session · {e}"));
-                    return Ok(());
-                }
-            }
-        }
-        if !matches!(page, Page::New | Page::SaveAs) {
-            let Some(p) = &self.preview else {
-                return Ok(());
-            };
-            if p.version != version || store::load(&p.path).as_ref() != Ok(&p.data) {
-                self.preview = None;
-                return Err("Preview expired · review the source again".into());
-            }
-            ui.separator();
-            ui.colored_label(
-                MINT,
-                "Valid session   /   Restore preview   ·   No link changes",
-            );
+        if let Some(p) = &self.preview {
             ui.label(format!(
-                "Revision {} · {} racks · {} routes · {} views",
-                p.data.revision,
-                p.data.racks.as_ref().map_or(0, Vec::len),
-                p.data.routes.len(),
-                p.data.bookmarks.len()
+                "{} · revision {}",
+                p.path.display(),
+                p.data.revision
             ));
-            for r in &p.data.routes {
-                if let Some(target) = &r.include_target {
-                    ui.colored_label(
-                        Color32::LIGHT_YELLOW,
-                        format!(
-                            "{} {} with {}",
-                            if r.replace {
-                                "Replaces"
-                            } else {
-                                "Also connects"
-                            },
-                            serde_json::to_string(target).unwrap(),
-                            r.input.node
-                        ),
-                    );
-                }
-            }
-            if self.attached && p.data.schema < 3 {
-                return Err("Upgrade this document to a studio before using it live".into());
-            }
-            ScrollArea::vertical()
-                .id_salt("preview lines")
-                .max_height(210.)
-                .show(ui, |ui| {
-                    for line in resolve::preview(&p.data, g, &nav.patch.status.owned) {
-                        ui.label(line);
-                    }
-                });
-            if import {
-                self.name_field(ui, nav);
-            }
+            super::preview::graph(ui, &p.data, nav, g, 170.);
         }
+        self.name_field(ui, nav);
         let name = self.name.trim().to_owned();
-        let target = if page == Page::Open {
-            store::session_path(&name)
-        } else {
-            destination(&name)
-        };
-        if page == Page::SaveAs
-            && let Ok(path) = &target
+        let target = destination(&name);
+        if !name.is_empty()
+            && let Err(e) = &target
         {
-            ui.add(Label::new(path.display().to_string()).wrap());
-        }
-        if let Err(e) = &target {
             ui.colored_label(Color32::LIGHT_YELLOW, e);
         }
-        if self.attached && page == Page::Open {
-            ui.label(
-                "Switching interrupts audio. Close this window and run the following after review.",
-            );
-            ui.code(format!("shoal restart --session={name} --apply"));
-            return Ok(());
+        let create = page == Page::New;
+        let edit = !self.attached || nav.patch.enabled;
+        if create && !edit && ui.button("Enable editing to switch").clicked() {
+            nav.patch.enabled = true;
         }
-        let (label, key) = match page {
-            Page::SaveAs => ("Save independent copy", "save_copy"),
-            Page::Import if self.attached => ("Import copy", "import_open"),
-            Page::Recovery if self.attached => ("Recover copy", "recover_open"),
-            Page::Open => ("Open layout", "open_layout"),
-            Page::Import => ("Import and open", "import_open"),
-            Page::Recovery => ("Recover and open", "recover_open"),
-            _ => ("Create session", "create"),
-        };
-        if action(ui, nav, label, key, target.is_ok()) {
-            if let Some(doc) = &mut self.active {
-                doc.flush()?;
-            }
-            let editor = if page == Page::SaveAs {
-                let d = self.active.as_ref().ok_or("Open a session first")?;
-                store::import_open(&store::session_path(&d.name)?, &name, &d.editor.base)?
-            } else if page == Page::New {
-                let mut session = Session::new()?;
-                if self.attached {
-                    session.schema = 3;
-                    session.racks = Some(vec![]);
-                    session.chains = Some(vec![]);
-                }
-                Editor::create(target?, session)?
-            } else {
-                let p = self.preview.as_ref().unwrap();
-                if import {
-                    store::import_open(&p.path, &name, &p.data)?
+        let switch = create
+            && action(
+                ui,
+                nav,
+                if self.dirty() {
+                    "Create and review switch…"
                 } else {
-                    Editor::open(target?, p.data.clone())?
+                    "Create and switch"
+                },
+                "create_switch",
+                edit && target.is_ok(),
+            );
+        let label = match page {
+            Page::New => "Create only",
+            Page::Recovery => "Restore as copy",
+            Page::Import => "Import copy",
+            _ => "Duplicate",
+        };
+        if switch
+            || action(
+                ui,
+                nav,
+                label,
+                if create { "create" } else { "save_copy" },
+                target.is_ok(),
+            )
+        {
+            let editor = if create {
+                let mut doc = Session::new()?;
+                if self.attached {
+                    doc.schema = 3;
+                    doc.racks = Some(vec![]);
+                    doc.chains = Some(vec![]);
                 }
-            };
-            if self.attached {
-                self.sessions();
-                self.message = format!("Created {name}. Running studio unchanged.");
+                Editor::create(target?, doc)?
+            } else if let Some(p) = &self.preview {
+                store::import_open(&p.path, &name, &p.data)?
             } else {
-                self.activate(nav, name, editor, page != Page::New);
+                let (source, doc) = self.desk.selected.as_ref().ok_or("Select a session")?;
+                store::import_open(&store::session_path(source)?, &name, doc)?
+            };
+            drop(editor);
+            self.select_copy(&name)?;
+            if switch {
+                self.begin(Page::Switch);
+                self.desk.fresh = true;
+                if !self.dirty() {
+                    self.switch(ui, nav)?;
+                }
             }
-            ui.ctx().request_repaint();
         }
         Ok(())
     }

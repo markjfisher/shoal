@@ -32,6 +32,10 @@ fn native_destination() {
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
         #[cfg(feature = "production")]
+        switching: None,
+        #[cfg(feature = "production")]
+        retiring: Default::default(),
+        #[cfg(feature = "production")]
         devices: Default::default(),
         #[cfg(feature = "studio")]
         studio: None,

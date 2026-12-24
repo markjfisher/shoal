@@ -603,6 +603,7 @@ fn interface_path() -> Result<PathBuf> {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Interface {
+    pub scale: Option<f32>,
     pub confirm_external_disconnect: bool,
     pub show_video_nodes: bool,
     pub pause_meters: bool,
@@ -635,3 +636,6 @@ pub(crate) fn save_devices(path: &Path, bytes: &[u8], exists: bool) -> Result<()
     directory(path.parent().unwrap())?;
     publish(path, bytes, exists, !exists, |_| Ok(())).map_err(Into::into)
 }
+
+#[cfg(feature = "gui")]
+pub mod library;

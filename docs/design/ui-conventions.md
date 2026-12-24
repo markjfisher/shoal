@@ -2,6 +2,10 @@
 
 Use this guide when changing the desktop UI, including changes by coding assistants. Keep it current when an interaction decision changes. See [Devices](../virtual-audio.md) and the [owner guide](../productionizing/owner.md) for user workflows.
 
+## Navigation
+
+Keep Session, View, Tools and Shoal available from the graph and rack workspaces. Session manages documents and layout saves. View includes named camera views and monitoring. Tools holds diagnostics and service recovery. Shoal contains global preferences. Retain direct access to frequent controls. Keep selection separate from activation. Indicate running and startup choices independently.
+
 ## Choose a surface
 
 | User intent | Surface | Behaviour |
@@ -27,7 +31,7 @@ Use the shared `src/gui/files.rs` Browser for new file workflows. Keep chooser h
 | --- | --- | --- |
 | Open or preview a library session | Existing library name | Review before switching. A live studio keeps running during preview. |
 | Save layout | Current session | Save positions and named views. |
-| Save as | New name in the Shoal library, with destination shown | Create an independent session with a new identity. Offer Export for an arbitrary file location. |
+| Duplicate | New name in the Shoal library | Copy the saved revision with a new identity. Explain any excluded layout edits. Offer Export for an arbitrary file location. |
 | Export | Desktop Save dialog with a suggested JSON filename | Confirm the saved revision and destination. Exclude pending layout changes and protect existing files. |
 | Import session | Desktop Open dialog for JSON | Validate and preview, then create a separately named copy. |
 | Import devices | Desktop Open dialog for PipeWire configuration | Select definitions, stage inactive copies, then explicitly review activation by source file. |

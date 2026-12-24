@@ -68,24 +68,21 @@ See the [M1 specification](docs/milestones/M1.md), [Slice 1 evidence](docs/repor
 
 Open **Sessions** in the footer or from the canvas context menu. The footer shows the session name and **Saved** or **Unsaved changes** when a document is open. Click that name to return to the session controls.
 
-When attached to a live studio, **New**, **Save As**, **Import** and **Recovery** create independent sessions. Save the layout first to include recent moves in a saved copy. **Open** previews the session and shows how to switch explicitly. Switching interrupts audio. For import and export, choose a file with Zenity or enter an absolute path and press Enter.
-
-The standalone layout workflow uses these controls.
+Use **Session → Sessions** or Ctrl+O in either workspace to inspect saved routing and switch studios. Switching may interrupt audio. **More → Use at startup** chooses what opens next time. See [Sessions and startup](docs/productionizing/owner.md#sessions-and-startup) for rename, previous saves, Trash and preferences.
 
 | Action | Shortcut | Behaviour |
 | --- | --- | --- |
-| New | Ctrl+N | Enter a name, then **Create session**. This reserves an empty document and takes the current arrangement as a draft. |
-| Open | Ctrl+O | Pick a session from the list, review the preview and choose **Open layout**. |
-| Save layout | Ctrl+S | Commit positions and named views. Undo back to the saved arrangement clears the unsaved indicator. |
-| Import | Ctrl+I | Browse or enter an absolute path. Check the preview, edit the suggested name and choose **Import and open**. |
-| Export | Ctrl+E | Choose a new file for the last saved document. Unsaved edits are excluded. |
-| Recovery | Sessions → Recovery | Review a previous save, then **Recover and open** under a fresh name. |
+| New | Ctrl+N | Choose **Create and switch** or **Create only**. |
+| Sessions | Ctrl+O | Select a saved session, review its graph and choose whether to switch. |
+| Save layout | Ctrl+S | Save positions and named views. |
+| Import | Ctrl+I | Review a JSON document and select an independent copy. |
+| Export | Ctrl+E | Choose a new file for the saved revision. Unsaved layout changes are excluded. |
 
-**Discard layout changes** restores saved positions and views while leaving live connections alone. Save and discard are disabled when clean. Save or discard before switching sessions. **Diagnostics** shows revision numbers, identity evidence, unresolved positions and the read-only plan. Weak or ambiguous identities stay movable for this run.
+**Session → Discard layout changes** restores saved positions and views while leaving connections alone. **Tools → Diagnostics** shows revision numbers, identity evidence and unresolved positions.
 
 Use **Views** directly in the footer. Pan and zoom, enter a name and choose **Add view**. Type a new name before clicking **Rename** on a row. **Recall** navigates to a view. **Replace with current** updates one. **Delete** removes it. Save with Ctrl+S. The last camera saves automatically. **Fit all** recovers an empty viewport. Esc backs out of the chooser or dismisses a panel.
 
-Shoal starts without a session unless you request one. With the [private server](#try-shoal-with-a-private-server) running and its socket exported, you can also reopen directly or inspect the sample document.
+The standalone layout viewer starts without a session unless you request one. With the [private server](#try-shoal-with-a-private-server) running and its socket exported, you can also reopen directly or inspect the sample document.
 
 ```sh
 cargo build --locked --release --features gui

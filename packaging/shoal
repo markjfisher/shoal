@@ -165,7 +165,12 @@ def base(item):
 
 
 def environment(item):
-    return dict(os.environ, SHOAL_SESSION_FILE=item["file"])
+    return dict(
+        os.environ,
+        SHOAL_SESSION_FILE=item["file"],
+        SHOAL_CONFIG_FILE=item.get("config", str(DEFAULT)),
+        SHOAL_RUNTIME_INFO=str(INFO),
+    )
 
 
 def call(item, *args):
@@ -621,8 +626,9 @@ def main():
         if terminating:
             with (RUN / "lifecycle.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                if running() == current:
-                    stop(current, False)
+                latest = running()
+                if latest and latest["instance"] == current["instance"]:
+                    stop(latest, False)
             break
         try:
             proc.wait(timeout=0.25)

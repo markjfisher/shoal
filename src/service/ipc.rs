@@ -264,7 +264,11 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
     );
     if !watch {
         stream
-            .set_read_timeout(Some(Duration::from_secs(6)))
+            .set_read_timeout(Some(Duration::from_secs(if msg.op == "session-switch" {
+                75
+            } else {
+                6
+            })))
             .map_err(|e| e.to_string())?;
     }
     let data = serde_json::to_vec(msg).map_err(|e| e.to_string())?;

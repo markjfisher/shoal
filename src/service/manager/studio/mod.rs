@@ -771,3 +771,18 @@ impl Manager {
         .into())
     }
 }
+
+#[cfg(feature = "production")]
+impl Studio {
+    pub(super) fn relocate(&mut self, path: &Path) {
+        self.holds = path.with_extension("failed");
+        self.scan.cache_path = path.with_extension("ladspa-cache");
+    }
+    pub(super) fn scanning(&self) -> bool {
+        self.scan.busy()
+    }
+    pub(super) fn scan_candidate(&mut self) -> bool {
+        self.scan.poll();
+        self.scan.busy()
+    }
+}

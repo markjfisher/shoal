@@ -484,8 +484,22 @@ impl App {
                 a.confirm = None;
             }
             Some(Ok(FrameUpdate::Snapshot(u))) => {
+                let name = u.state.data["session"]
+                    .as_str()
+                    .unwrap_or(&a.authority.name)
+                    .to_owned();
+                let switched = self.library.handover(&name, &u.state.doc);
+                a.authority.name = name;
+                if switched {
+                    let attachment = self.nav.patch.managed.take();
+                    self.nav.stop_meters();
+                    self.nav = Navigation::default();
+                    self.nav.patch.managed = attachment;
+                }
+                let a = self.nav.patch.managed.as_mut().unwrap();
                 // A level-only update must not dismiss open routing confirmations.
-                if matches!(self.view.phase, Phase::Live)
+                if !switched
+                    && matches!(self.view.phase, Phase::Live)
                     && a.state
                         .as_ref()
                         .is_some_and(|old| old.data["expect"] == u.state.data["expect"])

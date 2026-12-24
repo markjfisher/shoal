@@ -11,6 +11,7 @@ libloading = { version = "=0.8.9", optional = true }
 pipewire = { version = "=0.10.1", features = ["v0_3_77"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml_edit = { version = "=0.25.21", optional = true }
 eframe = { version = "=0.38.1", optional = true, default-features = false, features = ["default_fonts", "glow", "wayland", "clipboard"] }
 
 rustix = { version = "1.1", features = ["net", "process"], optional = true }
@@ -23,7 +24,7 @@ lv2 = ["studio"]
 studio = ["gui", "dep:sha2", "dep:libloading"]
 service = ["dep:rustix"]
 service-qa = ["service"]
-gui = ["dep:eframe", "service", "rustix/param", "rustix/thread"]
+gui = ["dep:toml_edit", "dep:eframe", "service", "rustix/param", "rustix/thread"]
 gui-qa = ["gui"]
 
 [dev-dependencies]
