@@ -293,7 +293,6 @@ impl Owner {
     }
     fn feedback(&mut self) -> Result<Value> {
         self.control.collect();
-        while self.retired.pop().is_ok() {}
         let (timing, settling) = self.timing.update(&self.request.job)?;
         let s = &self.stats;
         for _ in 0..128 {
@@ -302,6 +301,10 @@ impl Owner {
             };
             self.latest = report;
         }
+        // The callback publishes retirement before its completion report.
+        // Drain in this order so applied cannot end the supervisor's grace
+        // period before the corresponding plugin teardown.
+        while self.retired.pop().is_ok() {}
         let progress = &self.latest;
         let observed = if self.mixer {
             progress.mixer

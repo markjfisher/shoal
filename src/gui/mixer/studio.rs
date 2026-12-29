@@ -80,6 +80,17 @@ fn stopped(state: &State, rack: KeyId) -> bool {
         })
 }
 impl Panel {
+    fn syncing(&self) -> bool {
+        #[cfg(feature = "lv2")]
+        {
+            self.native.syncing()
+        }
+        #[cfg(not(feature = "lv2"))]
+        {
+            false
+        }
+    }
+
     fn control_status(
         &self,
         t: &Instance,
@@ -137,11 +148,7 @@ impl Panel {
             &t.plugin.ports[i].name
         };
         let name = self.parameters.name(t, i, original);
-        ui.add(
-            Label::new(RichText::new(format!("Read only   ·   {name}   {text}")).color(color))
-                .truncate(),
-        )
-        .on_hover_text(format!("{original}   {text}"));
+        values::reading(ui, name, &text, color).on_hover_text(format!("{original}   {text}"));
     }
     fn reading_value(&self, t: &Instance, i: usize, pending: bool) -> (String, Color32) {
         let (name, suffix) = if latency(t, i) {
@@ -298,7 +305,9 @@ impl Panel {
         let s = &state.data["studio"];
         let temp = &s["temporary"][&k];
         let output_edit = current && p.enabled && !p.status.pending;
-        let ready = output_edit && p.managed.as_ref().is_some_and(|a| a.action.is_none());
+        let ready = !self.syncing()
+            && output_edit
+            && p.managed.as_ref().is_some_and(|a| a.action.is_none());
         let list = state
             .doc
             .chains
@@ -593,54 +602,99 @@ impl Panel {
             );
         }
         ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
-            ui.label(format!(
-                "{}   /   {}\n{id}",
-                t.plugin.format, t.plugin.label
-            ));
-            if t.plugin.metadata.is_none() {
-                ui.label(format!("ID {}", t.plugin.uid));
+            let plugin = &t.plugin;
+            let copy = |ui: &mut Ui, label: &str, text: &str| {
+                ui.horizontal(|ui| {
+                    if ui.small_button(format!("Copy {label}")).clicked() {
+                        ui.ctx().copy_text(text.to_owned());
+                    }
+                    ui.add(Label::new(text).truncate()).on_hover_text(text);
+                });
+            };
+            ui.strong(&plugin.name);
+            ui.small(format!("{} · {}", plugin.format, plugin.maker));
+            copy(ui, "plugin ID", &plugin.label);
+            copy(ui, "instance ID", &id.to_string());
+            if plugin.metadata.is_none() {
+                copy(ui, "UID", &plugin.uid.to_string());
             }
-            if let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == rack) {
-                for (port, src) in t.plugin.audio(true).zip(&t.inputs) {
-                    ui.label(format!("{} reads {}", port.name, lane(&r.plan, *src)));
-                }
-                for (port, dst) in t.plugin.audio(false).zip(&t.outputs) {
-                    ui.label(format!(
-                        "{} writes {}",
-                        port.name,
-                        lane(&r.plan, Some(*dst))
-                    ));
-                }
-            }
-            if let Ok(c) =
-                serde_json::from_value::<Catalog>(state.data["studio"]["catalog"].clone())
+            copy(ui, "SHA-256", &plugin.sha256);
+            for entry in state.data["studio"]["catalog"]["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
             {
-                for (path, d) in c
-                    .entries
-                    .iter()
-                    .filter(|(_, d)| d.label == t.plugin.label && d.format == t.plugin.format)
+                let d = &entry[1];
+                if d["format"] == plugin.format
+                    && d["label"] == plugin.label
+                    && let Some(path) = entry[0].as_str()
                 {
-                    ui.label(path.display().to_string());
-                    if d != &t.plugin {
-                        ui.colored_label(GOLD, format!("Different signature · {}", d.sha256));
+                    copy(ui, "path", path);
+                    if d["sha256"] != plugin.sha256 {
+                        ui.colored_label(GOLD, "Different installed build");
                     }
                 }
             }
-            for (i, pin) in t.plugin.ports.iter().enumerate() {
-                ui.label(format!("{}   {}", t.plugin.key(i), pin.name));
-                if let Some(l) = &t.plugin.metadata {
-                    let b = &l.pins[i];
-                    ui.small(format!(
-                        "{} {} {} {}",
-                        b.kind, b.unit, b.group, b.designation
-                    ));
+            let (edit, read) = self.parameters.counts(p, state, t);
+            ui.separator();
+            ui.label(format!(
+                "Audio   {} in · {} out",
+                plugin.audio(true).count(),
+                plugin.audio(false).count()
+            ));
+            if plugin.modern() {
+                ui.label(if plugin.midi() {
+                    "MIDI   Input"
+                } else {
+                    "MIDI   None"
+                });
+            }
+            ui.label(format!("{edit} editable · {read} read only"));
+            if t.state.is_empty() {
+                ui.small("No saved state properties");
+            }
+            for (key, prop) in &t.state {
+                if prop.kind.starts_with("bytes-v1")
+                    && let Some(hex) = prop.value.as_str()
+                {
+                    ui.label(format!("{key}   {} bytes", hex.len() / 2));
+                } else {
+                    ui.small(format!("{key} · {}", prop.kind));
                 }
             }
-            ui.label(format!("{} portable properties", t.state.len()));
-            for (key, prop) in &t.state {
-                ui.small(format!("{key} · {}", prop.kind));
-            }
-            ui.label(RichText::new(&t.plugin.sha256).small());
+            ui.collapsing("Port details", |ui| {
+                if let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == rack) {
+                    for (port, src) in t.plugin.audio(true).zip(&t.inputs) {
+                        ui.label(format!("{} reads {}", port.name, lane(&r.plan, *src)));
+                    }
+                    for (port, dst) in t.plugin.audio(false).zip(&t.outputs) {
+                        ui.label(format!(
+                            "{} writes {}",
+                            port.name,
+                            lane(&r.plan, Some(*dst))
+                        ));
+                    }
+                }
+                for (i, pin) in plugin.ports.iter().enumerate() {
+                    if !pin.audio
+                        && !plugin
+                            .metadata
+                            .as_ref()
+                            .is_some_and(|m| m.pins[i].kind == "sequence")
+                    {
+                        continue;
+                    }
+                    let direction = if pin.input { "In" } else { "Out" };
+                    ui.label(format!("{direction}   {}   {}", plugin.key(i), pin.name));
+                    if let Some(l) = &plugin.metadata {
+                        let b = &l.pins[i];
+                        ui.small(format!(
+                            "{} {} {} {}",
+                            b.kind, b.unit, b.group, b.designation
+                        ));
+                    }
+                }
+            });
         });
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
         let stopped = stopped(state, rack);
@@ -658,41 +712,14 @@ impl Panel {
             values::row(ui, "Parameter", "Value", None, None);
         }
         for i in order {
-            let key = t.plugin.key(i);
-            if t.plugin
-                .metadata
-                .as_ref()
-                .is_some_and(|l| l.pins[i].kind == "sequence")
+            self.inspector_row(ui, p, t, i, stopped);
+            if t.plugin.editable(i)
+                && self
+                    .field
+                    .as_ref()
+                    .is_some_and(|(a, k)| *a == id && *k == t.plugin.key(i))
             {
-                continue;
-            }
-            let (label, scale, unit) = card::units(t, i);
-            if !t.plugin.editable(i) {
-                self.feedback_row(ui, t, i, p.status.pending);
-                continue;
-            }
-            let original = label;
-            let label = self.parameters.name(t, i, label).to_owned();
-            let value = card::display(t.controls[&key], scale);
-            let (status, mismatch) = self.control_status(t, i, &key, stopped);
-            let shown = self.display_value(t, i);
-            let editing = self
-                .field
-                .as_ref()
-                .is_some_and(|(a, k)| *a == id && k == &key);
-            let row = values::row(ui, &label, &shown, status, Some(editing)).on_hover_ui(|ui| {
-                ui.strong(original);
-                ui.label(format!("Saved   {value} {unit}"));
-                if let Some(v) = mismatch {
-                    ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));
-                }
-                ui.small("Select to edit the exact value");
-            });
-            if p.clicked(row, &format!("control{i}")) {
-                self.field = (!editing).then(|| (id, key.clone()));
-                self.parameters.focus(id, i);
-            }
-            if editing {
+                let shown = self.display_value(t, i);
                 ui.add_enabled_ui(ready || self.draft.is_some(), |ui| {
                     self.parameter(ui, p, state, t, i, None, &shown)
                 });
@@ -755,12 +782,13 @@ impl Panel {
                     ui.colored_label(DIM, "Latency unreported");
                 }
                 ui.separator();
+                let compact = self.parameters.readings(ui, t);
                 for (i, _) in t
                     .plugin
                     .ports
                     .iter()
                     .enumerate()
-                    .filter(|(_, b)| !b.audio && !b.input)
+                    .filter(|(i, b)| !b.audio && !b.input && (!compact || latency(t, *i)))
                 {
                     self.feedback_row(ui, t, i, p.status.pending);
                 }

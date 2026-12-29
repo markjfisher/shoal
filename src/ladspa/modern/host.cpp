@@ -647,7 +647,8 @@ void Host::tick() {
     check(i >= 0 && i < int(params.size()) && !params[i].ro && isfinite(x) &&
               x >= float(params[i].lo) && x <= float(params[i].hi),
           "Invalid editor control");
-    update(i, x);
+    if (!dirty.load())
+      update(i, x);
   }
   for (int j = 0; j < 128 && XPending(display); j++) {
     XEvent e;
@@ -659,6 +660,7 @@ void Host::tick() {
   }
   if (dirty.exchange(false)) {
     try {
+      message(client, "syncing");
       notifyState();
     } catch (const exception &e) {
       // A failed program capture does not invalidate the editor or DSP.

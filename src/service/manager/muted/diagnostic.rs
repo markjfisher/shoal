@@ -86,6 +86,8 @@ pub(super) struct Link {
     progress: Instant,
     last_block: Instant,
     loading_until: Option<Instant>,
+    retiring: bool,
+    deferred_retirement: bool,
 }
 impl Link {
     pub(super) fn setup(cmd: &mut Command) -> Result<Self> {
@@ -101,11 +103,20 @@ impl Link {
             progress: Instant::now(),
             last_block: Instant::now(),
             loading_until: None,
+            retiring: false,
+            deferred_retirement: false,
         })
     }
     pub(super) fn loading(&self) -> bool {
         self.loading_until
             .is_some_and(|until| Instant::now() < until)
+    }
+    pub(super) fn resume(&mut self) {
+        // An inactive rack may wait indefinitely for its first callback.
+        // Arm once at resume, never extend the deadline on each heartbeat.
+        if std::mem::take(&mut self.deferred_retirement) {
+            self.loading_until = Some(Instant::now() + Duration::from_secs(8));
+        }
     }
     pub(super) fn ready(&self) -> bool {
         self.feedback["received"].as_u64().is_some()
@@ -162,7 +173,11 @@ impl Link {
             if msg["samples"] != self.feedback["samples"] {
                 self.last_block = Instant::now();
             }
-            if msg["received"] == self.sent {
+            if msg["applied"] == self.sent {
+                self.retiring = false;
+                self.deferred_retirement = false;
+                self.loading_until = None;
+            } else if msg["received"] == self.sent && (!self.retiring || self.deferred_retirement) {
                 self.loading_until = None;
             }
             self.feedback = msg;
@@ -338,17 +353,32 @@ impl Worker {
                 return Ok(());
             }
         }
-        // Loading a large controller can block the worker main loop while the
-        // previous DSP graph continues. Keep the audio callback watchdog active.
-        let loading = job.processors.iter().any(|p| {
-            p.plugin.large_bank()
-                && !previous.is_some_and(|old| {
-                    old.processors
-                        .iter()
-                        .any(|o| o.id == p.id && o.plugin == p.plugin && o.state == p.state)
-                })
-        });
-        link.loading_until = loading.then(|| Instant::now() + Duration::from_secs(8));
+        // Both preparing and retiring a bridged controller can block the
+        // worker main loop. Retirement happens after receipt, at the audio
+        // swap. Keep the same bounded deadline through applied feedback.
+        let changed_large = |from: &Job, to: &Job| {
+            from.processors.iter().any(|p| {
+                p.plugin.large_bank()
+                    && !to.processors.iter().any(|o| {
+                        o.id == p.id
+                            && o.plugin == p.plugin
+                            && o.state == p.state
+                            && o.inputs == p.inputs
+                            && o.outputs == p.outputs
+                    })
+            })
+        };
+        let retiring = previous.is_some_and(|old| changed_large(old, &job));
+        link.retiring |= retiring;
+        link.deferred_retirement |= retiring && !self.running;
+        if retiring
+            || previous.map_or_else(
+                || job.processors.iter().any(|p| p.plugin.large_bank()),
+                |old| changed_large(&job, old),
+            )
+        {
+            link.loading_until = Some(Instant::now() + Duration::from_secs(8));
+        }
         link.plan = Some(job.clone());
         link.sent += 1;
         link.io.send(&Request {

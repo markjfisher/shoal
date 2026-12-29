@@ -128,6 +128,7 @@ impl Panel {
         rack: KeyId,
         current: bool,
     ) {
+        let syncing = self.syncing();
         let Some(d) = &mut self.draft else {
             // Escape may race the first preview acknowledgement. Dropping its
             // socket releases the lease even if the reply arrived a frame later.
@@ -140,7 +141,8 @@ impl Panel {
             return;
         };
         let tmp = &s.data["studio"]["temporary"][rack.to_string()];
-        if !current
+        if syncing
+            || !current
             || !p.enabled
             || d.service != s.data["instance"]
             || d.revision != s.doc.revision
@@ -268,9 +270,10 @@ impl Panel {
         let mut typing = false;
         let mut enter = false;
         let mut blur = false;
-        let busy = self.draft.as_ref().is_some_and(|a| {
-            a.converting.is_some() || a.finish || (a.dragging && active.is_none())
-        });
+        let busy = self.syncing()
+            || self.draft.as_ref().is_some_and(|a| {
+                a.converting.is_some() || a.finish || (a.dragging && active.is_none())
+            });
         let cancel = ui.input(|i| i.key_pressed(Key::Escape));
         ui.push_id(("plugin-control", id, i, n), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
@@ -352,7 +355,7 @@ impl Panel {
             self.draft = None;
             return;
         }
-        if cancel || !(drag || finish || typing || enter) {
+        if busy || cancel || !(drag || finish || typing || enter) {
             return;
         }
         self.message.clear();

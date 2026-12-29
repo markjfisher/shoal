@@ -330,9 +330,15 @@ If Shoal cannot identify the device reliably, clear **Remember** to connect once
 Select a plugin in a rack and choose **Browse parameters…** in the Inspector. Above 32 editable controls, Shoal starts with a count and an invitation to browse. Smaller plugins keep their usual controls until you pin something.
 
 - Search **All** by original name, alias, ID, group or unit. Repeated names have an ID. Select a row to keep its editor below the list while you scroll or search. **Readings** shows read-only outputs. A dash means no current reading. Check **Offline diagnostics** for stopped racks.
-- Choose **Pin** on a control or reading. Select it, type an optional alias and press Enter or **Apply**. In **Pinned**, drag the handle to reorder or select a row and use **Up** and **Down**. On a focused row, **P** toggles the pin and **Alt + ↑/↓** moves it. Unpinning everything restores the default presentation.
+- Choose **Pin** on a control or reading. Select it, type an optional alias and press Enter or **Apply**. In the Inspector or **Pinned**, drag the six-dot handle to reorder or select a row and use **Up** and **Down**. On a focused row, **P** toggles the pin and **Alt + ↑/↓** moves it. Unpinning everything restores the default presentation.
 - The Inspector and expanded processor share the order. The collapsed processor shows the first pin. View allows organisation. Enable editing for sound changes. Use the usual drag or precise entry controls. Escape cancels an active adjustment first.
 - Shoal saves pins locally in `$XDG_CONFIG_HOME/shoal/parameter-pins.json` (normally `~/.config/shoal/parameter-pins.json`). They follow session and processor identities through renames. Duplicate a processor or rack to copy its pins once. Session exports and reusable rack files omit them. A changed build keeps the old layout separate until the matching descriptor returns.
+
+For a large processor, open **Processor readings** and choose **Browse … readings** for the complete list. **Identity & state** shows the installed paths, IDs, audio and MIDI summary and saved state sizes. Expand **Port details** for wiring. Hover over the selected browser parameter heading to inspect its key and stored value.
+
+When a native program changes, **Syncing patch…** pauses Shoal parameter editing in the rack. Audio can already reflect the new patch. Wait for **Auto-save** before adjusting controls in Shoal. An unsaved warning means the change has not been confirmed. Check saved settings before reopening. Pins and aliases follow the processor across patches.
+
+Removing the only instrument leaves its rack and existing links in place. With no instrument feeding the returns, the outputs are silent. Add a replacement and connect its outputs to the mixer returns. Existing mutes and sends still apply.
 
 ## Floating LV2 editors
 

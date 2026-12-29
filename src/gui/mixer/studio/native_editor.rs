@@ -17,6 +17,7 @@ pub(super) struct Windows {
 struct Editor {
     child: Child,
     worker: Option<u32>,
+    capturing: bool,
     snapshot: Option<shoal::plugins::Snapshot>,
     saving: Option<(shoal::plugins::Snapshot, Instant)>,
     buffer: Vec<u8>,
@@ -50,6 +51,10 @@ impl Drop for Editor {
 impl Windows {
     pub(super) fn is_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    pub(super) fn syncing(&self) -> bool {
+        self.open.as_ref().is_some_and(|e| e.syncing())
     }
 
     pub(super) fn pending(&self, id: KeyId, index: usize) -> bool {
@@ -101,6 +106,7 @@ impl Panel {
         let windows = &mut self.native;
         if let Some(e) = &mut windows.open {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
+            let result = e.poll(s, p, rack, current, &self.shown);
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(MINT, format!("{} · Native editor", e.plugin.name));
                 if p.clicked(ui.button("Close editor"), "close_native") {
@@ -113,6 +119,8 @@ impl Panel {
                     || !e.queued.is_empty();
                 let (text, color) = if e.unsaved.is_some() {
                     ("Unsaved", GOLD)
+                } else if e.syncing() {
+                    ("Syncing patch…", GOLD)
                 } else if saving {
                     ("Saving…", GOLD)
                 } else if e.ready {
@@ -126,6 +134,9 @@ impl Panel {
                 );
                 if let Some(reason) = &e.unsaved {
                     ui.colored_label(GOLD, reason);
+                }
+                if e.syncing() {
+                    ui.colored_label(GOLD, "Parameter editing paused");
                 }
                 if let Some(i) = e.rejected {
                     ui.colored_label(
@@ -145,13 +156,13 @@ impl Panel {
                     );
                 }
             });
-            let result = e.poll(s, p, rack, current, &self.shown);
             if let Some(reason) = e.refusal.take() {
                 windows.error = Some(reason);
             }
             match result {
                 Ok(true) => {
-                    if e.snapshot.is_some()
+                    if e.capturing
+                        || e.snapshot.is_some()
                         || e.saving.is_some()
                         || e.waiting.is_some()
                         || !e.queued.is_empty()
@@ -180,6 +191,10 @@ impl Panel {
 }
 
 impl Editor {
+    fn syncing(&self) -> bool {
+        self.capturing || self.snapshot.is_some() || self.saving.is_some() || self.unsaved.is_some()
+    }
+
     fn open(s: &State, t: &Instance, scale: f32) -> Result<Self, String> {
         let catalog: Catalog = serde_json::from_value(s.data["studio"]["catalog"].clone())
             .map_err(|e| e.to_string())?;
@@ -216,12 +231,22 @@ impl Editor {
             .stdout(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
+        Ok(Self::connected(s, t, child, socket, worker))
+    }
+    fn connected(
+        s: &State,
+        t: &Instance,
+        child: Child,
+        socket: UnixDatagram,
+        worker: Option<u32>,
+    ) -> Self {
         let seen = (0..t.plugin.ports.len())
             .filter_map(|i| Some((i, *t.controls.get(&t.plugin.key(i))?)))
             .collect();
-        Ok(Self {
+        Self {
             child,
             worker,
+            capturing: false,
             snapshot: None,
             saving: None,
             buffer: vec![
@@ -246,7 +271,7 @@ impl Editor {
             rejected: None,
             unsaved: None,
             refusal: None,
-        })
+        }
     }
     fn poll(
         &mut self,
@@ -293,10 +318,21 @@ impl Editor {
                     return Err(String::from_utf8_lossy(text).into_owned());
                 }
                 if t.plugin.modern()
+                    && (msg == b"syncing" || msg.starts_with(b"@") || msg.starts_with(b"#"))
+                {
+                    // The complete program supersedes older scalar gestures.
+                    // An in-flight save still finishes before the next one.
+                    self.waiting = None;
+                    self.queued.clear();
+                    self.snapshot = None;
+                    self.capturing = msg == b"syncing";
+                    if self.capturing {
+                        continue;
+                    }
+                }
+                if t.plugin.modern()
                     && let Some(reason) = msg.strip_prefix(b"#")
                 {
-                    self.snapshot = None;
-                    self.queued.clear();
                     self.unsaved = Some(String::from_utf8_lossy(reason).into_owned());
                     continue;
                 }
@@ -308,14 +344,12 @@ impl Editor {
                         if let Err(reason) =
                             t.plugin.check_snapshot(&snapshot.controls, &snapshot.state)
                         {
-                            self.snapshot = None;
-                            self.queued.clear();
                             self.unsaved = Some(format!("Patch not saved · {reason}"));
                             continue;
                         }
                         self.unsaved = None;
-                        self.queued.clear();
-                        if self.saving.is_some()
+                        if p.status.pending
+                            || self.saving.is_some()
                             || snapshot.state != t.state
                             || snapshot.controls != t.controls
                         {
@@ -329,7 +363,7 @@ impl Editor {
                 }
                 // A scalar from an unsaved program must not overwrite the
                 // previous saved program. Resume on the next full snapshot.
-                if self.unsaved.is_some() {
+                if self.capturing || self.unsaved.is_some() {
                     continue;
                 }
                 let (i, x) = control(&self.plugin, msg)?;
@@ -383,6 +417,12 @@ impl Editor {
             } else {
                 return Ok(true);
             }
+        }
+        if self.capturing {
+            if self.exited {
+                return Err("Editor closed before patch capture completed".into());
+            }
+            return Ok(true);
         }
         if let Some((i, x, at)) = self.waiting {
             if p.status.failed && !p.status.unknown {
@@ -533,6 +573,75 @@ fn control(plugin: &Descriptor, data: &[u8]) -> Result<(usize, Option<f32>), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_supersedes_scalar_and_waits_for_confirmation() {
+        let plugin: Descriptor = serde_json::from_value(json!({
+            "format":"VST3","name":"Synth","label":"test","maker":"Shoal",
+            "uid":0,"sha256":"", "ports":[{"name":"Gain","audio":false,"input":true,
+            "integer":false,"toggle":false,"logarithmic":false,"min":0.0,"max":1.0,"default":0.5}],
+            "lv2":{"factory":{},"stateful":true,"pins":[{"key":"gain","kind":"control",
+            "designation":"","group":"","unit":"normalised","choices":[]}]}
+        }))
+        .unwrap();
+        let mut doc = crate::session::Session::new().unwrap();
+        let rack = KeyId(1);
+        doc.chains = Some(vec![shoal::plugins::Chain {
+            rack,
+            network: None,
+            processors: vec![Instance {
+                id: KeyId(2),
+                controls: Instance::defaults(&plugin),
+                plugin,
+                inputs: vec![],
+                outputs: vec![],
+                presets: Default::default(),
+                state: Default::default(),
+            }],
+        }]);
+        let mut s = State {
+            doc,
+            volumes: Default::default(),
+            data: Value::Null,
+            racks: None,
+        };
+        let (socket, remote) = UnixDatagram::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let child = std::process::Command::new("cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let t = &s.doc.chains.as_ref().unwrap()[0].processors[0];
+        let mut e = Editor::connected(&s, t, child, socket, None);
+        let mut p = Patchbay::default();
+        p.enabled = true;
+        e.waiting = Some((0, 0.1, Instant::now()));
+        remote.send(b"ready").unwrap();
+        remote.send(b"[0,0.2]").unwrap();
+        remote.send(b"syncing").unwrap();
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(e.syncing() && e.queued.is_empty() && e.waiting.is_none());
+        for value in [0.6, 0.8] {
+            remote
+                .send(format!("@{}", json!({"state":{},"controls":{"gain":value}})).as_bytes())
+                .unwrap();
+        }
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        let snap = e.snapshot.take().unwrap();
+        assert_eq!(snap.controls["gain"], 0.8);
+        e.saving = Some((snap, Instant::now()));
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(e.syncing());
+        s.doc.chains.as_mut().unwrap()[0].processors[0]
+            .controls
+            .insert("gain".into(), 0.8);
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(!e.syncing());
+        assert_eq!(e.seen[&0], 0.8);
+        remote.send(b"#capture failed").unwrap();
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(e.syncing() && e.unsaved.is_some());
+    }
 
     #[test]
     fn only_valid_input_parameters_can_cross_the_editor_socket() {

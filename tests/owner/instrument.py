@@ -194,7 +194,8 @@ with ExitStack() as stack:
     path = f.root / "note.mid"
     path.write_bytes(
         bytes.fromhex(
-            "4d546864 00000006 0000 0001 0060 4d54726b 0000000e 8140903060 8300803000 8300ff2f00"
+            "4d546864 00000006 0000 0001 0060 4d54726b 0000000e 8140903060 8300803000 "
+            + ("8300ff2f00" if display else "a000ff2f00")
         )
     )
     probe = f.root / "probe"
@@ -232,6 +233,33 @@ with ExitStack() as stack:
         levels.append(min(o["peak"] for o in w["native"]["meters"]["outputs"]))
     assert levels[0] == 0 and max(levels) > 0.001 and levels[-1] < 0.0001, levels
     print("PASS Surge XT stereo and note release", max(levels))
+    if not display:
+        # Keep the player alive past note release. Both the managed MIDI
+        # route and the external audio link must survive on the same ports.
+        def links():
+            return f.run("pw-link", "-r", REMOTE, "-l")
+
+        original = links()
+        assert "pw-midiplay:output_1" in original and "receiver:lane-0" in original
+        saved = json.loads(f.session.read_bytes())["chains"][0]
+        empty = dict(rack=f.rack, processors=[], network=dict(saved["network"], nodes=[], cables=[]))
+        for next_chain in (empty, saved):
+            previous = f.wait()["muted_workers"][0]["native"]["received"]
+            publish(dict(modular=dict(chain=next_chain, unity=False)))
+            for _ in range(40):
+                time.sleep(0.05)
+                worker = f.wait()["muted_workers"][0]
+                assert worker["pid"] == f.pid and worker["state"] == "bound"
+                assert original == links()
+                if worker["native"]["applied"] > previous:
+                    if not next_chain["processors"] and any(o["peak"] for o in worker["native"]["meters"]["outputs"]):
+                        continue  # Wait for a meter window fully after the swap.
+                    break
+            else:
+                raise AssertionError("Instrument graph was not applied")
+            if not next_chain["processors"]:
+                assert all(o["peak"] == 0 for o in worker["native"]["meters"]["outputs"])
+        print("PASS silent empty rack and instrument replacement with unchanged MIDI and audio links")
     if display:
         # The transient MIDI player disconnects after note release. Wait for
         # that topology change before requesting a revision-checked save.
@@ -327,7 +355,7 @@ with ExitStack() as stack:
                         if packet.startswith(b"@"):
                             snapshot = json.loads(packet[1:])
                             break
-                        assert packet == b"ready", packet[:100]
+                        assert packet in (b"ready", b"syncing"), packet[:100]
                     else:
                         raise AssertionError("No patch snapshot")
                     for prop in snapshot["state"].values():

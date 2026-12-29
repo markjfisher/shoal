@@ -260,7 +260,7 @@ impl Manager {
                 };
                 self.validate_paths(&draft, id, PathEdit::Structure)?;
                 self.studio.as_mut().unwrap().capture = Some(Capture {
-                    runner: Runner::prepare(job)?,
+                    runner: Runner::prepare(job, false)?,
                     draft,
                     rack: id,
                     keys: vec![],
@@ -436,7 +436,7 @@ impl Manager {
             self.validate_paths(&draft, id, PathEdit::SavedProcessor)?;
             if let Some(job) = job {
                 self.studio.as_mut().unwrap().capture = Some(Capture {
-                    runner: Runner::prepare(job)?,
+                    runner: Runner::prepare(job, false)?,
                     draft,
                     rack: id,
                     keys,
@@ -652,7 +652,7 @@ impl Manager {
         self.validate_paths(&draft, id, PathEdit::SavedProcessor)?;
         if let Some((key, job)) = job {
             self.studio.as_mut().unwrap().capture = Some(Capture {
-                runner: Runner::prepare(job)?,
+                runner: Runner::prepare(job, editor_snapshot)?,
                 draft,
                 rack: id,
                 // Verify restore in the disposable runner, but preserve the

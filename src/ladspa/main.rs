@@ -542,7 +542,7 @@ fn run() -> Result<()> {
             send(&json!(lv2::probe(p, &bundle_hash(p)?)?))
         }
         [op, path, hash] if op == "probe" => send(&json!(abi::probe(Path::new(path), hash)?)),
-        [op] if op == "render" || op == "prepare" => {
+        [op] if op == "render" || op == "prepare" || op == "verify-editor" => {
             let mut state = None;
             let mut input = io::stdin().lock();
             loop {
@@ -576,6 +576,12 @@ fn run() -> Result<()> {
                     samples: None,
                 });
                 let frame = engine.window(job)?;
+                // Editor bytes are already the final snapshot. Restore and
+                // render those exact bytes once. Only prepare needs to
+                // capture new bytes and verify that second representation.
+                if op == "verify-editor" {
+                    return send(&json!({"states":{}}));
+                }
                 #[cfg(feature = "lv2")]
                 if let Some(mut verify) = restore {
                     let mut states = std::collections::BTreeMap::new();

@@ -57,10 +57,23 @@ pub(super) fn row(
     status: Option<&str>,
     selected: Option<bool>,
 ) -> Response {
-    let header = selected.is_none();
+    table_row(ui, name, saved, status, selected, MINT)
+}
+pub(super) fn reading(ui: &mut Ui, name: &str, text: &str, color: Color32) -> Response {
+    table_row(ui, name, text, Some("Read only"), None, color)
+}
+fn table_row(
+    ui: &mut Ui,
+    name: &str,
+    saved: &str,
+    status: Option<&str>,
+    selected: Option<bool>,
+    color: Color32,
+) -> Response {
+    let header = selected.is_none() && status.is_none();
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), if header { 22. } else { 28. }),
-        if header {
+        if selected.is_none() {
             Sense::hover()
         } else {
             Sense::click()
@@ -75,14 +88,16 @@ pub(super) fn row(
             Color32::from_rgb(31, 43, 56)
         };
         ui.painter().rect_filled(rect, 4., fill);
-        response.widget_info(|| {
-            WidgetInfo::selected(
-                Role::Button,
-                ui.is_enabled(),
-                selected == Some(true),
-                format!("{name} {saved}"),
-            )
-        });
+        if selected.is_some() {
+            response.widget_info(|| {
+                WidgetInfo::selected(
+                    Role::Button,
+                    ui.is_enabled(),
+                    selected == Some(true),
+                    format!("{name} {saved}"),
+                )
+            });
+        }
     }
     let r = rect.shrink2(vec2(7., 0.));
     let split = r.right() - (r.width() * 0.38).min(112.);
@@ -107,9 +122,15 @@ pub(super) fn row(
             .galley(pos, galley, if header { DIM } else { color });
     };
     cell(r.left(), split - badge - 4., Align::Min, name, TEXT);
-    cell(split, r.right(), Align::Max, saved, MINT);
+    cell(split, r.right(), Align::Max, saved, color);
     if let Some(value) = status {
-        cell(split - badge, split, Align::Max, value, GOLD);
+        cell(
+            split - badge,
+            split,
+            Align::Max,
+            value,
+            if value == "Read only" { DIM } else { GOLD },
+        );
     }
     response
 }

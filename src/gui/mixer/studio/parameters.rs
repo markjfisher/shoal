@@ -22,6 +22,7 @@ struct Bank {
     signature: String,
     generation: u64,
     editable: usize,
+    readings: usize,
     pins: Vec<Pin>,
     positions: HashMap<String, usize>,
     order: Vec<usize>,
@@ -50,6 +51,7 @@ impl Bank {
             signature,
             generation: store.generation,
             editable,
+            readings: (0..t.plugin.ports.len()).filter(|&i| reading(t, i)).count(),
             positions: pins
                 .iter()
                 .enumerate()
@@ -102,12 +104,12 @@ fn index(t: &Instance) -> Vec<Option<Row>> {
                 b.name.clone()
             };
             for s in [group, unit] {
-                if !s.is_empty() {
+                if !s.is_empty() && !s.eq_ignore_ascii_case("normalised") {
                     label.push_str("  ·  ");
                     label.push_str(s);
                 }
             }
-            let search = format!("{label} {short} {key}").to_lowercase();
+            let search = format!("{label} {short} {key} {unit}").to_lowercase();
             Some(Row {
                 key,
                 label,
@@ -223,6 +225,34 @@ impl Parameters {
             w.select(i, b);
         }
     }
+    pub(super) fn readings(&mut self, ui: &mut Ui, t: &Instance) -> bool {
+        let b = &self.banks[&t.id];
+        if b.readings == 0 || b.editable + b.readings <= INLINE {
+            return false;
+        }
+        if ui
+            .button(format!("Browse {} readings…", b.readings))
+            .clicked()
+        {
+            let mut w = Browser::new(t, b);
+            w.filter = Filter::Readings;
+            w.filter(b);
+            self.window = Some(w);
+            ui.ctx().request_repaint();
+        }
+        true
+    }
+
+    pub(super) fn counts(
+        &mut self,
+        p: &mut Patchbay,
+        state: &State,
+        t: &Instance,
+    ) -> (usize, usize) {
+        let b = self.bank(p, state, t);
+        (b.editable, b.readings)
+    }
+
     pub(super) fn order(
         &mut self,
         ui: &mut Ui,
@@ -272,6 +302,105 @@ fn reorder(pins: &mut Vec<Pin>, from: usize, to: usize) {
     pins.insert(to, pin);
 }
 struct Drag(KeyId, usize);
+
+fn handle(ui: &mut Ui, id: KeyId, pos: usize) {
+    let (rect, response) = ui.allocate_exact_size(vec2(18., 24.), Sense::drag());
+    let color = if response.hovered() || response.dragged() {
+        MINT
+    } else {
+        DIM
+    };
+    for x in [-2.5, 2.5] {
+        for y in [-5., 0., 5.] {
+            ui.painter()
+                .circle_filled(rect.center() + vec2(x, y), 1.4, color);
+        }
+    }
+    response
+        .on_hover_text("Drag to reorder pinned controls")
+        .on_hover_cursor(CursorIcon::Grab)
+        .dnd_set_drag_payload(Drag(id, pos));
+}
+
+fn dropped(ui: &Ui, response: &Response, id: KeyId, b: &Bank, to: usize) -> Option<Vec<Pin>> {
+    if response
+        .dnd_hover_payload::<Drag>()
+        .is_some_and(|d| d.0 == id)
+    {
+        ui.painter().hline(
+            response.rect.x_range(),
+            response.rect.top(),
+            Stroke::new(2., MINT),
+        );
+    }
+    let drag = response.dnd_release_payload::<Drag>()?;
+    if drag.0 != id || drag.1 >= b.pins.len() || drag.1 == to {
+        return None;
+    }
+    let mut next = b.pins.clone();
+    reorder(&mut next, drag.1, to);
+    Some(next)
+}
+
+impl Panel {
+    pub(super) fn inspector_row(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Patchbay,
+        t: &Instance,
+        i: usize,
+        stopped: bool,
+    ) {
+        let b = self.parameters.banks[&t.id].clone();
+        let key = t.plugin.key(i);
+        let pos = b.positions.get(&key).filter(|_| b.order.len() > 1).copied();
+        let response = ui
+            .push_id((t.id, i), |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(pos) = pos {
+                        handle(ui, t.id, pos);
+                    }
+                    if !t.plugin.editable(i) {
+                        self.feedback_row(ui, t, i, p.status.pending);
+                        return;
+                    }
+                    let (original, scale, unit) = card::units(t, i);
+                    let label = self.parameters.name(t, i, original).to_owned();
+                    let (status, mismatch) = self.control_status(t, i, &key, stopped);
+                    let shown = self.display_value(t, i);
+                    let editing = self
+                        .field
+                        .as_ref()
+                        .is_some_and(|(id, k)| *id == t.id && *k == key);
+                    let row =
+                        values::row(ui, &label, &shown, status, Some(editing)).on_hover_ui(|ui| {
+                            ui.strong(original);
+                            ui.label(format!("Saved   {shown}"));
+                            if let Some(v) = mismatch {
+                                ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));
+                            }
+                            ui.small("Select to edit the exact value");
+                        });
+                    if p.clicked(row, &format!("control{i}")) {
+                        self.field = (!editing).then(|| (t.id, key.clone()));
+                        self.parameters.focus(t.id, i);
+                    }
+                })
+                .response
+            })
+            .inner;
+        if let Some(to) = pos
+            && let Some(next) = dropped(ui, &response, t.id, &b, to)
+        {
+            p.managed
+                .as_mut()
+                .unwrap()
+                .pins
+                .set(&b.session, t.id, &b.signature, next);
+            ui.ctx().request_repaint();
+        }
+    }
+}
 
 impl Panel {
     pub(in crate::gui) fn browsing_parameters(&self) -> bool {
@@ -429,7 +558,15 @@ impl Browser {
         if let Some(i) = self.selected {
             let row = self.rows[i].as_ref().unwrap();
             ui.add(Label::new(format!("{}  ·  {}", row.label, row.key)).truncate())
-                .on_hover_text(&row.key);
+                .on_hover_ui(|ui| {
+                    ui.label(&row.key);
+                    let (_, _, unit) = card::units(t, i);
+                    if let Some(raw) = t.controls.get(&row.key) {
+                        ui.label(format!("Stored value   {raw} {unit}"));
+                    } else {
+                        ui.label(format!("Read only   {unit}"));
+                    }
+                });
             let pos = b.positions.get(&row.key).copied();
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -517,11 +654,7 @@ impl Panel {
                             if w.filter == Filter::Pinned
                                 && let Some(pos) = pos
                             {
-                                let handle = ui
-                                    .add(Label::new("≡").sense(Sense::drag()))
-                                    .on_hover_text("Drag to reorder")
-                                    .on_hover_cursor(CursorIcon::Grab);
-                                handle.dnd_set_drag_payload(Drag(w.id, pos));
+                                handle(ui, w.id, pos);
                             }
                             if ui
                                 .add_sized(
@@ -581,22 +714,9 @@ impl Panel {
                     .inner;
                 if w.filter == Filter::Pinned
                     && let Some(to) = pos
+                    && let Some(next) = dropped(ui, &response, w.id, b, to)
                 {
-                    if response.dnd_hover_payload::<Drag>().is_some() {
-                        ui.painter().hline(
-                            response.rect.x_range(),
-                            response.rect.top(),
-                            Stroke::new(2., MINT),
-                        );
-                    }
-                    if let Some(drag) = response.dnd_release_payload::<Drag>()
-                        && drag.0 == w.id
-                        && drag.1 < b.pins.len()
-                    {
-                        let mut next = b.pins.clone();
-                        reorder(&mut next, drag.1, to);
-                        changes = Some(next);
-                    }
+                    changes = Some(next);
                 }
                 if select {
                     w.select(i, b);

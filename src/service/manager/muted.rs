@@ -762,6 +762,13 @@ impl Worker {
             return Ok(());
         }
         let (binding, running) = inspect(g, &hits, node, &self.launch, d)?;
+        #[cfg(feature = "private-d5")]
+        if running
+            && !self.running
+            && let Some(link) = &mut self.native
+        {
+            link.resume();
+        }
         self.running = running;
         if self.binding.as_ref().is_some_and(|b| b != &binding) {
             return Err("Binding incarnation changed".into());

@@ -486,3 +486,93 @@ fn close_on_session_or_processor_loss() {
         assert!(!panel.browsing_parameters());
     }
 }
+
+#[test]
+fn inspector_drag_moves_reading_and_keeps_alias_in_both_views() {
+    let tmp = Temp::new();
+    let mut p = tmp.patch();
+    let (s, _) = fixture(plugin(2));
+    let t = first(&s);
+    p.managed.as_mut().unwrap().pins.set(
+        &s.doc.uuid,
+        t.id,
+        &pins::signature(t),
+        vec![pin("p0", "First"), pin("p2", "Level")],
+    );
+    let ctx = Context::default();
+    let mut panel = Panel::default();
+    let mut draw = |events: Vec<Event>| {
+        let mut points = vec![];
+        let mut output = ctx.run_ui(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(300.);
+                let b = panel.parameters.bank(&mut p, &s, t);
+                for &i in &b.order {
+                    points.push(ui.cursor().min + vec2(9., 12.));
+                    panel.inspector_row(ui, &mut p, t, i, false);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        points
+    };
+    let points = draw(vec![]);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    draw(vec![
+        Event::PointerMoved(points[1]),
+        button(points[1], true),
+    ]);
+    draw(vec![Event::PointerMoved(points[0])]);
+    draw(vec![button(points[0], false)]);
+    let b = panel.parameters.bank(&mut p, &s, t);
+    assert_eq!(b.order, [2, 0]);
+    assert_eq!(b.alias("p2"), Some("Level"));
+    assert!(panel.field.is_none() && panel.draft.is_none());
+    assert!(p.managed.unwrap().action.is_none());
+}
+
+#[test]
+fn expanded_modern_diagnostics_stay_compact() {
+    for format in ["VST3", "CLAP"] {
+        let tmp = Temp::new();
+        let mut patch = tmp.patch();
+        let mut d = plugin(2442);
+        d.format = format.into();
+        d.ports.extend(vec![d.ports.last().unwrap().clone(); 28]);
+        let (s, r) = fixture(d);
+        let t = first(&s);
+        let mut panel = Panel::default();
+        let ctx = Context::default();
+        ctx.memory_mut(|m| m.set_everything_is_visible(true));
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_width(354.);
+            panel.controls(ui, &mut patch, &s, r.id, t, false, None);
+            assert!(ui.min_rect().height() < 900.);
+        });
+        out.textures_delta.clear();
+        assert_eq!(panel.parameters.counts(&mut patch, &s, t), (2442, 29));
+        let labels: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"Browse 29 readings…"), "{labels:?}");
+        assert!(
+            !labels
+                .iter()
+                .any(|s| s.contains("Cutoff") || s.contains("Level"))
+        );
+    }
+}

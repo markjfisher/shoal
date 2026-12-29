@@ -110,8 +110,13 @@ impl Runner {
     pub fn start(generation: u64, paths: Vec<PathBuf>, boundary: Vec<Id>) -> Result<Self> {
         Self::spawn(generation, paths, boundary, "render")
     }
-    pub fn prepare(job: Job) -> Result<Self> {
-        let mut r = Self::spawn(0, job.paths.clone(), vec![], "prepare")?;
+    pub fn prepare(job: Job, editor_snapshot: bool) -> Result<Self> {
+        let operation = if editor_snapshot {
+            "verify-editor"
+        } else {
+            "prepare"
+        };
+        let mut r = Self::spawn(0, job.paths.clone(), vec![], operation)?;
         if job.processors.iter().any(|p| p.plugin.large_bank()) {
             r.startup_timeout = Duration::from_secs(12);
         }
@@ -151,7 +156,7 @@ impl Runner {
         let mut input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         // Preparation carries opaque state as well as meter readings.
-        let limit = if op == "prepare" {
+        let limit = if op != "render" {
             ipc::FRAME
         } else {
             shoal::plugins::RENDER_FEEDBACK
