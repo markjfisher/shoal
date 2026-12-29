@@ -673,8 +673,11 @@ fn preset_preview_aligns_columns_and_limits_long_banks() {
         let ctx = Context::default();
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
             ui.set_width(width);
-            panel.presets(ui, &mut patch, t, r.id);
-            assert!(ui.min_rect().height() < 550.);
+            ScrollArea::vertical().max_height(510.).show(ui, |ui| {
+                panel.presets(ui, &mut patch, t, r.id);
+                assert!(ui.min_rect().height() < 550.);
+                ui.add_space(600.); // Force the outer Inspector scrollbar.
+            });
         });
         out.textures_delta.clear();
         let edge = |label: &str| {
@@ -694,6 +697,9 @@ fn preset_preview_aligns_columns_and_limits_long_banks() {
             }
         }
         assert!(edge("Preset") > edge("Current"));
+        for label in ["Preset", "0.125", "On"] {
+            assert!(edge(label) <= width - 6., "{width} {label} {}", edge(label));
+        }
         assert!(edge("Apply preset") > 0.);
         assert!(patch.managed.unwrap().action.is_none());
     }

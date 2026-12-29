@@ -533,28 +533,28 @@ fn preset_table(ui: &mut Ui, t: &Instance, snapshot: &shoal::plugins::Snapshot) 
     let indices: Vec<_> = (0..t.plugin.ports.len())
         .filter(|&i| t.plugin.editable(i))
         .collect();
-    let width = ui.available_width() - 2. * ui.spacing().item_spacing.x;
+    // Keep both the header and rows clear of the floating scrollbars.
+    const INSET: f32 = 7.;
+    let width = ui.available_width() - 2. * (INSET + ui.spacing().item_spacing.x);
     let numeric = (width * 0.31).min(160.);
     let row = |ui: &mut Ui, title: &str, current: &str, preset: &str, changed: Option<bool>| {
         ui.horizontal(|ui| {
             let color = if changed.is_some() { TEXT } else { DIM };
-            cell(ui, width - 2. * numeric, title, color);
-            for (value, tint) in [
-                (current, color),
-                (preset, if changed == Some(true) { MINT } else { DIM }),
+            ui.add_space(INSET);
+            let left = Layout::left_to_right(Align::Center);
+            let right = Layout::right_to_left(Align::Center);
+            let highlight = if changed == Some(true) { MINT } else { DIM };
+            for (value, tint, size, layout) in [
+                (title, color, width - 2. * numeric, left),
+                (current, color, numeric, right),
+                (preset, highlight, numeric, right),
             ] {
-                ui.allocate_ui_with_layout(
-                    vec2(numeric, 22.),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        ui.set_min_width(numeric);
-                        ui.add(Label::new(RichText::new(value).color(tint)).truncate())
-                            .on_hover_text(value);
-                    },
-                );
+                ui.allocate_ui_with_layout(vec2(size, 22.), layout, |ui| {
+                    ui.set_min_width(size);
+                    ui.add(Label::new(RichText::new(value).color(tint)).truncate());
+                });
             }
-        })
-        .response
+        });
     };
     if !indices.is_empty() {
         row(ui, "Parameter", "Current", "Preset", None);
@@ -587,10 +587,7 @@ fn preset_table(ui: &mut Ui, t: &Instance, snapshot: &shoal::plugins::Snapshot) 
                         &format(saved),
                         &format(target),
                         Some(saved != target),
-                    )
-                    .on_hover_text(format!(
-                        "{name} · {key}\nCurrent   {saved} {unit}\nPreset   {target} {unit}"
-                    ));
+                    );
                 }
             });
     }
