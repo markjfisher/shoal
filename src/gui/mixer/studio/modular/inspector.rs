@@ -223,22 +223,108 @@ impl Editor {
                 *unity = true
             }
             for (i, o) in r.outputs.iter().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&o.port.label);
-                    if !o.bypass && o.sends.is_empty() {
-                        ui.colored_label(GOLD, "Unmapped");
-                    }
-                    if click(ui, p, edit, if o.mute { "Unmute" } else { "Mute" }, &format!("graph_mute{i}")) {
-                        let arg = json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
-                        p.managed.as_mut().unwrap().action = Some(("rack-commit",arg.to_string(),false))
-                    }
-                    if panel.shown["source"] == "private-native"
-                        && let Some(x) = panel.shown["meters"]["outputs"][i]["peak"].as_f64() {
-                        ui.colored_label(MINT, format!("Peak {x:.4}"));
-                    }
-                });
+                let peak = (panel.shown["source"] == "private-native")
+                    .then(|| panel.shown["meters"]["outputs"][i]["peak"].as_f64())
+                    .flatten();
+                let button = output_row(
+                    ui,
+                    &o.port.label,
+                    o.mute,
+                    edit,
+                    !o.bypass && o.sends.is_empty(),
+                    peak,
+                );
+                if p.clicked(button, &format!("graph_mute{i}")) {
+                    let arg = json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
+                    p.managed.as_mut().unwrap().action =
+                        Some(("rack-commit", arg.to_string(), false))
+                }
             }
         }
         self.library(ui, p, edit, action);
+    }
+}
+
+fn output_row(
+    ui: &mut Ui,
+    name: &str,
+    muted: bool,
+    enabled: bool,
+    unmapped: bool,
+    peak: Option<f64>,
+) -> Response {
+    let width = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let height =
+        (ui.text_style_height(&TextStyle::Button) + 2. * ui.spacing().button_padding.y).max(34.);
+    let label_size = vec2((width * 0.4).min(width - 86. - gap).max(1.), height);
+    let status = |ui: &mut Ui| {
+        if unmapped {
+            ui.colored_label(GOLD, "Unmapped");
+        }
+        if let Some(x) = peak {
+            ui.colored_label(MINT, format!("Peak {x:.4}"));
+        }
+    };
+    let inline = width - label_size.x - 86. - gap * 2.
+        >= if unmapped && peak.is_some() {
+            204.
+        } else {
+            108.
+        };
+    let button = ui
+        .horizontal(|ui| {
+            ui.add_sized(label_size, Label::new(name).truncate().halign(Align::Min))
+                .on_hover_text(name);
+            let button = ui.add_enabled(
+                enabled,
+                Button::new(if muted { "Unmute" } else { "Mute" }).min_size(vec2(86., height)),
+            );
+            if inline {
+                status(ui);
+            }
+            button
+        })
+        .inner;
+    if !inline && (unmapped || peak.is_some()) {
+        ui.horizontal_wrapped(status);
+    }
+    button
+}
+
+#[cfg(test)]
+#[test]
+fn output_labels_and_mute_buttons_share_centres() {
+    for width in [196., 354., 640.] {
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_width(width);
+            ui.style_mut().override_font_id = Some(FontId::proportional(16.));
+            ui.spacing_mut().button_padding = vec2(10., 7.);
+            let a = output_row(ui, "Output", true, true, false, None);
+            let b = output_row(ui, "Left", false, true, true, Some(0.25));
+            assert_eq!(a.rect.left(), b.rect.left());
+            assert!(ui.min_rect().width() <= width + 1.);
+        });
+        out.textures_delta.clear();
+        let centre = |name: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.pos.y + t.galley.rect.center().y)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        for (label, button) in [("Output", "Unmute"), ("Left", "Mute")] {
+            assert!(
+                (centre(label) - centre(button)).abs() <= 1.,
+                "{width} {label} {} {}",
+                centre(label),
+                centre(button)
+            );
+        }
     }
 }

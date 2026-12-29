@@ -643,3 +643,58 @@ fn diagnostics_share_columns_at_each_width() {
         );
     }
 }
+
+#[test]
+fn preset_preview_aligns_columns_and_limits_long_banks() {
+    for (width, n) in [(196., 2), (354., 2), (660., 2442)] {
+        let mut d = plugin(n);
+        d.ports[0].name = "Attack".into();
+        d.ports[1].name = "Sidechain".into();
+        d.ports[1].toggle = true;
+        d.ports[1].default = 0.;
+        let (mut s, r) = fixture(d);
+        let t = &mut s.doc.chains.as_mut().unwrap()[0].processors[0];
+        let mut controls = t.controls.clone();
+        controls.insert("p0".into(), 0.125);
+        controls.insert("p1".into(), 1.);
+        t.presets.insert(
+            "Example".into(),
+            shoal::plugins::Snapshot {
+                controls,
+                ..Default::default()
+            },
+        );
+        let temp = Temp::new();
+        let mut patch = temp.patch();
+        let mut panel = Panel {
+            preview: Some((t.id, false, "Example".into())),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_width(width);
+            panel.presets(ui, &mut patch, t, r.id);
+            assert!(ui.min_rect().height() < 550.);
+        });
+        out.textures_delta.clear();
+        let edge = |label: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.pos.x + t.galley.rect.right())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        for (header, values) in [("Current", ["0.5", "Off"]), ("Preset", ["0.125", "On"])] {
+            for value in values {
+                assert!((edge(value) - edge(header)).abs() < 1.1, "{width} {value}");
+            }
+        }
+        assert!(edge("Preset") > edge("Current"));
+        assert!(edge("Apply preset") > 0.);
+        assert!(patch.managed.unwrap().action.is_none());
+    }
+}

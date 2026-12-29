@@ -509,18 +509,7 @@ impl Panel {
                     self.preview = (!selected).then_some(preview);
                 }
                 if selected {
-                    for i in 0..t.plugin.ports.len() {
-                        let k = t.plugin.key(i);
-                        if let Some(x) = snap.controls.get(&k) {
-                            let (title, scale, unit) = units(t, i);
-                            ui.label(format!(
-                                "{title}   {}  to  {} {unit}",
-                                display(t.controls[&k], scale),
-                                display(*x, scale)
-                            ));
-                        }
-                    }
-                    ui.colored_label(DIM, format!("{} state properties", snap.state.len()));
+                    ui.push_id((id, factory, name), |ui| preset_table(ui, t, snap));
                     if p.clicked(ui.button("Apply preset"), "preset_apply") {
                         send(
                             p,
@@ -536,5 +525,76 @@ impl Panel {
                 }
             }
         }
+    }
+}
+
+fn preset_table(ui: &mut Ui, t: &Instance, snapshot: &shoal::plugins::Snapshot) {
+    ui.spacing_mut().item_spacing = vec2(6., 3.);
+    let indices: Vec<_> = (0..t.plugin.ports.len())
+        .filter(|&i| t.plugin.editable(i))
+        .collect();
+    let width = ui.available_width() - 2. * ui.spacing().item_spacing.x;
+    let numeric = (width * 0.31).min(160.);
+    let row = |ui: &mut Ui, title: &str, current: &str, preset: &str, changed: Option<bool>| {
+        ui.horizontal(|ui| {
+            let color = if changed.is_some() { TEXT } else { DIM };
+            cell(ui, width - 2. * numeric, title, color);
+            for (value, tint) in [
+                (current, color),
+                (preset, if changed == Some(true) { MINT } else { DIM }),
+            ] {
+                ui.allocate_ui_with_layout(
+                    vec2(numeric, 22.),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.set_min_width(numeric);
+                        ui.add(Label::new(RichText::new(value).color(tint)).truncate())
+                            .on_hover_text(value);
+                    },
+                );
+            }
+        })
+        .response
+    };
+    if !indices.is_empty() {
+        row(ui, "Parameter", "Current", "Preset", None);
+        ui.separator();
+        ScrollArea::vertical()
+            .id_salt("preset-values")
+            .max_height(300.)
+            .show_rows(ui, 22., indices.len(), |ui, range| {
+                for &i in &indices[range] {
+                    let key = t.plugin.key(i);
+                    let Some(&target) = snapshot.controls.get(&key) else {
+                        continue;
+                    };
+                    let saved = t.controls[&key];
+                    let (name, scale, unit) = units(t, i);
+                    let format = |x: f32| {
+                        if t.plugin.ports[i].toggle {
+                            return if x == 0. { "Off".into() } else { "On".into() };
+                        }
+                        let unit = match unit {
+                            "db" => "dB",
+                            "normalised" => "norm.",
+                            other => other,
+                        };
+                        values::summary(display(x, scale), unit)
+                    };
+                    row(
+                        ui,
+                        name,
+                        &format(saved),
+                        &format(target),
+                        Some(saved != target),
+                    )
+                    .on_hover_text(format!(
+                        "{name} · {key}\nCurrent   {saved} {unit}\nPreset   {target} {unit}"
+                    ));
+                }
+            });
+    }
+    if !snapshot.state.is_empty() {
+        ui.small(format!("{} state properties", snapshot.state.len()));
     }
 }
