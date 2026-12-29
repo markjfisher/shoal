@@ -68,7 +68,13 @@ static string hex(const void *data, size_t n) {
   }
   return s;
 }
-static constexpr int limit = 65536;
+// Match plugins.rs. Streams are hex encoded alongside the parameter bank.
+static constexpr int limit = 384 * 1024;
+static constexpr int editorBytes = 1024 * 1024 + 4096;
+static void editorBuffer(int fd) {
+  int size = editorBytes + 4096;
+  setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+}
 struct Blob {
   vector<char> data;
   int pos = 0;
@@ -105,7 +111,7 @@ struct Blob {
     return true;
   }
   void save(Json o, const char *key) {
-    check(!overflow, "Plugin state exceeds 64 KiB per stream");
+    check(!overflow, "Plugin state exceeds 384 KiB per stream");
     auto v = json_object_new_object();
     str(v, "kind", "bytes-v1");
     str(v, "value", hex(data.data(), data.size()));
@@ -244,7 +250,7 @@ struct Host {
         }
       auto text = string("@") +
                   json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN);
-      check(text.size() < 150000 &&
+      check(text.size() <= editorBytes &&
                 send(client, text.data(), text.size(),
                      MSG_NOSIGNAL | MSG_DONTWAIT) == ssize_t(text.size()),
             "Cannot transfer plugin state");
@@ -388,6 +394,7 @@ struct Host {
     XMapRaised(display, window);
     XFlush(display);
     disconnected = false;
+    editorBuffer(fd);
     client = fd;
   }
   void detach() {
@@ -648,7 +655,12 @@ void Host::tick() {
       done = true;
   }
   if (dirty.exchange(false)) {
-    notifyState();
+    try {
+      notifyState();
+    } catch (const exception &e) {
+      // A failed program capture does not invalidate the editor or DSP.
+      message(client, string("#Patch not saved · ") + e.what());
+    }
   }
   if (done) {
     message(client, "closed");
@@ -769,7 +781,8 @@ extern "C" bool fx_editor(Host *h, int pid, const char *handshake,
     int fd = endpoint(pid, false);
     check(fd >= 0 && peer(fd, pid), "Rack worker changed. Reopen editor");
     message(fd, handshake);
-    vector<char> b(160000);
+    editorBuffer(0);
+    vector<char> b(editorBytes);
     for (;;) {
       pollfd f[] = {{0, POLLIN, 0}, {fd, POLLIN, 0}};
       check(poll(f, 2, 5000) > 0, "Editor timed out");
@@ -780,6 +793,11 @@ extern "C" bool fx_editor(Host *h, int pid, const char *handshake,
           string s(b.data(), n);
           if (i && s == "closed")
             return true;
+          if (i && s.starts_with("@")) {
+            if (send(0, s.data(), n, MSG_NOSIGNAL) != n)
+              message(0, "#Patch not saved · editor transfer failed");
+            continue;
+          }
           check(send(f[1 - i].fd, s.data(), n, MSG_NOSIGNAL) == n,
                 "Editor disconnected");
           if (i && s.starts_with("!"))

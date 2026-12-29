@@ -28,7 +28,9 @@ delivery cannot open sessions with these new declarations.
   on input loss, stream restart or overflow. Extreme bursts can lose events.
   Avoid merging multiple keyboards into one input when independent releases
   matter. Existing 48 kHz and bounded state limits apply. Some large patches
-  may exceed the 64 KiB per-stream budget.
+  may exceed 384 KiB per stream or the 1 MiB session budget for serialised
+  modern plugins and presets. If capture fails, the editor stays open with
+  an **Unsaved** warning. Choose another patch to resume automatic saving.
 - MIDI processing here is built in. Plugin-generated MIDI, SysEx, clock sync,
   UMP conversion and per-plugin event cables remain outside this scope.
 

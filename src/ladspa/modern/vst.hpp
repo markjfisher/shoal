@@ -533,7 +533,9 @@ struct VstHost : Host,
     sync();
     Stream s, t;
     if (stateful) {
-      check(c->getState(&s) == kResultOk, "VST3 state failed");
+      auto result = c->getState(&s);
+      check(!s.overflow, "VST3 state exceeds 384 KiB per stream");
+      check(result == kResultOk, "VST3 state failed");
       s.save(o, "component");
     }
     auto r = ctl->getState(&t);

@@ -243,22 +243,25 @@ with ExitStack() as stack:
         else:
             raise AssertionError("Live editor listener unavailable")
         proc = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
+        args = [
+            "target/studio-kit/shoal-ladspa",
+            "editor",
+            bundle,
+            plugin["sha256"],
+            plugin["label"],
+            "1",
+        ]
+
+        def launch(a, b, processor, pid):
+            data = json.dumps([processor, pid], separators=(",", ":")).encode()
+            a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, len(data) + 4096)
+            a.settimeout(5)
+            a.send(data)
+            return subprocess.Popen(args, stdin=b)
+
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with a, b:
-            a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
-            a.settimeout(5)
-            a.send(json.dumps([proc, f.pid]).encode())
-            editor = subprocess.Popen(
-                [
-                    "target/studio-kit/shoal-ladspa",
-                    "editor",
-                    bundle,
-                    plugin["sha256"],
-                    plugin["label"],
-                    "1",
-                ],
-                stdin=b,
-            )
+            editor = launch(a, b, proc, f.pid)
             try:
                 assert a.recv(200000) == b"ready"
                 # A mapped black parent also reports ready. Check actual pixels.
@@ -315,30 +318,37 @@ with ExitStack() as stack:
                     xt.XTestFakeMotionEvent(connection, 0, w // 2, h // 2, 0)
                     x.XSync(connection, 0)
 
-                # Next category sends a complete program to the GUI. Save it
-                # through the service and interact with the same view again.
-                click(0.194, 0.085)
-                for _ in range(100):
-                    packet = a.recv(200000)
-                    if packet.startswith(b"@"):
-                        snapshot = json.loads(packet[1:])
-                        break
-                    assert packet == b"ready", packet[:100]
-                else:
-                    raise AssertionError("No patch snapshot")
-                for prop in snapshot["state"].values():
-                    prop["kind"] = (
-                        "bytes-v1:" + hashlib.sha256(prop["value"].encode()).hexdigest()
+                # Patch forward, category forward, patch back. The last
+                # program on the studio install has 157,483 bytes of state.
+                for arrow in (0.294, 0.194, 0.28):
+                    click(arrow, 0.085)
+                    for _ in range(100):
+                        packet = a.recv(1024 * 1024 + 4096)
+                        if packet.startswith(b"@"):
+                            snapshot = json.loads(packet[1:])
+                            break
+                        assert packet == b"ready", packet[:100]
+                    else:
+                        raise AssertionError("No patch snapshot")
+                    for prop in snapshot["state"].values():
+                        prop["kind"] = (
+                            "bytes-v1:"
+                            + hashlib.sha256(prop["value"].encode()).hexdigest()
+                        )
+                    assert snapshot["state"] != proc["state"]
+                    # Allow the same debounce interval as the native editor.
+                    time.sleep(0.15)
+                    publish(
+                        dict(plugin_state=dict(rack=f.rack, id=proc["id"], **snapshot))
                     )
-                assert snapshot["state"] != proc["state"]
-                # Allow the same debounce interval as the native editor.
-                time.sleep(0.15)
-                publish(dict(plugin_state=dict(rack=f.rack, id=proc["id"], **snapshot)))
-                saved = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
-                assert saved["state"] == snapshot["state"]
-                time.sleep(0.5)
-                assert editor.poll() is None
-                assert f.wait()["muted_workers"][0]["pid"] == f.pid
+                    saved = json.loads(f.session.read_bytes())["chains"][0][
+                        "processors"
+                    ][0]
+                    assert saved["state"] == snapshot["state"]
+                    time.sleep(0.5)
+                    assert editor.poll() is None
+                    assert f.wait()["muted_workers"][0]["pid"] == f.pid
+                    proc = saved
                 click(0.03, 0.075)
                 for _ in range(20):
                     time.sleep(0.08)
@@ -351,8 +361,21 @@ with ExitStack() as stack:
                 a.send(b"close")
                 assert editor.wait(timeout=4) == 0
                 print(
-                    "PASS Surge XT full editor, repaint, patch save, Scene B click and close"
+                    "PASS Surge XT full editor, repaint, three patch saves, Scene B click and close"
                 )
+            finally:
+                if editor.poll() is None:
+                    editor.kill()
+                    editor.wait()
+        # A stopped editor loads the saved state into a fresh instance.
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with a, b:
+            editor = launch(a, b, proc, None)
+            try:
+                assert a.recv(200000) == b"ready"
+                a.send(b"close")
+                assert editor.wait(timeout=4) == 0
+                print("PASS Surge XT saved patch reopened offline")
             finally:
                 if editor.poll() is None:
                     editor.kill()

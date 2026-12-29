@@ -5,8 +5,9 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
 };
-/// Bound the launch snapshot independently of subsequent editor messages.
-pub const EDITOR_BYTES: usize = 512 * 1024;
+/// Allow one full session's modern plugin budget plus protocol framing.
+pub const EDITOR_BYTES: usize = 1024 * 1024 + 4096;
+pub const STREAM_BYTES: usize = 384 * 1024;
 pub const RATE: u32 = 48000;
 pub const MAX_INSTANCES: usize = 16;
 pub type Result<T> = std::result::Result<T, String>;
@@ -199,7 +200,7 @@ impl Descriptor {
                         .strip_prefix("bytes-v1:")
                         .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
                     || !prop.value.as_str().is_some_and(|v| {
-                        v.len() <= 131072
+                        v.len() <= STREAM_BYTES * 2
                             && v.len() % 2 == 0
                             && v.bytes().all(|c| c.is_ascii_hexdigit())
                     })

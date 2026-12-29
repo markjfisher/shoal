@@ -528,6 +528,10 @@ fn portable_effect_states_and_presets_are_self_contained() {
                 )
             })
             .collect();
+        // Size of the Surge XT program reached by stepping back a patch.
+        if let Some(component) = state.get_mut("component") {
+            component.value = json!("ab".repeat(157_483));
+        }
         seal_streams(&mut state);
         let mut snapshot = Snapshot {
             state: state.clone(),

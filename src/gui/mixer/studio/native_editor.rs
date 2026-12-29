@@ -32,6 +32,7 @@ struct Editor {
     ready: bool,
     exited: bool,
     rejected: Option<usize>,
+    unsaved: Option<String>,
     refusal: Option<String>,
 }
 
@@ -110,7 +111,9 @@ impl Panel {
                     || e.saving.is_some()
                     || e.waiting.is_some()
                     || !e.queued.is_empty();
-                let (text, color) = if saving {
+                let (text, color) = if e.unsaved.is_some() {
+                    ("Unsaved", GOLD)
+                } else if saving {
                     ("Saving…", GOLD)
                 } else if e.ready {
                     ("Auto-save", DIM)
@@ -121,6 +124,9 @@ impl Panel {
                     [100., 22.],
                     Label::new(RichText::new(text).color(color)).truncate(),
                 );
+                if let Some(reason) = &e.unsaved {
+                    ui.colored_label(GOLD, reason);
+                }
                 if let Some(i) = e.rejected {
                     ui.colored_label(
                         GOLD,
@@ -221,7 +227,14 @@ impl Editor {
             worker,
             snapshot: None,
             saving: None,
-            buffer: vec![0; if t.plugin.modern() { 160000 } else { 1024 }],
+            buffer: vec![
+                0;
+                if t.plugin.modern() {
+                    shoal::plugins::EDITOR_BYTES
+                } else {
+                    1024
+                }
+            ],
             socket,
             id: t.id,
             plugin: t.plugin.clone(),
@@ -234,6 +247,7 @@ impl Editor {
             ready: false,
             exited: false,
             rejected: None,
+            unsaved: None,
             refusal: None,
         })
     }
@@ -281,13 +295,28 @@ impl Editor {
                 if let Some(text) = msg.strip_prefix(b"!") {
                     return Err(String::from_utf8_lossy(text).into_owned());
                 }
+                if t.plugin.modern()
+                    && let Some(reason) = msg.strip_prefix(b"#")
+                {
+                    self.snapshot = None;
+                    self.queued.clear();
+                    self.unsaved = Some(String::from_utf8_lossy(reason).into_owned());
+                    continue;
+                }
                 if t.plugin.modern() && (msg == b"closed" || msg.starts_with(b"@")) {
                     if let Some(bytes) = msg.strip_prefix(b"@") {
                         let mut snapshot: shoal::plugins::Snapshot =
                             serde_json::from_slice(bytes).map_err(|_| "Invalid plugin state")?;
                         shoal::plugins::seal_streams(&mut snapshot.state);
-                        t.plugin
-                            .check_snapshot(&snapshot.controls, &snapshot.state)?;
+                        if let Err(reason) =
+                            t.plugin.check_snapshot(&snapshot.controls, &snapshot.state)
+                        {
+                            self.snapshot = None;
+                            self.queued.clear();
+                            self.unsaved = Some(format!("Patch not saved · {reason}"));
+                            continue;
+                        }
+                        self.unsaved = None;
                         self.queued.clear();
                         if self.saving.is_some()
                             || snapshot.state != t.state
@@ -299,6 +328,11 @@ impl Editor {
                             self.snapshot = None;
                         }
                     }
+                    continue;
+                }
+                // A scalar from an unsaved program must not overwrite the
+                // previous saved program. Resume on the next full snapshot.
+                if self.unsaved.is_some() {
                     continue;
                 }
                 let (i, x) = control(&self.plugin, msg)?;
@@ -344,7 +378,10 @@ impl Editor {
                 self.saving = None;
             } else if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(8) {
                 self.saving = None;
-                self.refusal = Some("Patch save unconfirmed. Check saved settings.".into());
+                if self.snapshot.is_none() {
+                    self.queued.clear();
+                    self.unsaved = Some("Patch save unconfirmed. Check saved settings.".into());
+                }
             } else {
                 return Ok(true);
             }
@@ -375,7 +412,7 @@ impl Editor {
             }
         }
         let preview = &s.data["studio"]["temporary"][rack.to_string()];
-        if self.ready && !self.exited && self.snapshot.is_none() {
+        if self.ready && !self.exited && self.snapshot.is_none() && self.unsaved.is_none() {
             let readings = &shown["readings"][self.id.to_string()];
             for (i, port) in self.plugin.ports.iter().enumerate() {
                 if (self.plugin.modern() && !port.input)
