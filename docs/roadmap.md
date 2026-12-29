@@ -20,6 +20,14 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 - Compare the measured delay with the plugin’s report. Show confidence and limitations. Inconclusive results stay **Unknown** and must never be treated as zero.
 - Let the user explicitly apply a reliable measurement as a latency override. Flag measurements that may need repeating after parameter, preset or sample-rate changes.
 
+## High priority · Session and IPC capacity investigation
+
+Investigate capacity **before redesigning persistence**. The [measured Pigments instance](design/parameters.md#measurements) occupies 1,142,281 bytes. Two exceed the current 2 MiB aggregate modern-plugin limit. Multiple saved presets on one instance may also exhaust it. [Everyday controls](delivered/012-parameters.md) change presentation only.
+
+- Size realistic multi-instrument sessions with repeated and distinct builds, Pigments and Surge XT, effects, patches and growing preset banks. Measure session accounting, backups, exports, discovery, service snapshots, editor and worker IPC separately. Identify which limit fails first and what the user sees.
+- Quantify descriptor deduplication with exact build identity, binary state encoding versus hex, and byte equality of component and controller streams across patches and versions. Include unequal and absent streams. Preserve independent restore semantics and integrity checks.
+- Recommend bounded budgets, compatible migration and recovery checks for review. Keep this investigation separate from changing the format or raising limits.
+
 ## Alongside daily use
 
 - Track native editor compatibility, vendor presets, larger states and changed-build recovery.
@@ -29,6 +37,8 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 - Confirm transcription of both speakers and exclusion of unrelated playback when convenient.
 
 ## Ideas and deferred work
+
+- [Parameter follow-ups](design/parameters.md) include native editor learning, reusable control layout templates, value feedback and separately reviewed transport and persistence work.
 
 - Extend [instrument racks](delivered/011-instruments.md) with independent event wiring, plugin MIDI output, additional event protocols and transport sync as needed.
 
