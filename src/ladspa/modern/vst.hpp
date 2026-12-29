@@ -251,7 +251,12 @@ struct VstHost : Host,
       }
   }
   map<Linux::ITimerHandler *, Timer> timers;
-  map<Linux::IEventHandler *, int> handlers;
+  // JUCE registers multiple descriptors (including X11) on one handler.
+  multimap<Linux::IEventHandler *, int> handlers;
+  bool registered(Linux::IEventHandler *h, int fd) const {
+    auto [first, last] = handlers.equal_range(h);
+    return any_of(first, last, [fd](auto &entry) { return entry.second == fd; });
+  }
   REFCOUNT
   tresult queryInterface(const TUID iid, void **out) override {
     PROVIDE(IHostApplication)
@@ -308,7 +313,8 @@ struct VstHost : Host,
     return kResultOk;
   }
   tresult registerEventHandler(Linux::IEventHandler *h, int fd) override {
-    handlers[h] = fd;
+    if (!registered(h, fd))
+      handlers.emplace(h, fd);
     return kResultOk;
   }
   tresult unregisterEventHandler(Linux::IEventHandler *h) override {
@@ -335,9 +341,9 @@ struct VstHost : Host,
         if (timers.count(h) && timers[h].due())
           h->onTimer();
     if (!handlers.empty())
-      for (auto &[h, fd] : map(handlers)) {
+      for (auto &[h, fd] : multimap(handlers)) {
         pollfd f{fd, POLLIN, 0};
-        if (handlers.count(h) && poll(&f, 1, 0) > 0)
+        if (registered(h, fd) && poll(&f, 1, 0) > 0)
           h->onFDIsSet(fd);
       }
     if (view)

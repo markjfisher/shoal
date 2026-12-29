@@ -517,6 +517,18 @@ impl Worker {
         #[cfg(feature = "production")]
         if m.muted.as_ref().is_some_and(|s| s.live_gate.is_some()) {
             cmd.env("SHOAL_LIVE_WORKER", "1");
+            // Some VST3 toolkits cache the X connection at component initialization.
+            // Waiting for the GUI's editor handshake leaves those views blank.
+            if let Ok(display) = std::env::var("DISPLAY")
+                && let Some(local) = display.strip_prefix(':')
+                && !local.is_empty()
+                && local.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            {
+                cmd.env("DISPLAY", display);
+                if let Some(auth) = std::env::var_os("XAUTHORITY") {
+                    cmd.env("XAUTHORITY", auth);
+                }
+            }
             if desktop(&m.remote) {
                 cmd.env_remove("PIPEWIRE_CONFIG_DIR")
                     .env("SHOAL_LIVE_SOCKET", &m.remote);

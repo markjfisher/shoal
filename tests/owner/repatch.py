@@ -14,7 +14,9 @@ from lab import Lab, REMOTE
 
 
 class Repatch(Fixture):
-    def __init__(self, stack, setup=None, *, runtime_info=False, vst3=None):
+    def __init__(
+        self, stack, setup=None, *, runtime_info=False, vst3=None, display=None
+    ):
         self.__dict__.update(vars(Lab(stack)))
         self.socket = self.root / REMOTE
         self.session = self.root / "studio.json"
@@ -31,6 +33,8 @@ class Repatch(Fixture):
             SHOAL_D5_PRIVATE=f"{self.socket}:{self.server.pid}",
             SHOAL_SESSION_FILE=self.session,
         )
+        if display:
+            self.env.update(display)
         if runtime_info:
             self.env["SHOAL_RUNTIME_INFO"] = self.root / "runtime.json"
         if vst3:

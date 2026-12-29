@@ -1,8 +1,66 @@
 """Private server only. Exercise the staged worker with a local Surge XT install."""
 
 from repatch import ExitStack, Repatch, REMOTE, studio, deepcopy
-import subprocess, hashlib, json, os, tempfile, time
+import sys, subprocess, hashlib, json, os, tempfile, time
 from pathlib import Path
+
+# --editor runs the same live test with an isolated display and Pillow.
+display = None
+if sys.argv[1:] == ["--editor"]:
+    os.execvp(
+        "bwrap",
+        [
+            "bwrap",
+            "--die-with-parent",
+            "--unshare-net",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--unsetenv",
+            "DISPLAY",
+            "--unsetenv",
+            "WAYLAND_DISPLAY",
+            "--unsetenv",
+            "XAUTHORITY",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "XDG_RUNTIME_DIR",
+            "/tmp",
+            "xvfb-run",
+            "--server-num=99",
+            "--auto-servernum",
+            sys.executable,
+            "-B",
+            __file__,
+            "--private-display",
+        ],
+    )
+if sys.argv[1:] == ["--private-display"]:
+    import ctypes
+    from PIL import ImageGrab
+
+    display = {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY")}
+    assert int(display["DISPLAY"].removeprefix(":")) >= 99
+    # Provide the window manager atoms JUCE expects on a bare X server.
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    connection = ctypes.c_void_p(x.XOpenDisplay(None))
+    assert connection.value
+    for atom in (
+        "_NET_WM_PID _NET_WM_NAME _NET_WM_ICON_NAME _NET_WM_WINDOW_TYPE "
+        "_NET_WM_WINDOW_TYPE_NORMAL _NET_WM_STATE _NET_WM_ICON UTF8_STRING "
+        "WM_PROTOCOLS WM_DELETE_WINDOW _XEMBED _XEMBED_INFO"
+    ).split():
+        x.XInternAtom(connection, atom.encode(), 0)
+    x.XSync(connection, 0)
 
 bundle = Path("/usr/lib/vst3/Surge XT.vst3")
 h = hashlib.sha256()
@@ -95,7 +153,7 @@ def setup(doc, plan):
 
 
 with ExitStack() as stack:
-    f = Repatch(stack, setup, vst3=bundle.parent)
+    f = Repatch(stack, setup, vst3=bundle.parent, display=display)
     import socket
 
     f.wait(
@@ -125,6 +183,47 @@ with ExitStack() as stack:
         reply = json.loads(sock.makefile("rb").readline())
         assert reply["code"] == 0, str(reply)[:500]
     assert json.loads(f.session.read_bytes())["chains"][0]["processors"][0]["state"]
+    if display:
+        for _ in range(60):
+            if f"@shoal.fx.{f.pid}@" in Path("/proc/net/unix").read_text():
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Live editor listener unavailable")
+        proc = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
+        a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with a, b:
+            a.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
+            a.settimeout(5)
+            a.send(json.dumps([proc, f.pid]).encode())
+            editor = subprocess.Popen(
+                [
+                    "target/studio-kit/shoal-ladspa",
+                    "editor",
+                    bundle,
+                    plugin["sha256"],
+                    plugin["label"],
+                    "1",
+                ],
+                stdin=b,
+            )
+            try:
+                assert a.recv(200000) == b"ready"
+                # A mapped black parent also reports ready. Check actual pixels.
+                for _ in range(30):
+                    time.sleep(0.1)
+                    image = ImageGrab.grab(xdisplay=display["DISPLAY"])
+                    if image.getcolors(256) is None:
+                        break
+                else:
+                    raise AssertionError("Surge editor did not paint")
+                a.send(b"close")
+                assert editor.wait(timeout=4) == 0
+                print("PASS Surge XT native editor painted and closed")
+            finally:
+                if editor.poll() is None:
+                    editor.kill()
+                    editor.wait()
     path = f.root / "note.mid"
     path.write_bytes(
         bytes.fromhex(
