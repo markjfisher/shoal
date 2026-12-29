@@ -485,6 +485,9 @@ struct VstHost : Host,
         check(c->activateBus(kAudio, i, j, true) == kResultOk,
               "Bus activation refused");
     int n = ctl->getParameterCount();
+    if (n < 0 || n > 4096)
+      throw runtime_error("VST3 reports " + to_string(n) +
+                          " parameters (scan limit 4096)");
     vector<ParamID> mapped;
     IMidiMapping *mapping = nullptr;
     if (midi)
@@ -500,7 +503,6 @@ struct VstHost : Host,
       }
     if (mapping)
       mapping->release();
-    check(n >= 0 && n <= 4096, "Unsupported parameter count");
     for (int i = 0; i < n; i++) {
       ParameterInfo p{};
       check(ctl->getParameterInfo(i, p) == kResultOk, "Invalid VST3 parameter");

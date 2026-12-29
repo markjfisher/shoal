@@ -20,7 +20,7 @@ rtrb = "=0.4.1"
 [features]
 production = ["private-d5"]
 private-d5 = ["lv2", "rustix/stdio"]
-lv2 = ["studio"]
+lv2 = ["studio", "rustix/fs"]
 studio = ["gui", "dep:sha2", "dep:libloading"]
 service = ["dep:rustix"]
 service-qa = ["service"]

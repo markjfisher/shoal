@@ -35,7 +35,7 @@ fn stamps(paths: &[PathBuf]) -> Result<Vec<(u64, i64, i64)>> {
     files
         .iter()
         .map(|p| {
-            fs::metadata(p)
+            fs::symlink_metadata(p)
                 .map(|m| (m.ino(), m.ctime(), m.ctime_nsec()))
                 .map_err(|_| "Missing plugin · rescan".into())
         })

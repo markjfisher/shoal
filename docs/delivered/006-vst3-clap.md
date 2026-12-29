@@ -12,6 +12,22 @@ Main and auxiliary channels have ordered keys. Sidechains are separate pins. The
 
 **Open native editor…** uses the live instance in a running rack. A GUI relay passes messages over a local same-user channel and checks the worker PID. The worker matches processor ID and build. Its main loop owns X11, controller callbacks, timers and lifecycle. The render loop uses preallocated audio planes and parameter queues. Output parameters cross through atomic slots. No UI code runs in the coordinator or Shoal GUI. A stalled or faulty plugin can take its rack down, including faults in the native window. Supervision remains per rack. A stopped rack uses a disposable editor copy. LV2 retains its existing helper.
 
+## Yabridge discovery
+
+Shoal scans `~/.vst3/yabridge` through the normal user VST3 root. Keep the Linux
+bundle in a scanned location. The Wine installation needs no extra trusted
+folder. For `Name.vst3`, Shoal accepts a regular `Contents/x86_64-linux/Name.so`
+paired with a single link at `Contents/x86_64-win/Name.vst3`. The link must
+point directly to an absolute, user-owned regular file of the same name under
+`drive_c/Program Files/Common Files/VST3`, including vendor subfolders.
+Publicly writable targets and additional redirects are rejected.
+
+The fingerprint includes the destination path and Windows bytes. Moving the
+prefix or updating the plugin requires a rescan and review of saved instances.
+The helper checks the fingerprint before loading. Normal probe, processing
+and state limits still apply. An isolated Pigments discovery probe reached
+the Windows plugin but reported 4,446 parameters against the 4,096 scan limit.
+
 ## Choices reviewed before implementation
 
 - Inspected [Effekt 0.1.0](https://docs.rs/effekt/0.1.0/effekt/) and matching core, VST3 and CLAP sources. Both adapters allocate in process calls and advertise stereo layouts. The VST3 state path covers the component alone. Those constraints conflict with the callback and controller requirements.

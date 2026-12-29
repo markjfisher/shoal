@@ -104,7 +104,7 @@ fn walk(
             .join(format!("{}.so", p.file_stem().unwrap().to_string_lossy()))
     };
     let path = CString::new(binary.as_os_str().as_encoded_bytes()).unwrap();
-    let mut reason = "No compatible audio effects".to_owned();
+    let mut reason = None;
     let mut found = false;
     for i in 0..128 {
         // SAFETY: result strings remain valid until the next helper call on this thread.
@@ -115,7 +115,7 @@ fn walk(
                 if e.is_empty() {
                     break;
                 }
-                reason = e;
+                reason.get_or_insert(e);
                 continue;
             }
             let owner = HandleOwner(h);
@@ -124,7 +124,7 @@ fn walk(
             v["sha256"] = json!(hash);
             let d: Descriptor = serde_json::from_value(v).map_err(|e| e.to_string())?;
             if let Err(e) = d.validate() {
-                reason = e;
+                reason.get_or_insert(e);
                 continue;
             }
             found = true;
@@ -133,7 +133,11 @@ fn walk(
             }
         }
     }
-    if found { Ok(()) } else { Err(reason) }
+    if found {
+        Ok(())
+    } else {
+        Err(reason.unwrap_or_else(|| "No compatible audio effects".into()))
+    }
 }
 pub fn probe(p: &Path, hash: &str) -> Result<Vec<Descriptor>> {
     let mut v = vec![];

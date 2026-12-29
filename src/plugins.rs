@@ -494,57 +494,10 @@ pub fn can_map(r: &Rack) -> bool {
     r.default_returns().is_some()
 }
 
-// LV2 support is deliberately restricted to self-contained flat bundles.
-// Every regular file participates, including metadata, UI and resources.
 #[cfg(feature = "lv2")]
-pub fn bundle_files(path: &std::path::Path) -> Result<Vec<PathBuf>> {
-    if !path.is_absolute() || path.canonicalize().as_deref().ok() != Some(path) {
-        return Err("Missing or redirected LV2 bundle".into());
-    }
-    let mut files = vec![];
-    let nested = path.extension().is_some_and(|x| x == "vst3");
-    let mut dirs = vec![path.to_owned()];
-    let mut count = 0;
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let f = entry.map_err(|e| e.to_string())?;
-            let kind = f.file_type().map_err(|e| e.to_string())?;
-            count += 1;
-            if count > if nested { 4096 } else { 256 } || f.file_name().to_str().is_none() {
-                return Err("Invalid or oversized bundle".into());
-            }
-            if kind.is_file() {
-                files.push(f.path())
-            } else if nested
-                && kind.is_dir()
-                && f.path().strip_prefix(path).unwrap().components().count() < 12
-            {
-                dirs.push(f.path())
-            } else {
-                return Err("Unsupported bundle layout or symlink".into());
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
+mod bundle;
 #[cfg(feature = "lv2")]
-pub fn bundle_hash(path: &std::path::Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
-    let mut size = 0;
-    for f in bundle_files(path)? {
-        let mut file = std::fs::File::open(&f).map_err(|e| e.to_string())?;
-        size += file.metadata().map_err(|e| e.to_string())?.len();
-        if size > 256 * 1024 * 1024 {
-            return Err("Bundle too large".into());
-        }
-        hash.update(f.strip_prefix(path).unwrap().as_os_str().as_encoded_bytes());
-        hash.update([0]);
-        hash.update(fingerprint(&mut file)?);
-    }
-    Ok(format!("{:x}", hash.finalize()))
-}
+pub use bundle::{bundle_files, bundle_hash};
 
 #[cfg(feature = "private-d5")]
 pub mod diagnostic {

@@ -289,7 +289,7 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
         c.diagnostics.push("Scan limited to 256 libraries".into())
     }
     for path in files.into_iter().take(256) {
-        let Ok(hash) = (if path.is_dir() {
+        let result = if path.is_dir() {
             #[cfg(feature = "lv2")]
             {
                 shoal::plugins::bundle_hash(&path)
@@ -302,9 +302,14 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
             fs::File::open(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|mut f| fingerprint(&mut f))
-        }) else {
-            c.diagnostics.push(format!("Unreadable {}", path.display()));
-            continue;
+        };
+        let hash = match result {
+            Ok(hash) => hash,
+            Err(reason) => {
+                c.diagnostics
+                    .push(format!("Unreadable {} · {reason}", path.display()));
+                continue;
+            }
         };
         // Event support changes the signature and eligibility of modern plugins.
         let cache_key = if matches!(
