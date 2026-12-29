@@ -2,6 +2,10 @@
 
 [Delivered](delivered/README.md) · [Charter](../PROJECT.md#3-product-requirements) · [Public qualification and PipeWire issues](qualification.md)
 
+## Current priority · Native patch synchronisation
+
+[Measurements and proposal](design/native-patch-sync.md) for review after Phase 1 acceptance. Target usable controls within one second while retaining independent fresh-instance verification before committing a patch. The [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) remains separate.
+
 ## Agreed order
 
 | Priority | Work | Charter |

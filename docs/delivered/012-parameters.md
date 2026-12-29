@@ -1,6 +1,6 @@
 # 012 · Everyday controls
 
-29 December 2026 · R04–07, R14 · [Design](../design/parameters.md) · [Owner guide](../productionizing/owner.md#everyday-controls) · Core accepted · corrections awaiting desktop review
+29 December 2026 · R04–07, R14 · [Design](../design/parameters.md) · [Owner guide](../productionizing/owner.md#everyday-controls) · Phase 1 and corrections accepted by owner
 
 **Browse parameters…** opens a movable, resizable window for one processor. Search All, Pinned or Readings. The selected editor stays below the list when filtering or scrolling. Above 32 editable controls, the Inspector and processor cards start with the browser and pin count. Smaller processors retain their existing controls until the first pin.
 

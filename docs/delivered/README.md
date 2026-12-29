@@ -15,6 +15,6 @@
 | [009 · Sessions and live switching](009-sessions.md) | Saved graph previews, identity-preserving rename, Trash and service-owned switching. Desktop review pending. |
 | [010 · MIDI routing and restoration](010-midi.md) | Direct PipeWire MIDI links, saved routes and reconnection. Owner confirmed the LPK25 hardware card. |
 | [011 · Instrument racks and MIDI processing](011-instruments.md) | MIDI inputs, hosted instruments, channel mapping and transposition. Desktop review pending. |
-| [012 · Everyday controls](012-parameters.md) | Searchable plugin parameters, ordered pins, aliases and read-only readings. Desktop review pending. |
+| [012 · Everyday controls](012-parameters.md) | Searchable plugin parameters, ordered pins, aliases and read-only readings. Owner accepted Phase 1 and corrections. |
 
 Append one record per delivery in completion order. Use the next free number and a short name, for example `010-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.
