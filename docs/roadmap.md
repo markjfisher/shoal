@@ -40,7 +40,8 @@ Investigate capacity **before redesigning persistence**. The [measured Pigments 
 
 - [Parameter follow-ups](design/parameters.md) include native editor learning, reusable control layout templates, value feedback and separately reviewed transport and persistence work.
 
-- Extend [instrument racks](delivered/011-instruments.md) with independent event wiring, plugin MIDI output, additional event protocols and transport sync as needed.
+- Extend [instrument racks](delivered/011-instruments.md) with independent event wiring, plugin MIDI output, and additional event protocols.
+- [Musical timing, transport and external synchronisation](design/musical-timing.md). Investigate a shared standalone clock for hosted instruments and effects, optional external sync and a separate NSM client study. Stopping transport must keep live audio and MIDI flowing.
 
 - **Native Arch Linux packaging and eventual AUR distribution.** Maintain a Shoal `PKGBUILD` declaring `ladspa-host`, `lv2-host`, `vst3-host` and `clap-host` in `provides`. Verify that pacman and yay recognise installed Shoal as satisfying these virtual dependencies without pulling in Reaper or Qtractor. Use `surge-xt-clap` as a dependency-resolution example and check instrument compatibility separately.
   - Integrate with the existing systemd user service, XDG paths and stop–upgrade–start workflow. Preserve sessions, settings and login startup preferences across upgrades.
