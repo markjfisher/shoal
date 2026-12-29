@@ -256,18 +256,16 @@ impl Patchbay {
         {
             let mut remember = !self.temporary;
             let button=ui.checkbox(&mut remember,"Remember").on_hover_text(
-                "Remember matching streams, including future default playback. Explicit playback targets require a separate choice. Turn off to connect once."
+                "Restore exact MIDI ports and matching audio streams, including future default playback. Explicit playback targets require a separate choice. Turn off to connect once."
             );
             self.clicked(button, "remember");
             self.temporary = !remember;
             self.replace &= remember;
             ui.selectable_value(&mut self.replace, false, "Add")
-                .on_hover_text("Keep the current destination and add a send");
+                .on_hover_text("Add an audio or MIDI connection and keep existing sends");
             ui.add_enabled_ui(remember, |ui| {
                 ui.selectable_value(&mut self.replace, true, "Replace")
-                    .on_hover_text(
-                        "Make the destination primary for all channels and keep other sends",
-                    );
+                    .on_hover_text("Make this the primary audio destination and keep other sends");
             })
             .response
             .on_disabled_hover_text(REMEMBER);
@@ -290,6 +288,11 @@ impl Patchbay {
             return Err("Activate the session in Racks first".into());
         }
         if self.replace {
+            if patch::midi_output(g, pair.0) {
+                return Err(
+                    "Choose Add for MIDI. Replace changes audio playback destinations.".into(),
+                );
+            }
             if self.temporary {
                 return Err(REMEMBER.into());
             }
@@ -552,7 +555,7 @@ impl Patchbay {
         } else if self.enable_prompt {
             ui.heading("Enable temporary patching?");
             ui.label(format!("PipeWire socket   {}", self.socket));
-            ui.label("Drag between an audio input and output, starting at either end. Release to connect immediately. Select a wire to see disconnection options.");
+            ui.label("Drag between matching audio or MIDI ports, starting at either end. Release to connect immediately. Select a wire to see disconnection options.");
             ui.colored_label(MINT, LIFE);
             ui.label("Returning to read-only keeps existing temporary links until disconnect.");
             if self.clicked(ui.button("Enable for this connection"), "enable") {
@@ -730,7 +733,9 @@ impl Patchbay {
             return;
         };
         ui.heading(format!("Link #{}", key.id));
-        let primary = single && self.destination_controls(ui, g, w.from.0, Some(w.to.0));
+        let primary = single
+            && !patch::midi_output(g, w.from)
+            && self.destination_controls(ui, g, w.from.0, Some(w.to.0));
         if !primary {
             ui.colored_label(MINT, self.ownership(key));
         }

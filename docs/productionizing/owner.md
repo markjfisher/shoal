@@ -104,6 +104,26 @@ shoal status
 
 Resume manual operation with `shoal start`. For startup failures inspect `systemctl --user status shoal.service`, `journalctl --user -u shoal.service -b` and the engine log under `~/.local/state/shoal/logs/service.log`. After correcting the problem, start the unit again. For a planned PipeWire restart, stop Shoal first and start it again afterwards.
 
+## MIDI routing
+
+In the system graph, enable editing and choose **Add**. Drag between the
+square MIDI pins of an output and an input, starting at either end. For
+example, connect a keyboard's capture port on **Midi-Bridge** to a running
+synth application's MIDI input. Route the synth's audio outputs separately
+to hear it. The MIDI wire carries all channels, even with Stereo enabled.
+
+Leave **Remember** on to restore the wire when both ports return. Turn it
+off for a one-time connection. Select a wire and press Delete to review
+removal. Use **Routes** to pause, resume or forget a saved rule.
+
+Shoal matches bridge name and class, port name, direction and protocol.
+A bridge port identifies the exposed endpoint. Two units that take turns
+using the same name can be indistinguishable. For uncertain identities,
+use a one-time link. If several candidates match at once, resolve the
+ambiguity before restoring. UMP ports connect to other UMP ports only.
+Replace applies to audio playback. Shoal blocks same-node links and
+potential MIDI feedback, including returns through the same bridge.
+
 ## Rack connections
 
 Start a cable at either port. Shoal always routes audio from output to input. For example, dragging a mono rack input to **Voice → Out FL** makes the same single connection as dragging from **Out FL** to that input.

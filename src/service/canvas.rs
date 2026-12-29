@@ -74,7 +74,12 @@ fn endpoint(
         None => candidate(g, card)?,
     };
     let stream = matches!(selector, session::Selector::Application { .. });
-    if !stream {
+    let media = p
+        .record
+        .facts
+        .route_media()
+        .ok_or("Unsupported port protocol")?;
+    if !stream || media != "audio" {
         index.unique(&selector)?;
     }
     let node = if let Some(n) = s.nodes.iter().find(|n| n.selector == selector) {
@@ -99,8 +104,12 @@ fn endpoint(
     let endpoint = Endpoint {
         node,
         port: port.clone(),
-        channel: channel.clone(),
-        media: "audio".into(),
+        channel: if media == "audio" {
+            channel.clone()
+        } else {
+            None
+        },
+        media: media.into(),
     };
     let nodes = s
         .nodes
@@ -166,7 +175,11 @@ fn prepare(
         let output = endpoint(&mut next, g, index, leg.pair.0, true, &mut key)?;
         let input = endpoint(&mut next, g, index, leg.pair.1, false, &mut key)?;
         let source = patch::endpoint(g, leg.pair.0, true)?.0;
-        let include_target = session::resolve::declared(g, source)?;
+        let include_target = if output.media == "audio" {
+            session::resolve::declared(g, source)?
+        } else {
+            None
+        };
         if let Some(sel) = &include_target {
             if claim || next.schema < 3 {
                 return Err("Use a reviewed playback connection".into());

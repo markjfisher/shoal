@@ -90,6 +90,10 @@ pub fn rows(s: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<Row> {
     indexed(s, g, owned, &Index::new(g), false)
 }
 pub fn application_selector<'a>(s: &'a Session, r: &Route) -> Option<&'a session::Selector> {
+    // Playback rules can expand across streams. MIDI destinations must be unique.
+    if r.output.media != "audio" {
+        return None;
+    }
     let selector = |key: &str| s.nodes.iter().find(|n| n.key == key).map(|n| &n.selector);
     use session::Selector::Application;
     match (selector(&r.output.node)?, selector(&r.input.node)?) {
@@ -198,7 +202,9 @@ pub fn indexed(
                     row.link = None;
                     row.state = "conflict";
                     row.reason = "Multiple matching links".into();
-                } else if row.links.is_empty() && patch::destination::selected(g, a.0) == Some(b.0)
+                } else if row.links.is_empty()
+                    && r.output.media == "audio"
+                    && patch::destination::selected(g, a.0) == Some(b.0)
                 {
                     row.state = "waiting";
                     row.reason = "Waiting for WirePlumber primary channels".into();

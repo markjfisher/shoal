@@ -220,8 +220,8 @@ impl Layout {
                 .cloned()
                 .map_or_else(|| resolve::candidate(g, c), Ok)
                 .and_then(|s| index.unique(&s).map(|_| s));
-            // A newly available PCI selector must not displace a position
-            // saved by an older build. Keep that hint strictly layout-only.
+            // Preserve earlier positions as layout-only hints. A bridge can
+            // gain or lose its ports without changing layout identity.
             let peripheral = hints.remove(&k).map(PositionKey::Peripheral);
             let s = match (candidate, peripheral) {
                 (
@@ -231,6 +231,11 @@ impl Layout {
                     }),
                     Some(key),
                 ) if saved.contains_key(&key) => key,
+                (Ok(Selector::Virtual { ref class, .. }), Some(key))
+                    if matches!(class.as_str(), "Midi/Bridge" | "Midi/Filter") =>
+                {
+                    key
+                }
                 (Ok(selector), _) => PositionKey::Verified(selector),
                 (Err(_), Some(key)) => key,
                 (Err(e), None) => {

@@ -378,7 +378,8 @@ fn peripheral_layout_survives_reordered_ids_and_never_becomes_a_route() {
     let mut reopened = Layout::new(saved.clone());
     let inv = fixture(2, true);
     let g = graph(&inv);
-    assert_eq!(Index::new(&g).eligible().count(), 0);
+    // The two bridges have routing selectors, independent of their layout hints.
+    assert_eq!(Index::new(&g).eligible().count(), 2);
     for _ in 0..2 {
         let mut fresh = Workspace::default();
         reopened.reconcile(&g, &mut fresh, size);
@@ -531,4 +532,89 @@ fn pci_routes_survive_renumbering_but_require_exact_unique_hardware() {
                 .is_err()
         );
     }
+}
+
+#[cfg(feature = "service")]
+#[test]
+fn midi_bridge_routes_follow_names_not_numbers_and_never_change_protocol() {
+    use crate::patch::{Pair, gesture};
+    use crate::service::canvas;
+    let fixture = |generation, offset: u32, format: &str| {
+        let mut inv = Inventory::new(generation);
+        for (id, name, kind, dir) in [
+            (1, "Midi-Bridge", "Midi/Bridge", Direction::Output),
+            (2, "Receiver", "Stream/Input/Midi", Direction::Input),
+        ] {
+            let mut n = node(name);
+            if let Facts::Node {
+                class,
+                application,
+                stream,
+                ..
+            } = &mut n
+            {
+                *class = Some(kind.into());
+                *application = Some("org.example.receiver".into());
+                *stream = Some("MIDI In".into());
+            }
+            insert(&mut inv, id + offset, n);
+            let mut p = port(id + offset, "MIDI 1", dir);
+            if let Facts::Port {
+                media,
+                format: f,
+                channel,
+                physical,
+                ..
+            } = &mut p
+            {
+                *media = Some(Media::Midi);
+                *f = Some(format.into());
+                *physical = Some(id == 1);
+                *channel = None;
+            }
+            insert(&mut inv, id + offset + 10, p);
+        }
+        let pair = Pair(
+            (inv.token(offset + 1), inv.token(offset + 11)),
+            (inv.token(offset + 2), inv.token(offset + 12)),
+        );
+        (graph(&inv), pair)
+    };
+    let (g, p) = fixture(1, 0, "8 bit raw midi");
+    let plan = gesture(&g, p, true).unwrap().unwrap();
+    assert!(!plan.stereo);
+    assert_eq!(plan.legs.len(), 1);
+    let base = example();
+    let saved = canvas::addition(&base, &g, &plan, false, &Index::new(&g)).unwrap();
+    let saved = Session::decode(&saved.encode().unwrap()).unwrap();
+    assert_eq!(saved.routes[..base.routes.len()], base.routes);
+    let r = saved.routes.last().unwrap();
+    assert_eq!(r.output.media, "midi");
+    let table = saved
+        .nodes
+        .iter()
+        .map(|n| (n.key.as_str(), &n.selector))
+        .collect();
+    let (mut returned, expected) = fixture(2, 80, "8 bit raw midi");
+    let index = Index::new(&returned);
+    assert_eq!(index.endpoint(&table, &r.output, true), Ok(expected.0));
+    assert_eq!(index.endpoint(&table, &r.input, false), Ok(expected.1));
+    let duplicate = returned.cards[0].outputs[0].clone();
+    returned.cards[0].outputs.push(duplicate);
+    assert!(
+        Index::new(&returned)
+            .endpoint(&table, &r.output, true)
+            .unwrap_err()
+            .contains("Ambiguous")
+    );
+    let (mut ump, p) = fixture(3, 10, "32 bit raw UMP");
+    assert!(Index::new(&ump).endpoint(&table, &r.output, true).is_err());
+    let mut invalid = saved.clone();
+    invalid.routes.last_mut().unwrap().input.media = "ump".into();
+    assert!(invalid.validate().is_err());
+    assert!(gesture(&ump, p, true).unwrap().is_some());
+    if let Facts::Port { format, .. } = &mut ump.cards[0].outputs[0].record.facts {
+        *format = Some("8 bit raw midi".into());
+    }
+    assert!(gesture(&ump, p, false).is_err());
 }

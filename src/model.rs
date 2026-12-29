@@ -138,6 +138,29 @@ pub enum Media {
     Control,
 }
 
+impl Facts {
+    /// Stable endpoint protocol. MIDI 1 bytes and Universal MIDI Packets
+    /// share a pin shape but are not interchangeable on restoration.
+    pub fn route_media(&self) -> Option<&'static str> {
+        match self {
+            Self::Port {
+                media: Some(Media::Audio),
+                ..
+            } => Some("audio"),
+            Self::Port {
+                media: Some(Media::Midi),
+                format: Some(f),
+                ..
+            } => match f.split_whitespace().last()? {
+                s if s.eq_ignore_ascii_case("ump") => Some("ump"),
+                s if s.eq_ignore_ascii_case("midi") => Some("midi"),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 impl Media {
     pub fn from_format(format: &str) -> Option<Self> {
         match format.to_ascii_lowercase().split_whitespace().last()? {

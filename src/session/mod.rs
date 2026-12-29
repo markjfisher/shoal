@@ -49,7 +49,14 @@ impl Selector {
                 text(name)?;
                 if !matches!(
                     class.as_str(),
-                    "Audio/Sink" | "Audio/Source" | "Audio/Source/Virtual" | "Audio/Sink/Virtual"
+                    "Audio/Sink"
+                        | "Audio/Source"
+                        | "Audio/Source/Virtual"
+                        | "Audio/Sink/Virtual"
+                        | "Midi/Bridge"
+                        | "Midi/Source"
+                        | "Midi/Sink"
+                        | "Midi/Filter"
                 ) {
                     return Err("Unsupported virtual media class".into());
                 }
@@ -122,7 +129,7 @@ pub struct Node {
     pub selector: Selector,
     pub position: Option<Point>,
 }
-/// Direction is structural (output/input). Only audio routes are supported.
+/// Direction is structural (output/input). Media identifies the wire protocol.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
@@ -293,6 +300,18 @@ impl Session {
             if !keys.insert(&r.key) || !pairs.insert((&r.output, &r.input)) {
                 return Err(format!("Duplicate route or pair {}", r.key));
             }
+            if r.output.media != r.input.media {
+                return Err("Route endpoints must use the same protocol".into());
+            }
+            if r.output.media != "audio"
+                && (!matches!(r.output.media.as_str(), "midi" | "ump")
+                    || r.replace
+                    || r.include_target.is_some()
+                    || r.output.channel.is_some()
+                    || r.input.channel.is_some())
+            {
+                return Err("Invalid MIDI route or unsupported protocol".into());
+            }
             for end in [&r.output, &r.input] {
                 if !nodes.contains(&end.node) {
                     return Err(format!("Unknown node in {}", r.key));
@@ -300,9 +319,6 @@ impl Session {
                 text(&end.port)?;
                 if let Some(c) = &end.channel {
                     text(c)?
-                }
-                if end.media != "audio" {
-                    return Err("Only audio routes are supported".into());
                 }
             }
         }

@@ -118,10 +118,10 @@ pub fn validate(s: &Session) -> Result<()> {
     for r in &s.routes {
         for (out, e) in [(true, &r.output), (false, &r.input)] {
             if let Some(map) = pins.get(&e.node)
-                && map.get(&e.port) != Some(&(out, &e.channel))
+                && (e.media != "audio" || map.get(&e.port) != Some(&(out, &e.channel)))
             {
                 return Err(format!(
-                    "{} · unknown rack port, wrong direction or channel {}",
+                    "{} · unknown rack port, wrong direction or channel/protocol {}",
                     r.key, e.port
                 ));
             }
@@ -155,7 +155,11 @@ pub fn feedback(s: &Session, observed: &[(String, String)]) -> Vec<String> {
 
 pub fn feedback_racks<'a>(s: &'a Session, observed: &[(String, String)]) -> Vec<(Id, &'a str)> {
     let mut edges = HashMap::<&str, Vec<&str>>::new();
-    for r in s.routes.iter().filter(|r| r.paused.is_none()) {
+    for r in s
+        .routes
+        .iter()
+        .filter(|r| r.paused.is_none() && r.output.media == "audio")
+    {
         edges.entry(&r.output.node).or_default().push(&r.input.node);
     }
     for (a, b) in observed {

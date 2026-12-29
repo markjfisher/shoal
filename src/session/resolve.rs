@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     graph::{Card, Graph},
-    model::{Facts, Media, Token},
+    model::{Facts, Token},
     patch::{self, End, Pair},
 };
 
@@ -84,7 +84,23 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
     else {
         unreachable!()
     };
-    let class = class.clone().ok_or("Missing media.class")?;
+    // Classless clients such as pw-mididump can be identified as MIDI
+    // filters only while every observed port provides MIDI evidence.
+    let class = match class {
+        Some(class) => class.clone(),
+        None if !c.inputs.is_empty() || !c.outputs.is_empty() => {
+            if !c
+                .inputs
+                .iter()
+                .chain(&c.outputs)
+                .all(|p| matches!(p.record.facts.route_media(), Some("midi" | "ump")))
+            {
+                return Err("Missing media.class".into());
+            }
+            "Midi/Filter".into()
+        }
+        None => return Err("Missing media.class".into()),
+    };
     let selector = if let Some(d) = device {
         let device = g
             .devices
@@ -98,6 +114,12 @@ pub fn candidate(g: &Graph, c: &Card) -> Result<Selector> {
             device,
             profile: profile.clone().ok_or("Missing device.profile.name")?,
             role: name.clone().ok_or("Missing node.name")?,
+            class,
+        }
+    } else if class == "Midi/Bridge" {
+        // A bridge multiplexes physical ports from several devices.
+        Selector::Virtual {
+            name: name.clone().ok_or("Missing MIDI bridge name")?,
             class,
         }
     } else if class.starts_with("Stream/") {
@@ -243,7 +265,7 @@ impl<'a> Index<'a> {
         let c = self
             .unique(nodes[e.node.as_str()])
             .map_err(|why| format!("{} · {why}", e.node))?;
-        if out && playback_target(c).is_some() {
+        if out && e.media == "audio" && playback_target(c).is_some() {
             return Err("Waiting · playback has an explicit destination".into());
         }
         Self::port(c, e, out)
@@ -262,17 +284,12 @@ impl<'a> Index<'a> {
         let mut matches = vec![];
         let mut reasons = vec![];
         for p in ports {
-            if let Facts::Port {
-                name,
-                channel,
-                media,
-                ..
-            } = &p.record.facts
+            if let Facts::Port { name, channel, .. } = &p.record.facts
                 && name.as_ref() == Some(&e.port)
             {
-                if *media != Some(Media::Audio) {
+                if p.record.facts.route_media() != Some(e.media.as_str()) {
                     reasons.push(format!("media #{}", p.key.id))
-                } else if channel != &e.channel {
+                } else if e.media == "audio" && channel != &e.channel {
                     reasons.push(format!("channel #{}", p.key.id))
                 } else {
                     matches.push(p.key)
@@ -429,6 +446,7 @@ pub fn rack_edges(session: &Session, g: &Graph, index: &Index<'_>) -> Vec<(Strin
     };
     g.wires
         .iter()
+        .filter(|w| !patch::midi_output(g, w.from))
         .map(|w| (key(w.from.0), key(w.to.0)))
         .collect()
 }

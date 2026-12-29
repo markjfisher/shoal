@@ -65,7 +65,11 @@ pub fn describe(g: &Graph, e: End, out: bool) -> String {
         crate::workspace::friendly(g, c),
         e.0.id,
         name.as_deref().unwrap_or("?"),
-        channel.as_deref().unwrap_or("?"),
+        match p.record.facts.route_media() {
+            Some("midi") => "MIDI",
+            Some("ump") => "UMP",
+            _ => channel.as_deref().unwrap_or("?"),
+        },
         e.1.id
     )
 }
@@ -78,7 +82,9 @@ fn channel_name(p: &Item) -> Option<&str> {
 }
 fn stereo_end(g: &Graph, e: End, out: bool, ch: &str) -> Result<End, String> {
     let (c, p) = endpoint(g, e, out)?;
-    if !matches!(channel_name(p), Some("FL" | "FR")) {
+    if p.record.facts.route_media() != Some("audio")
+        || !matches!(channel_name(p), Some("FL" | "FR"))
+    {
         return Err("Stereo requires FL and FR. Patch AUX or mono individually".into());
     }
     let mut ports = if out { &c.outputs } else { &c.inputs }
@@ -104,19 +110,41 @@ fn stereo_pair(g: &Graph, left: Pair, right: Pair) -> Result<(), String> {
     Ok(())
 }
 pub fn feedback(g: &Graph, pairs: &[Pair]) -> bool {
-    // Treat every node as potentially forwarding to all outputs, including monitors.
+    // Treat a node as forwarding within each signal family, including monitors.
     pairs.iter().any(|p| feedback_for(g, pairs, p))
 }
-pub fn feedback_for(g: &Graph, pairs: &[Pair], Pair((src, _), (dst, _)): &Pair) -> bool {
+pub(crate) fn midi_output(g: &Graph, from: End) -> bool {
+    endpoint(g, from, true).is_ok_and(|(_, p)| {
+        matches!(
+            p.record.facts,
+            Facts::Port {
+                media: Some(Media::Midi),
+                ..
+            }
+        )
+    })
+}
+pub fn feedback_for(g: &Graph, pairs: &[Pair], Pair(from, (dst, _)): &Pair) -> bool {
+    let midi = midi_output(g, *from);
     let mut stack = vec![*dst];
     let mut seen = HashSet::new();
     while let Some(n) = stack.pop() {
-        if n == *src {
+        if n == from.0 {
             return true;
         }
         if seen.insert(n) {
-            stack.extend(g.wires.iter().filter(|w| w.from.0 == n).map(|w| w.to.0));
-            stack.extend(pairs.iter().filter(|p| p.0.0 == n).map(|p| p.1.0));
+            stack.extend(
+                g.wires
+                    .iter()
+                    .filter(|w| w.from.0 == n && midi_output(g, w.from) == midi)
+                    .map(|w| w.to.0),
+            );
+            stack.extend(
+                pairs
+                    .iter()
+                    .filter(|p| p.0.0 == n && midi_output(g, p.0) == midi)
+                    .map(|p| p.1.0),
+            );
         }
     }
     false
@@ -151,16 +179,19 @@ pub fn plan(
     }
     let mut legs = vec![];
     for p in pairs {
+        let mut protocol = None;
         for (e, out) in [(p.0, true), (p.1, false)] {
             let (c, port) = endpoint(g, e, out)?;
-            if !matches!(
-                port.record.facts,
-                Facts::Port {
-                    media: Some(Media::Audio),
-                    ..
-                }
-            ) {
-                return Err("Only identified audio ports can be patched".into());
+            let media = port
+                .record
+                .facts
+                .route_media()
+                .ok_or("Choose identified audio or MIDI ports")?;
+            if protocol.replace(media).is_some_and(|prev| prev != media) {
+                return Err("Match audio to audio, MIDI to MIDI or UMP to UMP".into());
+            }
+            if stereo && media != "audio" {
+                return Err("Stereo requires audio ports".into());
             }
             // Link creation uses the factory. Ports expose RX, not a mutable port method.
             if c.node.record.permissions & 0o700 != 0o700

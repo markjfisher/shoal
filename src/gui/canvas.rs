@@ -750,6 +750,9 @@ impl<'a> Scene<'a> {
                 let name = name.as_deref().unwrap_or("Unnamed");
                 let (tag, ink) = match media {
                     Some(Media::Audio) => ("", channel_color(channel.as_deref())),
+                    Some(Media::Midi) if port.record.facts.route_media() == Some("ump") => {
+                        ("UMP ", GOLD)
+                    }
                     Some(Media::Midi) => ("MIDI ", GOLD),
                     Some(Media::Control) => ("CTRL ", LILAC),
                     Some(Media::Video) => ("VIDEO ", BLUE),
@@ -1262,18 +1265,27 @@ mod tests {
         add(&mut inv, 2, node());
         add(&mut inv, 3, port(1, Direction::Output, 0));
         add(&mut inv, 4, port(2, Direction::Input, 0));
-        let mut g = project(&inv);
-        for c in &mut g.cards {
-            c.node.record.permissions = 0o700;
-            for p in c.inputs.iter_mut().chain(&mut c.outputs) {
-                p.record.permissions = 0o500;
-                if let Facts::Port { media, .. } = &mut p.record.facts {
-                    *media = Some(Media::Audio);
+        let clip = Rect::from_min_size(Pos2::ZERO, vec2(1600., 960.));
+        for (scale, kind, reverse) in [
+            (0.83, Media::Audio, false),
+            (0.5, Media::Audio, false),
+            (0.25, Media::Audio, false),
+            (0.5, Media::Midi, true),
+            (0.5, Media::Midi, false),
+        ] {
+            let mut g = project(&inv);
+            for c in &mut g.cards {
+                c.node.record.permissions = 0o700;
+                for p in c.inputs.iter_mut().chain(&mut c.outputs) {
+                    p.record.permissions = 0o500;
+                    if let Facts::Port { media, format, .. } = &mut p.record.facts {
+                        *media = Some(kind);
+                        if kind == Media::Midi {
+                            *format = Some("8 bit raw midi".into());
+                        }
+                    }
                 }
             }
-        }
-        let clip = Rect::from_min_size(Pos2::ZERO, vec2(1600., 960.));
-        for scale in [0.83, 0.5, 0.25] {
             let mut nav = Navigation::default();
             nav.sync(&g, 1, clip, true);
             nav.patch.enabled = true;
@@ -1288,6 +1300,7 @@ mod tests {
             let before = nav.ws.positions.clone();
             let start = nav.origin + vec2(CARD_WIDTH * scale + 8., FIRST_PIN * scale);
             let end = nav.origin + vec2(1200. - 8., 400. + FIRST_PIN * scale);
+            let (start, end) = if reverse { (end, start) } else { (start, end) };
             let button = |pos, pressed| Event::PointerButton {
                 pos,
                 pressed,

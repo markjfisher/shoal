@@ -732,7 +732,7 @@ impl Navigation {
                     ui.label(if s.racks.is_some() {
                         "No saved routes."
                     } else {
-                        "No saved routes. Enable managed edits and drag between audio ports."
+                        "No saved routes. Enable managed edits and drag between matching audio or MIDI ports."
                     });
                 }
                 let mut section = None;
@@ -761,12 +761,13 @@ impl Navigation {
                         .strong()
                         .size(17.),
                     );
-                    if let Some(selector) = [
-                        nodes[first.output.node.as_str()],
-                        nodes[first.input.node.as_str()],
-                    ]
-                    .into_iter()
-                    .find(|n| matches!(n, crate::session::Selector::Application { .. }))
+                    if first.output.media == "audio"
+                        && let Some(selector) = [
+                            nodes[first.output.node.as_str()],
+                            nodes[first.input.node.as_str()],
+                        ]
+                        .into_iter()
+                        .find(|n| matches!(n, crate::session::Selector::Application { .. }))
                     {
                         let streams = index.streams(selector);
                         let eligible = |c: &crate::graph::Card| {
@@ -827,6 +828,15 @@ impl Navigation {
                     for &i in ids {
                         let r = &s.doc.routes[i];
                         let row = &s.data["routes"][i];
+                        match r.output.media.as_str() {
+                            "midi" => {
+                                ui.label("MIDI");
+                            }
+                            "ump" => {
+                                ui.label("MIDI · UMP");
+                            }
+                            _ => (),
+                        }
                         let pending = &s.data["pending"];
                         if pending["keys"]
                             .as_array()
@@ -986,7 +996,7 @@ fn route_groups(s: &State) -> Vec<(u8, Vec<usize>)> {
             _ => 0,
         };
         let (priority, rows) = groups
-            .entry((&r.output.node, &r.input.node))
+            .entry((&r.output.node, &r.input.node, &r.output.media))
             .or_insert((rank, Vec::new()));
         *priority = rank.min(*priority);
         rows.push(i);

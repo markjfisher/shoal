@@ -6,7 +6,7 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | MIDI routing and restoration, followed by instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
+| Next | Instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
 | 2 | Plugin test laboratory for isolated audition and measurement outside the live studio. Proposed first use case is [individual plugin latency measurement](#individual-plugin-latency-measurement). | R05, R10, R12 |
 | 3 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
 | 4 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |

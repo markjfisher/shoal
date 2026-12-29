@@ -465,3 +465,27 @@ fn desktop_metadata_precedence_and_retirement() {
     inv.remove(src.id);
     assert!(inv.policy.targets.is_empty() && inv.policy.streams.is_empty());
 }
+
+#[test]
+fn midi_feedback_is_independent_of_audio_returns() {
+    let inv = fixture();
+    let mut g = graph(&inv);
+    let send = pair(&inv);
+    let back = Pair((inv.token(2), inv.token(20)), (inv.token(1), inv.token(12)));
+    let midi = |g: &mut Graph, index: usize| {
+        let [a, b] = g.cards.as_mut_slice() else {
+            unreachable!()
+        };
+        let (src, dst) = if index == 0 { (a, b) } else { (b, a) };
+        for p in src.outputs.iter_mut().chain(&mut dst.inputs) {
+            if let Facts::Port { media, format, .. } = &mut p.record.facts {
+                *media = Some(Media::Midi);
+                *format = Some("8 bit raw midi".into());
+            }
+        }
+    };
+    midi(&mut g, 0);
+    assert!(!feedback(&g, &[send, back]));
+    midi(&mut g, 1);
+    assert!(feedback(&g, &[send, back]));
+}

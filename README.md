@@ -1,6 +1,6 @@
 # Shoal
 
-A PipeWire-native modular audio patchbay, plugin host and effects rack manager for Linux.
+A PipeWire-native modular audio and [MIDI patchbay](docs/productionizing/owner.md#midi-routing), plugin host and effects rack manager for Linux.
 
 [Owner guide and upgrades](docs/productionizing/owner.md) · [Login startup](docs/productionizing/owner.md#automatic-startup-at-login) · [Roadmap and ideas](docs/roadmap.md) · [Delivered](docs/delivered/README.md) · [Documentation index](docs/README.md)
 
