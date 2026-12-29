@@ -292,7 +292,7 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
         let result = if path.is_dir() {
             #[cfg(feature = "lv2")]
             {
-                shoal::plugins::bundle_hash(&path)
+                shoal::plugins::bundle_fingerprint(&path)
             }
             #[cfg(not(feature = "lv2"))]
             {
@@ -302,8 +302,9 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
             fs::File::open(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|mut f| fingerprint(&mut f))
+                .map(|hash| (hash, false))
         };
-        let hash = match result {
+        let (hash, bridged) = match result {
             Ok(hash) => hash,
             Err(reason) => {
                 c.diagnostics
@@ -320,9 +321,9 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
         } else {
             hash.clone()
         };
-        let result = cache
-            .entry(cache_key.clone())
-            .or_insert_with(|| probe(&path, &hash));
+        let result = cached_probe(&mut cache, cache_key.clone(), bridged, |seconds| {
+            probe(&path, &hash, seconds)
+        });
         used += serde_json::to_vec(&result).unwrap().len()
             + path.as_os_str().len() * result.as_ref().map_or(1, Vec::len);
         if used > 1024 * 1024 {
@@ -354,7 +355,50 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
     }
     (c, kept)
 }
-fn probe(path: &Path, hash: &str) -> Result<Vec<Descriptor>> {
+fn cached_probe(
+    cache: &mut Cache,
+    key: String,
+    bridged: bool,
+    run: impl FnOnce(u64) -> Result<Vec<Descriptor>>,
+) -> &mut Result<Vec<Descriptor>> {
+    // Wine startup can consume most of the old deadline. Migrate only this
+    // refusal, keeping crashes and subsequent timeouts quarantined.
+    if bridged && matches!(cache.get(&key), Some(Err(reason)) if reason == "Probe timeout · 5 s") {
+        cache.remove(&key);
+    }
+    cache
+        .entry(key)
+        .or_insert_with(|| run(if bridged { 15 } else { 5 }))
+}
+
+#[test]
+fn retry_only_legacy_bridge_timeout() {
+    let mut cache = Cache::new();
+    for (bridged, reason, retry) in [
+        (false, "Probe timeout · 5 s", false),
+        (true, "Probe timeout · 5 s", true),
+        (true, "Probe timeout · 15 s", false),
+        (true, "Probe failed", false),
+    ] {
+        cache.insert("key".into(), Err(reason.into()));
+        let result = cached_probe(&mut cache, "key".into(), bridged, |seconds| {
+            assert_eq!(seconds, 15);
+            Ok(vec![])
+        });
+        assert_eq!(result.is_ok(), retry);
+        cached_probe(&mut cache, "key".into(), bridged, |_| panic!("cached"))
+            .as_ref()
+            .ok();
+    }
+    cached_probe(&mut cache, "native".into(), false, |seconds| {
+        assert_eq!(seconds, 5);
+        Ok(vec![])
+    })
+    .as_ref()
+    .unwrap();
+}
+
+fn probe(path: &Path, hash: &str, seconds: u64) -> Result<Vec<Descriptor>> {
     let mut child = helper()?
         .arg("probe")
         .arg(path)
@@ -364,7 +408,7 @@ fn probe(path: &Path, hash: &str) -> Result<Vec<Descriptor>> {
         .map_err(|e| e.to_string())?;
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let read = thread::spawn(move || ipc::read(&mut reader));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         if let Ok(Some(status)) = child.try_wait()
             && read.is_finished()
@@ -395,7 +439,7 @@ fn probe(path: &Path, hash: &str) -> Result<Vec<Descriptor>> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Probe timeout · 5 s".into());
+            return Err(format!("Probe timeout · {seconds} s"));
         }
         thread::sleep(Duration::from_millis(10))
     }

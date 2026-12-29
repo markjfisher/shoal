@@ -24,7 +24,13 @@ Publicly writable targets and additional redirects are rejected.
 
 The fingerprint includes the destination path and Windows bytes. Moving the
 prefix or updating the plugin requires a rescan and review of saved instances.
-The helper checks the fingerprint before loading. VST3 discovery accepts up
+The helper checks the fingerprint before loading. Validated yabridge bundles
+get 15 seconds for discovery to allow Wine to start. Other probes keep the
+five-second limit. Shoal automatically retries an old five-second yabridge
+timeout once. For subsequent failures use **+ Plugin → Retry quarantined**.
+A normal rescan reuses cached results for unchanged files.
+
+VST3 discovery accepts up
 to 8,192 reported parameters and hosts up to 4,096 after filtering mapped
 MIDI controls. CLAP limits on parameter counts stay unchanged. Large VST3
 banks have searchable pages of 32 controls in the inspector and expanded

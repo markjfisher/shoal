@@ -130,7 +130,13 @@ pub fn bundle_files(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub fn bundle_hash(path: &Path) -> Result<String> {
+    bundle_fingerprint(path).map(|(hash, _)| hash)
+}
+
+/// Return the digest and whether validation found a yabridge Windows module.
+pub fn bundle_fingerprint(path: &Path) -> Result<(String, bool)> {
     use sha2::{Digest, Sha256};
+    let mut bridged = false;
     let mut hash = Sha256::new();
     let mut size = 0;
     for Entry { path: f, target } in entries(path)? {
@@ -147,13 +153,14 @@ pub fn bundle_hash(path: &Path) -> Result<String> {
         hash.update([0]);
         if let Some(target) = target {
             // Distinguish redirects even between byte-identical installations.
+            bridged = true;
             hash.update(b"yabridge-v1\0");
             hash.update(target.as_os_str().as_encoded_bytes());
             hash.update([0]);
         }
         hash.update(fingerprint(&mut file)?);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok((format!("{:x}", hash.finalize()), bridged))
 }
 
 #[cfg(test)]
@@ -209,6 +216,7 @@ mod tests {
     fn yabridge_tracks_loader_link_and_windows_bytes() {
         let f = Fixture::new();
         let hash = bundle_hash(&f.bundle).unwrap();
+        assert_eq!(bundle_fingerprint(&f.bundle).unwrap(), (hash.clone(), true));
         assert_eq!(
             bundle_files(&f.bundle).unwrap(),
             [f.loader.clone(), f.link.clone(), f.target.clone()]

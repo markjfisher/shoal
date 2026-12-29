@@ -513,7 +513,7 @@ pub fn can_map(r: &Rack) -> bool {
 #[cfg(feature = "lv2")]
 mod bundle;
 #[cfg(feature = "lv2")]
-pub use bundle::{bundle_files, bundle_hash};
+pub use bundle::{bundle_files, bundle_fingerprint, bundle_hash};
 
 #[cfg(feature = "private-d5")]
 pub mod diagnostic {
