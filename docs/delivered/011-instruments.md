@@ -43,6 +43,12 @@ fresh instance and inserted the instrument into a connected rack. The worker
 stayed bound, produced stereo audio for a MIDI note and returned to silence
 after release. This test did not exercise the Pigments native editor.
 
+In a separate desktop test, the owner played Arturia Pigments VST3 through
+yabridge in the Keys rack using an AKAI LPK25. The native editor displayed
+the Synth view and accepted effect and parameter changes. Closing the editor
+left the sound unchanged. Reopening it showed the edited values, and the
+settings and sound survived a Shoal service restart.
+
 The egui template test draws the forms and round-trips their rack definitions.
 On a private PipeWire server, `python -Bu tests/owner/instrument.py` exercises
 the GUI's service edit protocol with the installed Surge XT VST3, captures
@@ -53,6 +59,5 @@ received the live Surge editor's ready message while the worker stayed bound.
 
 `python -Bu tests/owner/midi_processor.py` records the transformed events
 and checks channel selection, remapping and note transposition. PipeWire
-logged negotiation warnings in the private fixtures. No physical audio
-outputs were used. CLAP instrument playback and the owner's LPK25 desktop
-workflow remain unverified.
+logged negotiation warnings in the private fixtures. The private tests used no physical audio outputs.
+CLAP instrument playback remains unverified.
