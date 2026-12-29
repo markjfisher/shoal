@@ -16,7 +16,38 @@ struct ClapHost : Host {
   unique_ptr<atomic<double>[]> edits;
   vector<clap_audio_buffer_t> audio[2];
   vector<clap_event_param_value_t> events;
-  uint32 count = 0;
+  bool rawMidi = false;
+  uint32 count = 0, notesCount = 0;
+  clap_event_midi_t raw[MIDI_LIMIT]{};
+  clap_event_note_t notes[MIDI_LIMIT]{};
+  void receive() {
+    for (unsigned i = 0; i < messageCount; i++) {
+      const auto m = midiPackets[i];
+      if (rawMidi) {
+        auto &e = raw[notesCount++];
+        e = {{sizeof(e), m.frame, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI,
+              CLAP_EVENT_IS_LIVE},
+             0,
+             {m.status, m.key, m.value}};
+      } else {
+        int op = m.status >> 4;
+        bool panic = op == 11 && (m.key == 123 || m.key == 120);
+        if (op != 8 && op != 9 && !panic)
+          continue;
+        auto &e = notes[notesCount++];
+        uint16_t type = panic                ? CLAP_EVENT_NOTE_CHOKE
+                        : op == 9 && m.value ? CLAP_EVENT_NOTE_ON
+                                             : CLAP_EVENT_NOTE_OFF;
+        e = {{sizeof(e), m.frame, CLAP_CORE_EVENT_SPACE_ID, type,
+              CLAP_EVENT_IS_LIVE},
+             -1,
+             0,
+             int16_t(m.status & 15),
+             int16_t(panic ? -1 : m.key),
+             m.value / 127.};
+      }
+    }
+  }
   static ClapHost &owner(const clap_host_t *h) {
     return *static_cast<ClapHost *>(h->host_data);
   }
@@ -80,13 +111,22 @@ struct ClapHost : Host {
                    [](auto h) { owner(h).restart = true; },
                    [](auto) {},
                    [](auto h) { owner(h).callback = true; }};
-  clap_input_events_t input{
-      this, [](auto l) { return static_cast<ClapHost *>(l->ctx)->count; },
-      [](const clap_input_events_t *l,
-         uint32 i) -> const clap_event_header_t * {
-        auto s = static_cast<ClapHost *>(l->ctx);
-        return i < s->count ? &s->events[i].header : nullptr;
-      }};
+  clap_input_events_t input{this,
+                            [](auto l) {
+                              auto s = static_cast<ClapHost *>(l->ctx);
+                              return s->count + s->notesCount;
+                            },
+                            [](const clap_input_events_t *l,
+                               uint32 i) -> const clap_event_header_t * {
+                              auto s = static_cast<ClapHost *>(l->ctx);
+                              if (i < s->count)
+                                return &s->events[i].header;
+                              i -= s->count;
+                              if (i >= s->notesCount)
+                                return nullptr;
+                              return s->rawMidi ? &s->raw[i].header
+                                                : &s->notes[i].header;
+                            }};
   clap_output_events_t output{this, [](auto l, const clap_event_header_t *e) {
                                 auto &s = *static_cast<ClapHost *>(l->ctx);
                                 if (e->space_id ||
@@ -121,10 +161,7 @@ struct ClapHost : Host {
   void init(const clap_plugin_descriptor_t *d) {
     check(d && d->id && d->name && clap_version_is_compatible(d->clap_version),
           "Invalid CLAP descriptor");
-    if (d->features)
-      for (auto f = d->features; *f; f++)
-        check(strcmp(*f, CLAP_PLUGIN_FEATURE_INSTRUMENT),
-              "Instrument requires event hosting");
+
     label = d->id;
     name = d->name;
     if (d->vendor)
@@ -134,9 +171,18 @@ struct ClapHost : Host {
     auto ports = (const clap_plugin_audio_ports_t *)p->get_extension(
         p, CLAP_EXT_AUDIO_PORTS);
     check(ports, "No CLAP audio buses");
+    auto notes = (const clap_plugin_note_ports_t *)p->get_extension(
+        p, CLAP_EXT_NOTE_PORTS);
+    if (notes && notes->count(p, true)) {
+      clap_note_port_info_t info{};
+      check(notes->get(p, 0, true, &info), "Cannot inspect CLAP note port");
+      midi = info.supported_dialects &
+             (CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP);
+      rawMidi = info.supported_dialects & CLAP_NOTE_DIALECT_MIDI;
+    }
     for (int i = 0; i < 2; i++) {
       auto n = ports->count(p, !i);
-      check(n && n <= 16, "Requires CLAP audio effect buses");
+      check((n || (!i && midi)) && n <= 16, "Requires CLAP audio effect buses");
       for (uint32 j = 0; j < n; j++) {
         clap_audio_port_info_t b{};
         check(ports->get(p, j, !i, &b), "Invalid CLAP bus");
@@ -216,19 +262,23 @@ struct ClapHost : Host {
     active = false;
     p->deactivate(p);
     // Retain planes and queues. Refuse a changed layout before resuming.
-    auto ports = (const clap_plugin_audio_ports_t *)p->get_extension(p, CLAP_EXT_AUDIO_PORTS);
+    auto ports = (const clap_plugin_audio_ports_t *)p->get_extension(
+        p, CLAP_EXT_AUDIO_PORTS);
     check(ports, "CLAP ports missing");
     for (int side = 0; side < 2; side++) {
-      check(ports->count(p, !side) == buses[side].size(), "CLAP bus count changed");
+      check(ports->count(p, !side) == buses[side].size(),
+            "CLAP bus count changed");
       for (uint32 i = 0; i < buses[side].size(); i++) {
         clap_audio_port_info_t info{};
         check(ports->get(p, i, !side, &info) && info.id == buses[side][i].id &&
-              int(info.channel_count) == buses[side][i].channels, "CLAP bus changed");
+                  int(info.channel_count) == buses[side][i].channels,
+              "CLAP bus changed");
       }
     }
     check(p->activate(p, rateHz, 1, capacity), "CLAP reactivation failed");
     active = true;
-    if (auto l = (const clap_plugin_latency_t *)p->get_extension(p, CLAP_EXT_LATENCY))
+    if (auto l = (const clap_plugin_latency_t *)p->get_extension(
+            p, CLAP_EXT_LATENCY))
       latency = l->get(p);
   }
   void event(int i, double x) {
@@ -257,6 +307,9 @@ struct ClapHost : Host {
         event(i, pending[i]);
         appliedInputs[i] = previous[i] = pending[i];
       }
+    notesCount = 0;
+    if (midi)
+      receive();
     clap_process_t block{-1,
                          uint32(n),
                          nullptr,
@@ -269,6 +322,7 @@ struct ClapHost : Host {
     for (auto &b : audio[1])
       b.constant_mask = 0;
     auto status = p->process(p, &block);
+    notesCount = 0;
     for (auto &b : audio[1])
       for (uint32 i = 0; i < b.channel_count; i++)
         if (b.constant_mask & (uint64_t(1) << i))

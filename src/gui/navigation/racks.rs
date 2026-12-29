@@ -18,8 +18,8 @@ fn status(w: &Worker) -> (&'static str, Color32) {
 fn shape(d: &Definition) -> String {
     format!(
         "{} in   /   {} out",
-        d.plan.inputs.len(),
-        d.plan.outputs.len()
+        d.plan.external(false).count(),
+        d.plan.external(true).count()
     )
 }
 fn heading(ui: &mut Ui, text: &str) {
@@ -332,7 +332,7 @@ impl Navigation {
                 .enumerate()
                 .map(|(i, (out, p))| (out, p, live.map(|b| b.ports[i].1)))
         };
-        let n = d.plan.inputs.len() + d.plan.outputs.len();
+        let n = d.plan.external(false).count() + d.plan.external(true).count();
         heading(
             ui,
             &format!(

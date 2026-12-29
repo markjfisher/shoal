@@ -14,7 +14,7 @@ from lab import Lab, REMOTE
 
 
 class Repatch(Fixture):
-    def __init__(self, stack, setup=None, *, runtime_info=False):
+    def __init__(self, stack, setup=None, *, runtime_info=False, vst3=None):
         self.__dict__.update(vars(Lab(stack)))
         self.socket = self.root / REMOTE
         self.session = self.root / "studio.json"
@@ -33,6 +33,11 @@ class Repatch(Fixture):
         )
         if runtime_info:
             self.env["SHOAL_RUNTIME_INFO"] = self.root / "runtime.json"
+        if vst3:
+            profile = self.root / "profile/shoal"
+            profile.mkdir(parents=True, exist_ok=True)
+            (profile / "vst3-folders.json").write_text(json.dumps([str(vst3)]))
+            self.env["HOME"] = self.root
         doc = json.loads(Path("tests/m4/empty.json").read_text())
         rack = deepcopy(studio["racks"][0])
         rack["plan"]["outputs"][0]["mute"] = False

@@ -228,7 +228,21 @@ impl Editor {
         };
         let ni = t.plugin.audio(true).count();
         let no = t.plugin.audio(false).count();
-        ui.label(format!("{ni} inputs   /   {no} outputs"));
+        let connect = t.plugin.midi()
+            && id == r.id
+            && r.midi.as_ref().is_some_and(|m| m.instrument)
+            && g.nodes.is_empty()
+            && g.timing.is_empty()
+            && g.cables.is_empty()
+            && no >= 1;
+        if t.plugin.midi() {
+            if r.midi.is_none() {
+                ui.colored_label(GOLD, "Enable MIDI input in Name and ports or create an Instrument rack to play from a keyboard.");
+            } else {
+                ui.colored_label(MINT, "Receives the rack’s MIDI input automatically.");
+            }
+        }
+        ui.label(format!("{ni} audio inputs   /   {no} audio outputs"));
         for b in t.plugin.audio(true) {
             ui.label(format!("In   {}", b.name));
         }
@@ -255,7 +269,13 @@ impl Editor {
                 return false;
             }
         } else {
-            ui.label("Place unconnected · patch named pins in Graph.");
+            ui.label(if connect && no == 1 {
+                "Feed both mixer returns from the mono output."
+            } else if connect {
+                "Connect the first stereo output pair to the mixer returns."
+            } else {
+                "Patch audio pins in Graph."
+            });
         }
         if !self.error.is_empty() {
             ui.colored_label(GOLD, &self.error);
@@ -274,6 +294,14 @@ impl Editor {
             if let Err(e) = g.insert(node, self.insert) {
                 self.error = e;
                 return false;
+            }
+            if connect {
+                for i in 0..2 {
+                    g.cables.push(shoal::network::Cable::unity(
+                        Pin(t.id, i.min(no - 1)),
+                        Pin(id, i),
+                    ));
+                }
             }
             self.views.entry(id).or_default().select(t.id);
             next.processors.push(t);

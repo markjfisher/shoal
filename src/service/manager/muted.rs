@@ -533,16 +533,19 @@ impl Worker {
                 cmd.env(var, "1");
             }
         }
-        for (dir, p) in d
-            .plan
-            .inputs
-            .iter()
-            .map(|i| ("in", &i.port))
-            .chain(d.plan.outputs.iter().map(|o| ("out", &o.port)))
-        {
-            cmd.arg(dir)
-                .arg(p.machine_name())
-                .arg(p.channel.as_deref().unwrap_or(""));
+        for (out, p) in session::racks::ports(&d.plan) {
+            let name = p.machine_name();
+            if let Some(m) = &d.plan.midi
+                && d.plan.is_midi(p)
+            {
+                cmd.arg(if out { "midi-out" } else { "midi-in" })
+                    .arg(name)
+                    .arg(format!("{},{},{}", m.listen, m.send, m.transpose));
+            } else {
+                cmd.arg(if out { "out" } else { "in" })
+                    .arg(name)
+                    .arg(p.channel.as_deref().unwrap_or(""));
+            }
         }
         let now = Instant::now();
         Ok(Self {
@@ -842,12 +845,12 @@ fn inspect(
         (
             Direction::Input,
             &c.inputs,
-            d.plan.inputs.iter().map(|i| &i.port).collect::<Vec<_>>(),
+            d.plan.external(false).collect::<Vec<_>>(),
         ),
         (
             Direction::Output,
             &c.outputs,
-            d.plan.outputs.iter().map(|o| &o.port).collect::<Vec<_>>(),
+            d.plan.external(true).collect::<Vec<_>>(),
         ),
     ] {
         if items.len() != ports.len() {
@@ -865,18 +868,22 @@ fn inspect(
             let Facts::Port {
                 node: Some(n),
                 direction,
-                media: Some(Media::Audio),
+                media: Some(media),
                 format: Some(f),
                 channel,
                 name: Some(key),
                 ..
             } = &pin.record.facts
             else {
-                return Err("Incomplete audio port".into());
+                return Err("Incomplete rack port".into());
             };
             if *n != node
                 || *direction != dir
-                || f != "32 bit float mono audio"
+                || if d.plan.is_midi(p) {
+                    *media != Media::Midi || f != "8 bit raw midi"
+                } else {
+                    *media != Media::Audio || f != "32 bit float mono audio"
+                }
                 || channel != &p.channel
                 || key != &p.machine_name()
             {

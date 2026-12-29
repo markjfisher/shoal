@@ -735,6 +735,7 @@ fn idle_rack_applies_latest_edit_on_first_callback() {
         channel: None,
     };
     let plan = Rack {
+        midi: None,
         id: Id(1),
         inputs: vec![Inlet {
             port: port(2),

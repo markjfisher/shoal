@@ -14,6 +14,19 @@
     PROVIDE(T) PROVIDE(FUnknown) *out = nullptr;                               \
     return kNoInterface;                                                       \
   }
+struct Notes : IEventList {
+  BASIC(IEventList)
+  Event events[MIDI_LIMIT]{};
+  int count = 0;
+  int32 getEventCount() override { return count; }
+  tresult getEvent(int32 index, Event &out) override {
+    if (index < 0 || index >= count)
+      return kInvalidArgument;
+    out = events[index];
+    return kResultOk;
+  }
+  tresult addEvent(Event &) override { return kNotImplemented; }
+};
 struct Stream : IBStream, Blob {
   BASIC(IBStream)
   tresult read(void *p, int n, int *r) override {
@@ -44,7 +57,18 @@ struct Stream : IBStream, Blob {
     return kResultOk;
   }
 };
+// Repeated MIDI changes for one parameter need distinct sample offsets.
+// Share a bounded pool across all input queues, reset once per block.
+struct ExtraPoints {
+  struct Item {
+    int offset, next;
+    double value;
+  } items[MIDI_LIMIT];
+  unsigned used = 0;
+};
 struct Point : IParamValueQueue {
+  ExtraPoints *pool = nullptr;
+  int first = -1, last = -1;
   BASIC(IParamValueQueue)
   ParamID id = 0;
   double value = 0;
@@ -52,17 +76,37 @@ struct Point : IParamValueQueue {
   ParamID getParameterId() override { return id; }
   int getPointCount() override { return count; }
   tresult getPoint(int i, int &o, double &v) override {
-    if (i || !count)
+    if (i < 0 || i >= count)
       return kResultFalse;
-    o = offset;
-    v = value;
+    if (i == count - 1) {
+      o = offset;
+      v = value;
+    } else {
+      int at = first;
+      while (i--)
+        at = pool->items[at].next;
+      o = pool->items[at].offset;
+      v = pool->items[at].value;
+    }
     return kResultOk;
   }
   tresult addPoint(int o, double v, int &i) override {
+    if (pool && count && o > offset) {
+      if (pool->used == MIDI_LIMIT)
+        return kResultFalse;
+      int at = pool->used++;
+      pool->items[at] = {offset, -1, value};
+      if (count == 1)
+        first = at;
+      else
+        pool->items[last].next = at;
+      last = at;
+      count++;
+    } else if (!count)
+      count = 1;
     offset = o;
     value = v;
-    count = 1;
-    i = 0;
+    i = count - 1;
     return kResultOk;
   }
 };
@@ -158,6 +202,43 @@ struct VstHost : Host,
   bool separate = false, processing = false;
   vector<AudioBusBuffers> audio[2];
   Changes in, outgoing;
+  ExtraPoints extra;
+  Notes notes;
+  ParamID controllers[16][130]{};
+  void receive() {
+    notes.count = 0;
+    for (unsigned i = 0; i < messageCount; ++i) {
+      auto m = midiPackets[i];
+      int16 ch = m.status & 15;
+      int type = m.status >> 4;
+      float v = m.value / 127.f;
+      if (type >= 11) {
+        int cc = type == 11 ? m.key : type == 13 ? 128 : type == 14 ? 129 : -1;
+        if (cc < 0 || controllers[ch][cc] == kNoParamId)
+          continue;
+        double value = type == 14   ? ((m.value << 7) + m.key) / 16383.
+                       : type == 13 ? m.key / 127.
+                                    : v;
+        int index;
+        if (auto q = in.addParameterData(controllers[ch][cc], index))
+          q->addPoint(m.frame, value, index);
+        continue;
+      }
+      auto &e = notes.events[notes.count++];
+      e.sampleOffset = m.frame;
+      e.flags = Event::kIsLive;
+      if (type == 9 && m.value) {
+        e.type = Event::kNoteOnEvent;
+        e.noteOn = {ch, m.key, 0, v, 0, -1};
+      } else if (type == 10) {
+        e.type = Event::kPolyPressureEvent;
+        e.polyPressure = {ch, m.key, v, -1};
+      } else {
+        e.type = Event::kNoteOffEvent;
+        e.noteOff = {ch, m.key, v, -1, 0};
+      }
+    }
+  }
   unique_ptr<atomic<double>[]> applied;
   void sync() {
     if (!applied)
@@ -364,15 +445,13 @@ struct VstHost : Host,
       v->release();
     }
     vector<SpeakerArrangement> arr[2];
-    for (int j = 0; j < c->getBusCount(kEvent, kInput); j++) {
-      BusInfo event{};
-      check(c->getBusInfo(kEvent, kInput, j, event) == kResultOk &&
-                !(event.flags & BusInfo::kDefaultActive),
-            "Requires event input");
-    }
+    midi = c->getBusCount(kEvent, kInput) > 0;
+    if (midi)
+      check(c->activateBus(kEvent, kInput, 0, true) == kResultOk,
+            "Cannot enable MIDI bus");
     for (int i = 0; i < 2; i++) {
       int n = c->getBusCount(kAudio, i);
-      check(n > 0 && n <= 16, "Requires audio effect buses");
+      check((n > 0 || (!i && midi)) && n <= 16, "Requires audio effect buses");
       for (int j = 0; j < n; j++) {
         BusInfo bi{};
         SpeakerArrangement layout{};
@@ -392,15 +471,35 @@ struct VstHost : Host,
         check(c->activateBus(kAudio, i, j, true) == kResultOk,
               "Bus activation refused");
     int n = ctl->getParameterCount();
-    check(n >= 0 && n <= 1024, "Unsupported parameter count");
+    vector<ParamID> mapped;
+    IMidiMapping *mapping = nullptr;
+    if (midi)
+      ctl->queryInterface(IMidiMapping_iid, (void **)&mapping);
+    for (int ch = 0; ch < 16; ++ch)
+      for (int cc = 0; cc < 130; ++cc) {
+        auto &id = controllers[ch][cc];
+        if (mapping &&
+            mapping->getMidiControllerAssignment(0, ch, cc, id) == kResultOk)
+          mapped.push_back(id);
+        else
+          id = kNoParamId;
+      }
+    if (mapping)
+      mapping->release();
+    check(n >= 0 && n <= 4096, "Unsupported parameter count");
     for (int i = 0; i < n; i++) {
       ParameterInfo p{};
       check(ctl->getParameterInfo(i, p) == kResultOk, "Invalid VST3 parameter");
+      // Some hosts expose a virtual parameter for every channel/controller.
+      if (!(p.flags & ParameterInfo::kCanAutomate) &&
+          find(mapped.begin(), mapped.end(), p.id) != mapped.end())
+        continue;
       displayUnits.push_back(text(p.units));
       params.push_back(
           {p.id, text(p.title), p.stepCount == 1 ? "" : "normalised", 0, 1,
-           p.defaultNormalizedValue, bool(p.flags & ParameterInfo::kIsReadOnly),
-           p.stepCount == 1, nullptr, p.stepCount});
+           midi ? ctl->getParamNormalized(p.id) : p.defaultNormalizedValue,
+           bool(p.flags & ParameterInfo::kIsReadOnly), p.stepCount == 1,
+           nullptr, p.stepCount});
     }
     latency = dsp->getLatencySamples();
   }
@@ -444,7 +543,10 @@ struct VstHost : Host,
     applied = make_unique<atomic<double>[]>(params.size());
     for (size_t i = 0; i < params.size(); i++)
       applied[i] = NAN;
-    in.points.resize(params.size());
+    in.points.resize(params.size() + (midi ? MIDI_LIMIT : 0));
+    if (midi)
+      for (auto &point : in.points)
+        point.pool = &extra;
     outgoing.points.resize(params.size());
     check(c->setActive(true) == kResultOk, "Cannot activate VST3");
     active = true;
@@ -481,6 +583,7 @@ struct VstHost : Host,
       b.silenceFlags = 0;
     p.inputParameterChanges = &in;
     p.outputParameterChanges = &outgoing;
+    extra.used = 0;
     in.count = outgoing.count = 0;
     for (size_t i = 0; i < params.size(); i++)
       if (!params[i].ro && previous[i] != pending[i]) {
@@ -491,6 +594,10 @@ struct VstHost : Host,
         q->addPoint(0, pending[i], index);
         appliedInputs[i] = applied[i] = previous[i] = pending[i];
       }
+    if (midi) {
+      receive();
+      p.inputEvents = &notes;
+    }
     if (dsp->process(p) != kResultOk)
       return false;
     for (int j = 0; j < outgoing.count; j++) {

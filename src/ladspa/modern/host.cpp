@@ -24,6 +24,7 @@
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <pluginterfaces/vst/ivstevents.h>
 #include <pluginterfaces/vst/ivsthostapplication.h>
 #include <pluginterfaces/vst/ivstmessage.h>
 #include <pluginterfaces/vst/ivstparameterchanges.h>
@@ -183,7 +184,7 @@ struct Host {
   virtual double parseValue(size_t index, const char *text) = 0;
   virtual string formatValue(size_t index, double value) = 0;
   atomic<bool> dirty{false}, invalid{false};
-  bool editor = false, stateful = false;
+  bool midi = false, editor = false, stateful = false;
   atomic<bool> active{false};
   int latency = -1;
   // Only the audio thread parks a running processor. The main loop may
@@ -252,7 +253,7 @@ struct Host {
         check(b.channels > 0 && b.channels <= 64, "Unsupported bus width");
         n += b.channels;
       }
-      check(n > 0 && n <= 64,
+      check((n > 0 || (!i && midi)) && n <= 64,
             "Requires audio inputs and outputs within rack capacity");
       buffers[i].resize(n);
       for (auto &v : buffers[i]) {
@@ -286,6 +287,8 @@ struct Host {
     put(meta, "factory", json_object_new_object());
     flag(meta, "stateful", stateful);
     flag(meta, "editor", editor);
+    if (midi)
+      flag(meta, "midi", true);
     if (latency >= 0)
       put(meta, "latency", json_object_new_int64(latency));
     auto add = [&](string key, string title, bool audio, bool input,
@@ -373,6 +376,14 @@ struct Host {
   }
   void tick();
 };
+#include "events.h"
+// Borrowed only during the synchronous render on this worker's data loop.
+static thread_local const midi_packet *midiPackets;
+static thread_local unsigned messageCount;
+extern "C" void fx_events(const midi_packet *data, unsigned count) {
+  midiPackets = data;
+  messageCount = min(count, unsigned(MIDI_LIMIT));
+}
 #include "vst.hpp"
 
 #include "clap.hpp"
@@ -437,8 +448,12 @@ extern "C" bool fx_start(Host *h, const char *identity, const char *state,
     auto s = object(json_tokener_parse(state));
     check(bool(s), "Bad state");
     h->restore(s.get());
+    if (h->midi)
+      for (size_t i = 0; i < h->params.size(); ++i)
+        if (!h->params[i].ro && float(h->current(i)) == float(h->pending[i]))
+          h->appliedInputs[i] = h->previous[i] = h->pending[i];
     for (size_t i = 0; i < h->params.size(); i++)
-      if (!h->params[i].ro)
+      if (!h->params[i].ro && h->previous[i] != h->pending[i])
         h->update(i, h->pending[i]);
     if (active || h->module->vst)
       h->activate(rate, frames);
@@ -746,7 +761,8 @@ extern "C" const char *fx_display() {
         label.text.clear();
         try {
           auto value = h->formatValue(i, x);
-          if (value.size() <= 64 && value.find_first_of("\r\n\t") == string::npos)
+          if (value.size() <= 64 &&
+              value.find_first_of("\r\n\t") == string::npos)
             label.text = value;
         } catch (...) {
           // A plugin may decline to format a value.

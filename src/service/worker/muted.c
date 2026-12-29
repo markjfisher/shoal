@@ -190,21 +190,38 @@ int main(int argc, char **argv) {
   struct spa_hook listener;
   pw_filter_add_listener(filter, &listener, &events, NULL);
   for (int i = 6; i < argc; i += 3) {
-    unsigned d = argv[i][0] == 'o';
+    bool midi = !strncmp(argv[i], "midi-", 5);
+    unsigned d = argv[i][midi ? 5 : 0] == 'o';
     if (count[d] >= 64)
       return 4;
     struct pw_properties *props =
-        pw_properties_new("format.dsp", "32 bit float mono audio", "port.name",
+        pw_properties_new("format.dsp", midi ? "8 bit raw midi" : "32 bit float mono audio", "port.name",
                           argv[i + 1], NULL);
-    if (*argv[i + 2])
+    if (!midi && *argv[i + 2])
       pw_properties_set(props, "audio.channel", argv[i + 2]);
     void *p =
         pw_filter_add_port(filter, d ? PW_DIRECTION_OUTPUT : PW_DIRECTION_INPUT,
                            PW_FILTER_PORT_FLAG_MAP_BUFFERS, 1, props, NULL, 0);
     if (!p)
       return 4;
-    ports[d][count[d]++] = p;
+    if (midi) {
+#ifdef SHOAL_PRIVATE_D5
+      if (d) midi_out = p;
+      else {
+        midi_in = p;
+        if (sscanf(argv[i+2],"%d,%d,%d",&listen_channel,&send_channel,&transpose)!=3)
+          return 4;
+      }
+#else
+      return 4;
+#endif
+    } else ports[d][count[d]++] = p;
   }
+#ifdef SHOAL_PRIVATE_D5
+  // Instruments retain two internal return lanes with no external audio feed.
+  if (midi_in && !count[0]) count[0] = 2;
+  if (midi_out && !count[1]) count[1] = 2;
+#endif
   if (!count[0] || !count[1] ||
       pw_filter_connect(filter, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) < 0)
     return 4;

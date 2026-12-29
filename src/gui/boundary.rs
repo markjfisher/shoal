@@ -41,7 +41,7 @@ struct Form {
     advanced: bool,
     focused: bool,
     // Preset switches keep the exact draft, including manually edited rows.
-    drafts: [Option<Rack>; 3],
+    drafts: [Option<Rack>; 5],
     shrink: Option<(bool, usize)>,
 }
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -50,11 +50,70 @@ enum Preset {
     #[default]
     Stereo,
     Custom,
+    Instrument,
+    Processor,
+}
+
+fn midi_bus(instrument: bool, through: bool) -> Result<shoal::dsp::Midi> {
+    let event = |label: &str| -> Result<Port> {
+        Ok(Port {
+            id: fresh()?,
+            label: label.into(),
+            channel: None,
+        })
+    };
+    Ok(shoal::dsp::Midi {
+        input: event("MIDI In")?,
+        output: through.then(|| event("MIDI Out")).transpose()?,
+        instrument,
+        listen: 0,
+        send: 0,
+        transpose: 0,
+    })
+}
+fn midi_settings(ui: &mut Ui, m: &mut shoal::dsp::Midi) {
+    ui.horizontal_wrapped(|ui| {
+        for (label, zero, value) in [
+            ("Receive", "All channels", &mut m.listen),
+            ("Send", "Unchanged", &mut m.send),
+        ] {
+            ui.label(label);
+            ComboBox::from_id_salt(label)
+                .selected_text(if *value == 0 {
+                    zero.into()
+                } else {
+                    format!("Channel {value}")
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(value, 0, zero);
+                    for ch in 1..=16 {
+                        ui.selectable_value(value, ch, format!("Channel {ch}"));
+                    }
+                });
+        }
+        ui.label("Transpose");
+        ui.add(
+            DragValue::new(&mut m.transpose)
+                .range(-48..=48)
+                .suffix(" st"),
+        );
+    });
+    ui.colored_label(
+        DIM,
+        if m.output.is_some() {
+            "Routes notes and channel messages to MIDI Out. Connect it to an instrument rack."
+        } else {
+            "MIDI In feeds every MIDI-capable plugin in this rack."
+        },
+    );
 }
 
 fn blank(id: Key, preset: Preset) -> Result<Rack> {
-    let stereo = preset == Preset::Stereo;
+    let stereo = !matches!(preset, Preset::Mono | Preset::Custom);
     let mut r = Rack {
+        midi: matches!(preset, Preset::Instrument | Preset::Processor)
+            .then(|| midi_bus(true, preset == Preset::Processor))
+            .transpose()?,
         id,
         inputs: vec![],
         outputs: vec![],
@@ -84,12 +143,14 @@ impl Form {
                 (Preset::Mono, "Mono", "mono"),
                 (Preset::Stereo, "Stereo", "stereo_rack"),
                 (Preset::Custom, "Custom", "custom"),
+                (Preset::Instrument, "Instrument", "instrument"),
+                (Preset::Processor, "MIDI processor", "midi_processor"),
             ] {
                 if p.clicked(
                     ui.add(
                         Button::new(label)
                             .selected(self.preset == preset)
-                            .min_size(vec2(110., 34.)),
+                            .min_size(vec2(82., 34.)),
                     ),
                     key,
                 ) && preset != self.preset
@@ -184,7 +245,7 @@ impl Form {
 fn summary(ui: &mut Ui, r: &Rack) {
     for out in [false, true] {
         ui.horizontal_wrapped(|ui| {
-            let count = if out { r.outputs.len() } else { r.inputs.len() };
+            let count = r.external(out).count();
             ui.add_sized(
                 [98., 24.],
                 Label::new(format!(
@@ -363,6 +424,21 @@ fn fields(
     }
     ui.separator();
     summary(ui, r);
+    if r.midi.as_ref().is_none_or(|m| !m.instrument) {
+        let mut enabled = r.midi.is_some();
+        if ui
+            .add_enabled(!locked, Checkbox::new(&mut enabled, "MIDI input"))
+            .changed()
+        {
+            r.midi = enabled.then(|| midi_bus(false, false)).transpose()?;
+        }
+    }
+    if let Some(m) = &mut r.midi {
+        ui.add_enabled_ui(!locked, |ui| midi_settings(ui, m));
+        if m.instrument {
+            return Ok(());
+        }
+    }
     if p.clicked(
         ui.selectable_label(
             form.advanced,
@@ -421,7 +497,7 @@ fn changes(ui: &mut Ui, before: &Definition, after: &Definition) {
         for (i, (out, p)) in racks::ports(&old.plan).enumerate() {
             let dir = if out { "Output" } else { "Input" };
             let pos = if out {
-                i - old.plan.inputs.len() + 1
+                i - old.plan.external(false).count() + 1
             } else {
                 i + 1
             };
@@ -431,7 +507,7 @@ fn changes(ui: &mut Ui, before: &Definition, after: &Definition) {
                 .find(|(_, (_, q))| q.id == p.id);
             if let Some((j, (_, q))) = found {
                 let next = if out {
-                    j - new.plan.inputs.len() + 1
+                    j - new.plan.external(false).count() + 1
                 } else {
                     j + 1
                 };
@@ -554,6 +630,8 @@ impl Patchbay {
             ScrollArea::vertical()
                 .max_height(height.min(if dialog.form.advanced {
                     710.
+                } else if dialog.draft.as_ref().is_some_and(|d| d.plan.midi.is_some()) {
+                    440.
                 } else if dialog.form.shrink.is_some() {
                     416.
                 } else if dialog.op == "rack-edit" {
@@ -657,7 +735,9 @@ impl Patchbay {
                 }
                 changes(ui, old, &next);
             } else {
-                if let Some(sources) = next.plan.default_returns() {
+                if next.plan.midi.as_ref().is_some_and(|m| m.output.is_some()) {
+                    ui.label("MIDI processing starts when connected.");
+                } else if let Some(sources) = next.plan.default_returns() {
                     ui.label(if sources.len() == 2 && next.plan.inputs.len() == 1 {
                         "Mono feeds both outputs. Outputs start muted."
                     } else {
@@ -760,4 +840,61 @@ fn renew_channels(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midi_templates_draw_and_round_trip_the_external_ports() {
+        let ctx = Context::default();
+        for preset in [Preset::Instrument, Preset::Processor, Preset::Stereo] {
+            let id = fresh().unwrap();
+            let mut d = Definition {
+                name: "Keys".into(),
+                plan: blank(id, preset).unwrap(),
+            };
+            if preset == Preset::Stereo {
+                d.plan.midi = Some(midi_bus(false, false).unwrap());
+            }
+            let mut form = Form {
+                preset,
+                ..Default::default()
+            };
+            let mut patch = Patchbay::default();
+            let mut frame = ctx.run_ui(RawInput::default(), |ui| {
+                ui.set_width(582.);
+                fields(ui, &mut patch, &mut d, &mut form, true, false).unwrap();
+                assert!(ui.min_rect().width() <= 583.);
+            });
+            frame.textures_delta.clear();
+            let mut base =
+                session::Session::decode(include_bytes!("../../tests/m4/empty.json")).unwrap();
+            base.schema = 6;
+            let (next, _) = racks::configure(&base, id, Some(d), true).unwrap();
+            let restored = session::Session::decode(&next.encode().unwrap()).unwrap();
+            assert_eq!(next, restored);
+            let rack = &restored.racks.as_ref().unwrap()[0].plan;
+            assert_eq!(
+                rack.external(false).count(),
+                if preset == Preset::Stereo { 3 } else { 1 }
+            );
+            assert_eq!(
+                rack.external(true).count(),
+                if preset == Preset::Processor { 1 } else { 2 }
+            );
+            assert!(rack.outputs.iter().all(|o| o.mute && o.sends.len() == 1));
+            if preset == Preset::Instrument {
+                let graph = restored.chains.as_ref().unwrap()[0]
+                    .network
+                    .as_ref()
+                    .unwrap();
+                assert!(graph.cables.is_empty());
+            }
+            let mut invalid = rack.clone();
+            invalid.midi.as_mut().unwrap().listen = 17;
+            assert!(invalid.plan_bytes().is_err());
+        }
+    }
 }

@@ -13,6 +13,7 @@
 | [007 · Rack routing and reconnection](007-rack-routing.md) | New racks get conventional mixer sends. Live workers survive cable changes. |
 | [008 · Rack compensation and path measurement](008-latency.md) | Internal Auto alignment and an on-demand path probe. Desktop review pending. |
 | [009 · Sessions and live switching](009-sessions.md) | Saved graph previews, identity-preserving rename, Trash and service-owned switching. Desktop review pending. |
-| [010 · MIDI routing and restoration](010-midi.md) | Direct PipeWire MIDI links, saved routes and reconnection. Desktop review pending. |
+| [010 · MIDI routing and restoration](010-midi.md) | Direct PipeWire MIDI links, saved routes and reconnection. Owner confirmed the LPK25 hardware card. |
+| [011 · Instrument racks and MIDI processing](011-instruments.md) | MIDI inputs, hosted instruments, channel mapping and transposition. Desktop review pending. |
 
 Append one record per delivery in completion order. Use the next free number and a short name, for example `010-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

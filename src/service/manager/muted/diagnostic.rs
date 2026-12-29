@@ -272,13 +272,16 @@ impl Worker {
         let mut inputs = 0;
         let mut outputs = 0;
         if let Some(g) = required {
-            for (i, (_, t, _)) in b.ports.iter().enumerate() {
-                if i < d.plan.inputs.len() {
-                    if g.wires.iter().any(|w| w.to.1 == *t) {
-                        inputs |= 1 << i
-                    }
-                } else if g.wires.iter().any(|w| w.from.1 == *t) {
-                    outputs |= 1 << (i - d.plan.inputs.len())
+            for (id, t, _) in &b.ports {
+                if let Some(i) = d.plan.inputs.iter().position(|x| x.port.id == *id)
+                    && g.wires.iter().any(|w| w.to.1 == *t)
+                {
+                    inputs |= 1 << i;
+                }
+                if let Some(i) = d.plan.outputs.iter().position(|x| x.port.id == *id)
+                    && g.wires.iter().any(|w| w.from.1 == *t)
+                {
+                    outputs |= 1 << i;
                 }
             }
         }

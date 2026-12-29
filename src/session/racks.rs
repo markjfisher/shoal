@@ -22,10 +22,9 @@ pub fn collection<'de, D: serde::Deserializer<'de>>(
 }
 
 pub(crate) fn ports(r: &Rack) -> impl Iterator<Item = (bool, &Port)> {
-    r.inputs
-        .iter()
-        .map(|i| (false, &i.port))
-        .chain(r.outputs.iter().map(|o| (true, &o.port)))
+    r.external(false)
+        .map(|p| (false, p))
+        .chain(r.external(true).map(|p| (true, p)))
 }
 
 /// Only a unique left/right pair on the same rack boundary can be linked.
@@ -95,7 +94,7 @@ pub fn validate(s: &Session) -> Result<()> {
         let bytes = r
             .plan_bytes()
             .map_err(|e| format!("Rack {} · {e:?}", r.id))?;
-        budget.charge(r.inputs.len() + r.outputs.len(), bytes)?;
+        budget.charge(ports(r).count(), bytes)?;
     }
     let mut pins = HashMap::new();
     for n in &s.nodes {
@@ -107,7 +106,12 @@ pub fn validate(s: &Session) -> Result<()> {
                 return Err(format!("Rack key must match {id}"));
             }
             let map = ports(r)
-                .map(|(out, p)| (p.machine_name(), (out, &p.channel)))
+                .map(|(out, p)| {
+                    (
+                        p.machine_name(),
+                        (out, &p.channel, if r.is_midi(p) { "midi" } else { "audio" }),
+                    )
+                })
                 .collect::<HashMap<_, _>>();
             pins.insert(&n.key, map);
         }
@@ -118,7 +122,7 @@ pub fn validate(s: &Session) -> Result<()> {
     for r in &s.routes {
         for (out, e) in [(true, &r.output), (false, &r.input)] {
             if let Some(map) = pins.get(&e.node)
-                && (e.media != "audio" || map.get(&e.port) != Some(&(out, &e.channel)))
+                && map.get(&e.port) != Some(&(out, &e.channel, e.media.as_str()))
             {
                 return Err(format!(
                     "{} · unknown rack port, wrong direction or channel/protocol {}",
@@ -331,7 +335,7 @@ pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
         let key = id.to_string();
         let replacement = next.remove(&id);
         if let Some(after) = replacement {
-            if boundary(&d.plan) == boundary(&after.plan) {
+            if boundary(&d.plan) == boundary(&after.plan) && d.plan.midi == after.plan.midi {
                 if d != after {
                     lines.push(format!("Edit {id} · stable boundary"))
                 }
@@ -339,7 +343,9 @@ pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
             }
             for (out, p) in ports(&d.plan) {
                 if let Some((dir, q)) = ports(&after.plan).find(|(_, q)| p.id == q.id)
-                    && (dir != out || q.channel != p.channel)
+                    && (dir != out
+                        || q.channel != p.channel
+                        || d.plan.is_midi(p) != after.plan.is_midi(q))
                 {
                     return Err(format!(
                         "Changed meaning of port {} · allocate a fresh UUID",
@@ -413,7 +419,7 @@ pub(crate) fn configure(
         }
         let old = at.map(|i| &defs[i].plan);
         if let Some(old) = old {
-            disruptive = boundary(old) != boundary(&d.plan);
+            disruptive = boundary(old) != boundary(&d.plan) || old.midi != d.plan.midi;
         }
         if d.plan.stages.as_slice() != old.map_or(&[][..], |r| r.stages.as_slice()) {
             return Err("Processing stages are outside port configuration".into());
@@ -465,6 +471,23 @@ pub(crate) fn configure(
         let mut d = d;
         if create {
             d.plan.connect_returns();
+            if draft.schema >= 5
+                && d.plan
+                    .midi
+                    .as_ref()
+                    .is_some_and(|m| m.instrument && m.output.is_none())
+            {
+                let mut graph = shoal::network::Network::migrate(&d.plan, &mut [])?;
+                graph.cables.clear();
+                draft
+                    .chains
+                    .get_or_insert_default()
+                    .push(shoal::plugins::Chain {
+                        rack: id,
+                        network: Some(graph),
+                        processors: vec![],
+                    });
+            }
         }
         propose(&mut draft, at, d);
     } else {
@@ -503,6 +526,7 @@ mod tests {
         let d = Definition {
             name: "Split".into(),
             plan: Rack {
+                midi: None,
                 id,
                 inputs: vec![Inlet {
                     port: port(1),
@@ -775,6 +799,12 @@ pub fn duplicate(doc: &mut Session, source: Id) -> Result<Id> {
     };
     let r = &mut d.plan;
     r.id = g.id;
+    if let Some(m) = &mut r.midi {
+        m.input.id = fresh()?;
+        if let Some(p) = &mut m.output {
+            p.id = fresh()?;
+        }
+    }
     let mut remap = HashMap::new();
     for (a, b) in r.inputs.iter_mut().zip(&g.inputs) {
         remap.insert(a.port.id, b.id);

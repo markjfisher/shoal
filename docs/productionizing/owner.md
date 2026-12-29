@@ -130,6 +130,33 @@ ambiguity before restoring. UMP ports connect to other UMP ports only.
 Replace applies to audio playback. Shoal blocks same-node links and
 potential MIDI feedback, including returns through the same bridge.
 
+## Playing a keyboard
+
+1. Enable editing. In **Racks → New rack**, select **Instrument**. Name it
+   **Keys**, leave Receive on **All channels** and create it.
+2. Open **Keys → Graph → + Plugin**. Select **Surge XT** (VST3) and choose
+   **Insert processor**. If necessary, trust the folder containing the bundle
+   in the plugin browser. On an older session, enable graph editing first.
+3. Check that **Output L** and **Output R** feed the mixer returns. The
+   instrument receives MIDI automatically. Leave the sidechain and extra
+   scene outputs free. Select the plugin for **Open native editor**.
+4. Return to **System graph**. With **Add** and **Remember**, connect
+   **LPK25 Out** to **Keys MIDI In**. Connect **Keys Left/Right** to
+   **Master In FL/FR**. Start with a low trim and unmute **Keys**.
+5. Play and release a note. Enable the rack meter to check its stereo levels.
+
+For an existing audio rack, choose **Name and ports → MIDI input** and
+patch the plugin's audio outputs yourself. All supported instruments on
+that rack receive the same events. Use separate racks for separate parts.
+
+Choose **MIDI processor** to put a channel filter or transposer between
+the keyboard and another MIDI input. Set **Receive** to accept a single
+channel or all channels, **Send** to preserve or remap the channel and
+**Transpose** to shift notes by up to 48 semitones either way. Notes outside
+0–127 are dropped. Use **MIDI settings** in the rack to change these later.
+Release held keys before saving. Changing these settings replaces that
+rack's worker and restores eligible saved routes. Temporary wires can close.
+
 ## Rack connections
 
 Start a cable at either port. Shoal always routes audio from output to input. For example, dragging a mono rack input to **Voice → Out FL** makes the same single connection as dragging from **Out FL** to that input.

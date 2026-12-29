@@ -906,8 +906,9 @@ impl Panel {
                 let msg = format!(
                     "{}  {}    /    {} to {}    ·    {}\n{}    ·    {}",
                     format_args!(
-                        "{}   {alias}{}",
+                        "{}   {alias}{}{}",
                         d.format,
+                        if d.midi() { " · MIDI input" } else { "" },
                         if d.metadata.as_ref().is_some_and(|m| m.editor == Some(true)) {
                             " · Native editor"
                         } else {

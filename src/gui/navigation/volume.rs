@@ -34,6 +34,9 @@ impl Strip {
 }
 
 fn outputs(r: &Rack) -> Option<(&Outlet, Option<&Outlet>)> {
+    if r.midi.as_ref().is_some_and(|m| m.output.is_some()) {
+        return None;
+    }
     match r.outputs.as_slice() {
         [one] => Some((one, None)),
         [a, b] => match (a.port.channel.as_deref(), b.port.channel.as_deref()) {

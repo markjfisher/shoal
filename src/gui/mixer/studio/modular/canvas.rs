@@ -154,7 +154,14 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
                 match &n.kind {
                     Kind::Gain(x) => format!("GAIN    × {x}"),
                     Kind::Mix => "MIX   /   Σ".into(),
-                    Kind::Plugin => instance(c, id).unwrap().plugin.format.clone(),
+                    Kind::Plugin => {
+                        let d = &instance(c, id).unwrap().plugin;
+                        if d.midi() {
+                            format!("{} · MIDI", d.format)
+                        } else {
+                            d.format.clone()
+                        }
+                    }
                     Kind::Rack(b) => {
                         if v.open.contains(&id) {
                             inside = Some(Mini::new(b))
@@ -304,6 +311,13 @@ impl Editor {
         let paint = ui.painter_at(area);
         paint.rect_filled(area, 8, BG);
         let mut cards = layout(g, c, v);
+        // The two silent storage lanes are mixer returns, not patchable inputs.
+        if r.id == g.id
+            && r.midi.as_ref().is_some_and(|m| m.instrument)
+            && !g.cables.iter().any(|e| e.from.0 == g.id)
+        {
+            cards.remove(0);
+        }
         let bounds = cards.iter().fold(Rect::NOTHING, |a, b| a.union(b.rect));
         let fit = |v: &mut View| {
             v.camera.scale = ((area.width() - 70.) / bounds.width())

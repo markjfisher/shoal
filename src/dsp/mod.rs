@@ -117,7 +117,21 @@ impl Outlet {
 }
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
+pub struct Midi {
+    pub input: Port,
+    pub output: Option<Port>,
+    /// Hide physical audio inputs while keeping the mixer return lanes.
+    pub instrument: bool,
+    /// Zero accepts all channels or preserves the incoming channel.
+    pub listen: u8,
+    pub send: u8,
+    pub transpose: i8,
+}
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Rack {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi: Option<Midi>,
     pub id: Id,
     pub inputs: Vec<Inlet>,
     pub stages: Vec<Processor>,
@@ -125,6 +139,41 @@ pub struct Rack {
 }
 
 impl Rack {
+    pub fn midi_ports(&self) -> impl Iterator<Item = &Port> {
+        self.midi
+            .iter()
+            .flat_map(|m| std::iter::once(&m.input).chain(&m.output))
+    }
+    pub fn is_midi(&self, p: &Port) -> bool {
+        self.midi_ports().any(|m| m.id == p.id)
+    }
+    pub fn external(&self, out: bool) -> impl Iterator<Item = &Port> {
+        let event = self.midi.as_ref().and_then(|m| {
+            if out {
+                m.output.as_ref()
+            } else {
+                Some(&m.input)
+            }
+        });
+        let audio = self.midi.as_ref().is_none_or(|m| {
+            if out {
+                m.output.is_none()
+            } else {
+                !m.instrument
+            }
+        });
+        self.inputs
+            .iter()
+            .map(|i| &i.port)
+            .take(if !out && audio { usize::MAX } else { 0 })
+            .chain(self.outputs.iter().map(|o| &o.port).take(if out && audio {
+                usize::MAX
+            } else {
+                0
+            }))
+            .chain(event)
+    }
+
     /// One wet return per output, in output order. Never guess an anonymous
     /// multichannel order or overwrite even a partial hand-built mix.
     pub fn default_returns(&self) -> Option<Vec<Id>> {
@@ -445,6 +494,7 @@ mod mapping_tests {
             channel: (!channel.is_empty()).then(|| channel.into()),
         };
         Rack {
+            midi: None,
             id: Id(500),
             stages: vec![],
             inputs: ins

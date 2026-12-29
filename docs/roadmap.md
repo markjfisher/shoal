@@ -6,10 +6,9 @@
 
 | Priority | Work | Charter |
 | --- | --- | --- |
-| Next | Instrument hosting and MIDI processing with event timing and channel mapping. | R01–06 |
-| 2 | Plugin test laboratory for isolated audition and measurement outside the live studio. Proposed first use case is [individual plugin latency measurement](#individual-plugin-latency-measurement). | R05, R10, R12 |
-| 3 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
-| 4 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
+| Next | Plugin test laboratory for isolated audition and measurement outside the live studio. Proposed first use case is [individual plugin latency measurement](#individual-plugin-latency-measurement). | R05, R10, R12 |
+| 2 | Asynchronous and buffered processing with explicit latency, underrun and recovery behaviour. Retain synchronous execution. | R04, R08, R10, R12 |
+| 3 | External automation, OSC and MIDI surfaces with stable addresses, permissions, validation and applied-state feedback. | R14 |
 
 ### Individual plugin latency measurement
 
@@ -30,6 +29,8 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 - Confirm transcription of both speakers and exclusion of unrelated playback when convenient.
 
 ## Ideas and deferred work
+
+- Extend [instrument racks](delivered/011-instruments.md) with independent event wiring, plugin MIDI output, additional event protocols and transport sync as needed.
 
 - **Native Arch Linux packaging and eventual AUR distribution.** Maintain a Shoal `PKGBUILD` declaring `ladspa-host`, `lv2-host`, `vst3-host` and `clap-host` in `provides`. Verify that pacman and yay recognise installed Shoal as satisfying these virtual dependencies without pulling in Reaper or Qtractor. Use `surge-xt-clap` as a dependency-resolution example and check instrument compatibility separately.
   - Integrate with the existing systemd user service, XDG paths and stop–upgrade–start workflow. Preserve sessions, settings and login startup preferences across upgrades.

@@ -143,6 +143,8 @@ impl Runner {
             .map_err(|e| e.to_string())?;
         let mut input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
+        // Preparation carries opaque state as well as meter readings.
+        let limit = if op == "prepare" { ipc::FRAME } else { 65536 };
         let (tx, jobs) = mpsc::sync_channel::<Job>(1);
         let (out, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
@@ -155,7 +157,7 @@ impl Runner {
                     bytes.push(b'\n');
                     input.write_all(&bytes).map_err(|e| e.to_string())?;
                     let data = ipc::read(&mut output)?;
-                    if data.len() > 65536 {
+                    if data.len() > limit {
                         return Err("Oversized feedback".into());
                     }
                     serde_json::from_slice(&data).map_err(|e| e.to_string())

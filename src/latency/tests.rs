@@ -44,6 +44,7 @@ fn effect(id: u128) -> Instance {
 }
 fn studio() -> (Rack, Network, Vec<Instance>) {
     let mut r = Rack {
+        midi: None,
         id: Id(1),
         inputs: vec![],
         stages: vec![],

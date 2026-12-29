@@ -181,8 +181,12 @@ impl Editor {
             serde_json::to_vec(&t.controls)
         }
         .map_err(|e| e.to_string())?;
-        if initial.len() > 200000 {
+        if initial.len() > shoal::plugins::EDITOR_BYTES {
             return Err("Editor snapshot too large. Generic controls remain available".into());
+        }
+        if initial.len() > 200000 {
+            rustix::net::sockopt::set_socket_send_buffer_size(&socket, initial.len() + 4096)
+                .map_err(|e| e.to_string())?;
         }
         socket.send(&initial).map_err(|e| e.to_string())?;
         let helper = std::env::current_exe()

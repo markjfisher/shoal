@@ -5,6 +5,8 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
 };
+/// Bound the launch snapshot independently of subsequent editor messages.
+pub const EDITOR_BYTES: usize = 512 * 1024;
 pub const RATE: u32 = 48000;
 pub const MAX_INSTANCES: usize = 16;
 pub type Result<T> = std::result::Result<T, String>;
@@ -124,6 +126,8 @@ pub struct Pin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub midi: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,6 +139,9 @@ pub struct Metadata {
 pub const RN: &str = "https://github.com/werman/noise-suppression-for-voice#mono";
 
 impl Descriptor {
+    pub fn midi(&self) -> bool {
+        self.modern() && self.metadata.as_ref().is_some_and(|m| m.midi)
+    }
     pub fn modern(&self) -> bool {
         matches!(self.format.as_str(), "VST3" | "CLAP")
     }
@@ -251,7 +258,7 @@ impl Descriptor {
             || self.sha256.len() != 64
             || !self.sha256.bytes().all(|c| c.is_ascii_hexdigit())
             || self.ports.len() > if self.modern() { 1152 } else { 128 }
-            || self.audio(true).next().is_none()
+            || !self.midi() && self.audio(true).next().is_none()
             || self.audio(false).next().is_none()
             || self
                 .ports
@@ -304,7 +311,7 @@ impl Instance {
             || self.outputs.len() != self.plugin.audio(false).count()
             || !self.inputs.iter().flatten().all(lane)
             || !self.outputs.iter().all(|k| lane(k) && used.insert(k))
-            || self.inputs.iter().all(Option::is_none)
+            || !self.plugin.midi() && self.inputs.iter().all(Option::is_none)
         {
             return Err("Select input lanes and distinct output lanes".into());
         }

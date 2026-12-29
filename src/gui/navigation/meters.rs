@@ -275,6 +275,13 @@ impl Navigation {
             return false;
         };
         let rack = state.racks.as_ref().and_then(|r| r.worker(k));
+        if rack.is_some_and(|w| {
+            state.doc.racks.iter().flatten().any(|d| {
+                d.plan.id == w.id && d.plan.midi.as_ref().is_some_and(|m| m.output.is_some())
+            })
+        }) {
+            return false;
+        }
         if rack.is_none() && source(card).is_none() {
             return false;
         }

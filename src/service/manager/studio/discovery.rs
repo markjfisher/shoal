@@ -306,8 +306,17 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
             c.diagnostics.push(format!("Unreadable {}", path.display()));
             continue;
         };
+        // Event support changes the signature and eligibility of modern plugins.
+        let cache_key = if matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("vst3" | "clap")
+        ) {
+            format!("events-1-{hash}")
+        } else {
+            hash.clone()
+        };
         let result = cache
-            .entry(hash.clone())
+            .entry(cache_key.clone())
             .or_insert_with(|| probe(&path, &hash));
         used += serde_json::to_vec(&result).unwrap().len()
             + path.as_os_str().len() * result.as_ref().map_or(1, Vec::len);
@@ -315,7 +324,7 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
             c.diagnostics.push("Catalog budget exhausted".into());
             break;
         }
-        kept.insert(hash, result.clone());
+        kept.insert(cache_key, result.clone());
         match result {
             Err(reason) => c
                 .diagnostics

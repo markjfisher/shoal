@@ -126,6 +126,7 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
         channel: Some(c.into()),
     };
     let mut rack = Rack {
+        midi: None,
         id: Id(1),
         stages: vec![],
         inputs: vec![

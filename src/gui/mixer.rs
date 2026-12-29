@@ -186,6 +186,48 @@ impl Navigation {
             );
         }
         #[cfg(feature = "studio")]
+        if let Some(m) = &plan.midi {
+            main.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    MINT,
+                    if m.output.is_some() {
+                        "MIDI In to MIDI Out"
+                    } else {
+                        "MIDI In to plugins"
+                    },
+                );
+                let listen = if m.listen == 0 {
+                    "All channels".into()
+                } else {
+                    format!("Channel {}", m.listen)
+                };
+                let send = if m.send == 0 {
+                    "Keep channel".into()
+                } else {
+                    format!("Send on {}", m.send)
+                };
+                ui.label(format!("{listen}   ·   {send}   ·   {:+} st", m.transpose));
+                if ui
+                    .add_enabled(
+                        current && patch.enabled && !patch.status.pending,
+                        Button::new("MIDI settings…"),
+                    )
+                    .clicked()
+                {
+                    patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
+                }
+            });
+            if m.output.is_some() {
+                main.label("Connect MIDI In to a keyboard and MIDI Out to an instrument on the system graph.");
+                if back {
+                    patch.managed.as_mut().unwrap().hold = None;
+                } else {
+                    self.mixer = Some(page);
+                }
+                return;
+            }
+        }
+        #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             st.refresh_levels(&mut main, state, plan, current);
             st.flush_gesture(&main, patch, state, id, current);

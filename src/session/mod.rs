@@ -507,6 +507,7 @@ fn portable_effect_states_and_presets_are_self_contained() {
             sha256: "0".repeat(64),
             ports: ports.into(),
             metadata: Some(Metadata {
+                midi: false,
                 pins: pins.into(),
                 stateful: true,
                 factory: Default::default(),

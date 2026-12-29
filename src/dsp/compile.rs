@@ -105,8 +105,20 @@ fn validate(r: &Rack) -> Result<(), Error> {
             return Err(Error::Limit);
         }
     }
+    if let Some(m) = &r.midi
+        && (m.listen > 16
+            || m.send > 16
+            || !(-48..=48).contains(&m.transpose)
+            || r.midi_ports().any(|p| p.channel.is_some())
+            || m.output.is_some() && !m.instrument
+            || m.instrument && (r.inputs.len() != 2 || r.outputs.len() != 2)
+            || r.external(false).count() > MAX_PORTS)
+    {
+        return Err(Error::InvalidPort);
+    }
     let mut ids = HashSet::new();
     for id in std::iter::once(r.id)
+        .chain(r.midi_ports().map(|p| p.id))
         .chain(r.inputs.iter().map(|i| i.port.id))
         .chain(r.stages.iter().map(|p| p.id))
         .chain(r.outputs.iter().map(|o| o.port.id))
@@ -120,6 +132,7 @@ fn validate(r: &Rack) -> Result<(), Error> {
         .iter()
         .map(|i| &i.port)
         .chain(r.outputs.iter().map(|o| &o.port))
+        .chain(r.midi_ports())
     {
         for text in std::iter::once(&p.label).chain(p.channel.as_ref()) {
             if text.len() > 128 || text.trim().is_empty() || text.chars().any(char::is_control) {
@@ -235,6 +248,7 @@ mod ownership {
             channel: None,
         };
         let rack = Rack {
+            midi: None,
             id: Id(1),
             inputs: vec![Inlet {
                 port: port(2),

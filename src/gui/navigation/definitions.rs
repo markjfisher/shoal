@@ -89,7 +89,11 @@ impl Navigation {
                 .filter(|k| self.ws.positions.contains_key(k));
             let size = vec2(
                 CARD_WIDTH,
-                78. + 24. * d.plan.inputs.len().max(d.plan.outputs.len()) as f32,
+                78. + 24.
+                    * d.plan
+                        .external(false)
+                        .count()
+                        .max(d.plan.external(true).count()) as f32,
             );
             let slot = slots.entry(w.id).or_insert_with(|| {
                 let saved = state
@@ -248,11 +252,20 @@ impl Navigation {
                         if src { rect.right() } else { rect.left() },
                         rect.top() + s * (70. + j as f32 * 24.),
                     );
-                    p.circle_stroke(
-                        at,
-                        5. * s,
-                        Stroke::new(1.8, channel_color(pin.channel.as_deref())),
-                    );
+                    if d.plan.is_midi(pin) {
+                        p.rect_stroke(
+                            Rect::from_center_size(at, Vec2::splat(10. * s)),
+                            1,
+                            Stroke::new(1.8, GOLD),
+                            StrokeKind::Middle,
+                        );
+                    } else {
+                        p.circle_stroke(
+                            at,
+                            5. * s,
+                            Stroke::new(1.8, channel_color(pin.channel.as_deref())),
+                        );
+                    }
                     let align = if src {
                         Align2::RIGHT_CENTER
                     } else {

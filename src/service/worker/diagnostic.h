@@ -47,6 +47,7 @@ static struct spa_data *plane(struct pw_buffer *buf, unsigned bytes,
   return d;
 }
 
+#include "midi.h"
 static void process(void *data, struct spa_io_position *pos) {
   (void)data;
   while (atomic_load(&stall))
@@ -63,7 +64,7 @@ static void process(void *data, struct spa_io_position *pos) {
   uint64_t ins = 0, outs = 0;
   struct pw_buffer *out[64];
   for (unsigned i = 0; i < count[1]; ++i) {
-    out[i] = pw_filter_dequeue_buffer(ports[1][i]);
+    out[i] = ports[1][i] ? pw_filter_dequeue_buffer(ports[1][i]) : NULL;
     if (!out[i])
       continue;
     if (!plane(out[i], bytes, false))
@@ -73,7 +74,7 @@ static void process(void *data, struct spa_io_position *pos) {
   }
   for (unsigned i = 0; i < count[0]; ++i) {
     void *p = ports[0][i];
-    struct pw_buffer *buf = pw_filter_dequeue_buffer(p);
+    struct pw_buffer *buf = p ? pw_filter_dequeue_buffer(p) : NULL;
     memset(planes.in[i], 0, bytes);
     if (!buf)
       continue;
@@ -92,6 +93,7 @@ static void process(void *data, struct spa_io_position *pos) {
   }
   if (!ok && !error)
     error = 22;
+  if (midi_in) midi_cycle(n,rt && ok);
   if (rt && ok) {
     const struct cycle clock = {pos->clock.position, pos->clock.nsec,
                                 pos->clock.id, n, pos->clock.flags,
@@ -118,6 +120,7 @@ static void process(void *data, struct spa_io_position *pos) {
     if (pw_filter_queue_buffer(ports[1][i], out[i]) < 0)
       ok = false;
   }
+  if (midi_in) fx_events(NULL,0);
   if (ok && rt)
     d5_complete(rt, outs);
 #ifdef SHOAL_D5_TRACE

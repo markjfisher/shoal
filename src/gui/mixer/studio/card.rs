@@ -78,7 +78,7 @@ fn parse(
     let mut instance = t.clone();
     instance.presets.clear();
     let data = serde_json::to_vec(&(instance, i, text)).map_err(|e| e.to_string())?;
-    if data.len() > 200000 {
+    if data.len() > shoal::plugins::EDITOR_BYTES {
         return Err("Plugin state too large for precision entry".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -86,6 +86,9 @@ fn parse(
         let run = || -> std::io::Result<f32> {
             let (local, remote) = UnixDatagram::pair()?;
             local.set_read_timeout(Some(Duration::from_secs(2)))?;
+            if data.len() > 200000 {
+                rustix::net::sockopt::set_socket_send_buffer_size(&local, data.len() + 4096)?;
+            }
             local.send(&data)?;
             let mut child = Command::new(std::env::current_exe()?.with_file_name("shoal-ladspa"))
                 .arg("parse-value")

@@ -94,8 +94,8 @@ impl Racks {
                 .ok_or("Stale rack node")?;
             let machine = format!("shoal-{}-{}", doc.uuid, w.id);
             if !matches!(&card.node.record.facts, Facts::Node { name: Some(n), .. } if n == &machine)
-                || card.inputs.len() != d.plan.inputs.len()
-                || card.outputs.len() != d.plan.outputs.len()
+                || card.inputs.len() != d.plan.external(false).count()
+                || card.outputs.len() != d.plan.external(true).count()
                 || b.ports.len() != card.inputs.len() + card.outputs.len()
                 || names.insert(b.node, d.name.clone()).is_some()
             {

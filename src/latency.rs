@@ -351,6 +351,11 @@ impl Plan {
             main.push((Pin(p.id, i), inputs[i]));
         }
         let (age, lines) = self.join(Join::Main(p.id), &main);
+        let age = if p.plugin.midi() && age == Age::Empty {
+            Age::Known(0)
+        } else {
+            age
+        };
         let mut by_pin = vec![NONE; inputs.len()];
         for ((pin, _), l) in main.iter().zip(lines) {
             by_pin[pin.1] = l

@@ -9,6 +9,7 @@ pub fn port(n: u128) -> Port {
 }
 pub fn rack(inputs: usize, outputs: usize) -> Rack {
     Rack {
+        midi: None,
         id: Id(999),
         inputs: (1..=inputs)
             .map(|i| Inlet {

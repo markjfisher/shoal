@@ -299,7 +299,7 @@ pub fn parse_value(path: &Path) -> Result<()> {
             .try_clone_to_owned()
             .map_err(|e| e.to_string())?,
     );
-    let mut buf = vec![0; 200000];
+    let mut buf = vec![0; shoal::plugins::EDITOR_BYTES];
     let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
     let (p, index, text): (Instance, usize, String) =
         serde_json::from_slice(&buf[..n]).map_err(|e| e.to_string())?;
@@ -337,7 +337,7 @@ pub fn editor(path: &Path, hash: &str, label: &str, scale: &str) -> Result<()> {
             .map_err(|e| e.to_string())?,
     );
     let run = || -> Result<()> {
-        let mut buf = vec![0; 200000];
+        let mut buf = vec![0; shoal::plugins::EDITOR_BYTES];
         let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
         let (p, pid): (Instance, Option<i32>) =
             serde_json::from_slice(&buf[..n]).map_err(|e| e.to_string())?;
