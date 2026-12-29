@@ -4,6 +4,7 @@ mod card;
 mod modular;
 #[cfg(feature = "lv2")]
 mod native_editor;
+mod parameters;
 mod values;
 use crate::{gui::managed::Attachment, service::ipc};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
+    parameters: parameters::Parameters,
     #[cfg(feature = "lv2")]
     native: native_editor::Windows,
     pub(super) modular: modular::Editor,
@@ -69,7 +71,45 @@ fn latency(t: &Instance, i: usize) -> bool {
                 .as_ref()
                 .is_some_and(|l| l.pins[i].designation.ends_with("#latency")))
 }
+fn stopped(state: &State, rack: KeyId) -> bool {
+    state.data["live_studio"].is_object()
+        && state.racks.as_ref().is_some_and(|rs| {
+            rs.workers
+                .iter()
+                .any(|w| w.id == rack && w.binding.is_none())
+        })
+}
 impl Panel {
+    fn control_status(
+        &self,
+        t: &Instance,
+        _index: usize,
+        key: &str,
+        stopped: bool,
+    ) -> (Option<&'static str>, Option<f32>) {
+        let id = t.id;
+        let owner = id.to_string();
+        let raw = t.controls[key];
+        let report = &self.shown["display"][&owner][key];
+        let actual = self.shown["readings"][&owner][key]
+            .as_f64()
+            .or_else(|| report[0].as_f64())
+            .map(|v| v as f32);
+        let mismatch = actual.filter(|v| !stopped && values::different(raw, *v));
+        let status = if self.draft.as_ref().is_some_and(|a| a.matches(id, key)) {
+            Some("Editing")
+        } else {
+            mismatch.map(|_| "Differs")
+        };
+        #[cfg(feature = "lv2")]
+        let status = if self.native.pending(id, _index) {
+            Some("Saving…")
+        } else {
+            status
+        };
+        (status, mismatch)
+    }
+
     pub(super) fn mode_blocker(&self) -> Option<&'static str> {
         #[cfg(feature = "lv2")]
         if self.native.is_open() {
@@ -90,6 +130,20 @@ impl Panel {
         {
             return;
         }
+        let (text, color) = self.reading_value(t, i, pending);
+        let original = if latency(t, i) {
+            "Reported latency"
+        } else {
+            &t.plugin.ports[i].name
+        };
+        let name = self.parameters.name(t, i, original);
+        ui.add(
+            Label::new(RichText::new(format!("Read only   ·   {name}   {text}")).color(color))
+                .truncate(),
+        )
+        .on_hover_text(format!("{original}   {text}"));
+    }
+    fn reading_value(&self, t: &Instance, i: usize, pending: bool) -> (String, Color32) {
         let (name, suffix) = if latency(t, i) {
             ("Reported latency", " frames")
         } else {
@@ -100,7 +154,7 @@ impl Panel {
         let raw = self.shown["readings"][&id][&key].as_f64();
         let display = &self.shown["display"][&id][&key];
         let text = display[1].as_str().unwrap_or("").trim();
-        let (text, color) = if name.eq_ignore_ascii_case("Sample Rate") && t.plugin.modern() {
+        if name.eq_ignore_ascii_case("Sample Rate") && t.plugin.modern() {
             (format!("{} Hz", shoal::plugins::RATE), MINT)
         } else if !text.is_empty() && !pending {
             (values::pretty(name, text), MINT)
@@ -110,8 +164,7 @@ impl Panel {
             (format!("{x:.2}{suffix}"), MINT)
         } else {
             ("—".into(), DIM)
-        };
-        ui.add(Label::new(RichText::new(format!("{name}   {text}")).color(color)).truncate());
+        }
     }
     pub fn new(ctx: &Context, a: &Attachment) -> Self {
         let panel = Self::default();
@@ -454,7 +507,7 @@ impl Panel {
                         });
                     });
                     let open=self.expanded.contains(&t.id);
-                    ui.add_enabled_ui(enabled || self.draft.is_some(),|ui|self.inline(ui,p,state,rack,t,n,open));
+                    self.inline(ui,p,state,enabled,t,n,open);
                     if !open{return}
                     let from=t.inputs.iter().map(|id|lane(r,*id)).collect::<Vec<_>>().join(", ");
                     let to=t.outputs.iter().map(|id|lane(r,Some(*id))).collect::<Vec<_>>().join(", ");
@@ -590,23 +643,20 @@ impl Panel {
             ui.label(RichText::new(&t.plugin.sha256).small());
         });
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];
-        let stopped = state.data["live_studio"].is_object()
-            && state.racks.as_ref().is_some_and(|rs| {
-                rs.workers
-                    .iter()
-                    .any(|w| w.id == rack && w.binding.is_none())
-            });
+        let stopped = stopped(state, rack);
         ui.separator();
 
-        let order = if t.plugin.large_bank() {
-            values::bank_page(ui, t, false)
-        } else {
-            (0..t.plugin.ports.len())
-                .filter(|&i| t.plugin.editable(i))
-                .collect()
-        };
-        values::row(ui, "Parameter", "Value", None, None);
-        let owner = id.to_string();
+        let order = self
+            .parameters
+            .order(ui, p, state, t, false)
+            .unwrap_or_else(|| {
+                (0..t.plugin.ports.len())
+                    .filter(|&i| t.plugin.editable(i))
+                    .collect()
+            });
+        if !order.is_empty() {
+            values::row(ui, "Parameter", "Value", None, None);
+        }
         for i in order {
             let key = t.plugin.key(i);
             if t.plugin
@@ -618,34 +668,20 @@ impl Panel {
             }
             let (label, scale, unit) = card::units(t, i);
             if !t.plugin.editable(i) {
+                self.feedback_row(ui, t, i, p.status.pending);
                 continue;
             }
+            let original = label;
+            let label = self.parameters.name(t, i, label).to_owned();
             let value = card::display(t.controls[&key], scale);
-            let raw = t.controls[&key];
-            let report = &self.shown["display"][&owner][&key];
-            let actual = self.shown["readings"][&owner][&key]
-                .as_f64()
-                .or_else(|| report[0].as_f64())
-                .map(|v| v as f32);
-            let mismatch = actual.filter(|v| !stopped && values::different(raw, *v));
-            let status = if self.draft.as_ref().is_some_and(|a| a.matches(id, &key)) {
-                Some("Editing")
-            } else {
-                mismatch.map(|_| "Differs")
-            };
-            #[cfg(feature = "lv2")]
-            let status = if self.native.pending(id, i) {
-                Some("Saving…")
-            } else {
-                status
-            };
+            let (status, mismatch) = self.control_status(t, i, &key, stopped);
             let shown = self.display_value(t, i);
             let editing = self
                 .field
                 .as_ref()
                 .is_some_and(|(a, k)| *a == id && k == &key);
-            let row = values::row(ui, label, &shown, status, Some(editing)).on_hover_ui(|ui| {
-                ui.strong(label);
+            let row = values::row(ui, &label, &shown, status, Some(editing)).on_hover_ui(|ui| {
+                ui.strong(original);
                 ui.label(format!("Saved   {value} {unit}"));
                 if let Some(v) = mismatch {
                     ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));
@@ -654,6 +690,7 @@ impl Panel {
             });
             if p.clicked(row, &format!("control{i}")) {
                 self.field = (!editing).then(|| (id, key.clone()));
+                self.parameters.focus(id, i);
             }
             if editing {
                 ui.add_enabled_ui(ready || self.draft.is_some(), |ui| {

@@ -349,7 +349,11 @@ impl Editor {
             )
         });
         let mouse = pointer.interact_pos().unwrap_or(Pos2::ZERO);
-        let over = area.contains(mouse) && ui.rect_contains_pointer(area);
+        let covered = ui
+            .ctx()
+            .layer_id_at(mouse)
+            .is_some_and(|layer| layer != ui.layer_id());
+        let over = !covered && area.contains(mouse) && ui.rect_contains_pointer(area);
         if over && scroll != 0. {
             v.camera.zoom(
                 (mouse - area.min).into(),
@@ -357,7 +361,7 @@ impl Editor {
             );
             v.manual = true;
         }
-        if ui.memory(|m| m.focused().is_none()) {
+        if !covered && ui.memory(|m| m.focused().is_none()) {
             if focus {
                 v.manual = false;
                 fit(v)

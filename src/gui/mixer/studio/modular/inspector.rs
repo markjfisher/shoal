@@ -169,9 +169,7 @@ impl Editor {
                         }
                         simple(ui, sub, edit, action, p);
                         if let Some(t) = instance(c, sub.id) {
-                            ui.add_enabled_ui(edit || panel.draft.is_some(), |ui| {
-                                panel.inline(ui, p, state, r.id, t, 0, true)
-                            });
+                            panel.inline(ui, p, state, edit, t, 0, true);
                         }
                     }
                 }

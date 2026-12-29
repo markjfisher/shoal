@@ -165,7 +165,7 @@ impl Navigation {
         let editing = page
             .studio
             .as_ref()
-            .is_some_and(|s| s.draft.is_some() || s.modular.busy());
+            .is_some_and(|s| s.draft.is_some() || s.modular.busy() || s.browsing_parameters());
         #[cfg(not(feature = "studio"))]
         let editing = false;
         back |= !editing
@@ -230,7 +230,11 @@ impl Navigation {
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             st.refresh_levels(&mut main, state, plan, current);
+            let adjusting = st.draft.is_some();
             st.flush_gesture(&main, patch, state, id, current);
+            if st.browsing_parameters() {
+                st.parameter_window(ui.ctx(), patch, state, plan, &d.name, current, adjusting);
+            }
             if st.draft.is_some() {
                 back = false;
             }

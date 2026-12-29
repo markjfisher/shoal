@@ -1,8 +1,8 @@
 # Everyday controls for complex plugins
 
-29 December 2026 · Proposal for review · [Charter](../../PROJECT.md#3-product-requirements) R04–07, R14 · [UI conventions](ui-conventions.md) · [Instrument evidence](../delivered/011-instruments.md)
+29 December 2026 · [Phase 1 delivered for review](../delivered/012-parameters.md) · [Charter](../../PROJECT.md#3-product-requirements) R04–07, R14 · [UI conventions](ui-conventions.md) · [Instrument evidence](../delivered/011-instruments.md)
 
-**Recommend approving phase 1 on its own.** Let the user build a small panel for each processor and keep every supported parameter accessible. Keep today's complete control banks, editor protocol, state and audio path. Review native learning, transport optimisation and storage changes separately.
+**Only phase 1 is approved.** Let the user build a small panel for each processor and keep every supported parameter accessible. Keep today's complete control banks, editor protocol, state and audio path. Review native learning, transport optimisation and storage changes separately.
 
 ## What the user sees
 
@@ -24,7 +24,7 @@ In Keys, open Pigments and choose **Browse parameters…** beside **Open native 
 
 Use session UUID and processor UUID, guarded by format, plugin identity and verified build/signature. Resolve each parameter by the existing descriptor key. VST3 and CLAP use parameter IDs, LV2 uses its saved key, and LADSPA positional keys require the exact validated port layout. Names, aliases, visible order and page offsets have no authority. Bind browser actions to the current processor and descriptor revision. Invalidate cached rows and learn candidates on replacement or a reported catalogue change. Preserve unresolved pins for review after a missing or changed build. Never silently attach them to a similarly named control.
 
-## What Shoal does today
+## Baseline before phase 1
 
 - [Descriptor and snapshot validation](../../src/plugins.rs) requires exactly one valid value for each editable key, including in presets. The catalogue and each instance contain descriptors. [Session validation](../../src/session/mod.rs) charges the complete serialised modern instances, including presets, against 2 MiB combined. State is inline hex with integrity checks and a 384 KiB limit per stream. Two copies of the measured Pigments instance alone exceed that session budget.
 - [Inspector](../../src/gui/mixer/studio.rs) and [expanded cards](../../src/gui/mixer/studio/card.rs) use [32-row pages](../../src/gui/mixer/studio/values.rs) only for VST3 above 1,024 total ports. The Inspector filters editable inputs. Expanded cards also include output readings. The collapsed card takes the first editable control. Surge XT misses the paging threshold. The [native host](../../src/ladspa/modern/host.cpp) currently budgets 128 formatted values and 256 feedback values across hosts per report. A late pin may lack native text even when visible.
@@ -61,7 +61,7 @@ At 48 kHz with one process call per 1,024 frames, the parameter loop visits abou
 
 Build one indexed view of the verified catalogue per descriptor, cache search text and render visible rows only. Reuse the existing parameter editor and validation. Save a versioned, size-bounded local file atomically as `parameter-pins.json` beside `interface.json`. The [current preferences reader](../../src/session/store.rs) rejects unknown fields. A separate file keeps older builds usable. Report write errors and preserve the last good file.
 
-Pins survive GUI and service restarts, session and processor renames, and moves retaining identity. New identities from duplication, import or reusable rack insertion start independently without pins. Phase 1 exports sound only. Portable control layouts can be reviewed later. No session schema, plugin fingerprint, cache, worker or audio changes.
+Pins survive GUI and service restarts, session and processor renames, and moves retaining identity. Duplicating a processor, nested rack or whole rack copies its ordered pins and aliases once. The copies are independent. Imported sessions and reusable rack insertions start without pins. Available read-only outputs may be pinned anywhere in the list. Phase 1 exports sound only. Portable control layouts can be reviewed later. No session schema, plugin fingerprint, cache, worker or audio changes.
 
 **Accept when** the last editable parameter can be found and edited without paging on both instruments, duplicate names resolve correctly, and aliases, order and independent instances survive reopen. Pinning alone must leave session bytes, service revision, worker generation and native editor unchanged. Verify View, stopped racks, missing builds, narrow windows, keyboard navigation and a small LADSPA and LV2 effect. Compare scrolling and idle redraw with today's UI. No browser work while closed beyond rendering visible pins.
 

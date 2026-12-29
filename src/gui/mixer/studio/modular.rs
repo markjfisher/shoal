@@ -700,17 +700,15 @@ impl Editor {
                                     }
                                 });
                                 if let Some(t) = instance(c, n.id) {
-                                    ui.add_enabled_ui(edit || panel.draft.is_some(), |ui| {
-                                        panel.inline(
-                                            ui,
-                                            p,
-                                            state,
-                                            r.id,
-                                            t,
-                                            index,
-                                            panel.expanded.contains(&n.id),
-                                        )
-                                    });
+                                    panel.inline(
+                                        ui,
+                                        p,
+                                        state,
+                                        edit,
+                                        t,
+                                        index,
+                                        panel.expanded.contains(&n.id),
+                                    );
                                 } else {
                                     simple(ui, n, edit, &mut action, p)
                                 }
@@ -748,13 +746,17 @@ impl Editor {
                     .map(|(id, v)| (*id, *v))
                     .collect();
             }
+            let mut copies = Vec::new();
             if let Some(op) = action {
                 self.error.clear();
                 self.notice.clear();
-                if let Err(e) = self.apply(op, &mut next, scope, &mut view) {
-                    self.error = e;
-                    self.views.insert(scope, view);
-                    return;
+                match self.apply(op, &mut next, scope, &mut view) {
+                    Ok(ids) => copies = ids,
+                    Err(e) => {
+                        self.error = e;
+                        self.views.insert(scope, view);
+                        return;
+                    }
                 }
             }
             if edit && (next != *c || unity) {
@@ -781,7 +783,15 @@ impl Editor {
                         },
                     );
                 } else {
-                    self.publish(p, c, next, r, unity)
+                    self.publish(p, c, next, r, unity);
+                }
+                if !copies.is_empty() && self.error.is_empty() {
+                    let (sources, targets) = copies.into_iter().unzip();
+                    p.managed
+                        .as_mut()
+                        .unwrap()
+                        .pins
+                        .snapshot(&state.doc, sources, Some(targets));
                 }
             }
         }

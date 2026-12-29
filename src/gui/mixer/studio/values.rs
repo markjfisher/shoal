@@ -1,59 +1,6 @@
 //! Stable columns for parameter gestures. Only the summary is rounded.
 use super::*;
 
-// Thousands of interactive rows would otherwise be laid out every frame.
-pub(super) fn bank_page(ui: &mut Ui, t: &Instance, inline: bool) -> Vec<usize> {
-    const PAGE: usize = 32;
-    let id = ui.make_persistent_id(("parameter-bank", t.id, inline));
-    let (mut query, mut page) = ui
-        .data(|d| d.get_temp::<(String, usize)>(id))
-        .unwrap_or_default();
-    if ui
-        .add(
-            TextEdit::singleline(&mut query)
-                .id(id.with("search"))
-                .hint_text("Find a parameter"),
-        )
-        .changed()
-    {
-        page = 0;
-    }
-    let search = query.trim().to_lowercase();
-    let rows: Vec<_> = t
-        .plugin
-        .ports
-        .iter()
-        .enumerate()
-        .filter(|(i, b)| {
-            (t.plugin.editable(*i) || inline && !b.audio && !b.input)
-                && (search.is_empty() || b.name.to_lowercase().contains(&search))
-        })
-        .map(|(i, _)| i)
-        .collect();
-    let last = rows.len().saturating_sub(1) / PAGE;
-    page = page.min(last);
-    ui.horizontal(|ui| {
-        if ui.add_enabled(page > 0, Button::new("Previous")).clicked() {
-            page -= 1;
-        }
-        if ui.add_enabled(page < last, Button::new("Next")).clicked() {
-            page += 1;
-        }
-        if rows.is_empty() {
-            ui.small("No matches");
-        } else {
-            ui.small(format!(
-                "{}–{} of {}",
-                page * PAGE + 1,
-                ((page + 1) * PAGE).min(rows.len()),
-                rows.len()
-            ));
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, (query, page)));
-    rows.into_iter().skip(page * PAGE).take(PAGE).collect()
-}
-
 pub(super) fn summary(value: f32, unit: &str) -> String {
     let number = if value == 0. {
         "0".into()

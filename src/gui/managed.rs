@@ -179,6 +179,8 @@ struct Completion {
     unknown: bool,
 }
 pub struct Attachment {
+    #[cfg(feature = "studio")]
+    pub pins: super::pins::Store,
     pub hold: Option<(String, std::os::unix::net::UnixStream)>,
     pub authority: Authority,
     slot: Slot,
@@ -218,8 +220,13 @@ impl Attachment {
                 ctx.request_repaint()
             }
         });
+        Self::attached(authority, slot)
+    }
+    fn attached(authority: Authority, slot: Slot) -> Self {
         Self {
             authority,
+            #[cfg(feature = "studio")]
+            pins: Default::default(),
             hold: None,
             slot,
             state: None,
@@ -230,6 +237,18 @@ impl Attachment {
             action: None,
             confirm: None,
         }
+    }
+    #[cfg(all(test, feature = "studio"))]
+    pub fn isolated(path: PathBuf) -> Self {
+        let mut a = Self::attached(
+            Authority {
+                remote: PathBuf::new(),
+                name: String::new(),
+            },
+            Arc::default(),
+        );
+        a.pins.path = Some(path);
+        a
     }
     fn submit(
         &mut self,
@@ -465,6 +484,14 @@ impl Attachment {
                     self.request = None;
                 }
             }
+        }
+        #[cfg(feature = "studio")]
+        if let Some(state) = &self.state {
+            self.pins.observe(
+                &state.doc,
+                status.id != 0 && !status.pending,
+                status.failed || status.unknown,
+            );
         }
         status
     }

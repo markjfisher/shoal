@@ -66,7 +66,9 @@ impl Editor {
         c: &mut Chain,
         scope: KeyId,
         v: &mut View,
-    ) -> Result<()> {
+    ) -> Result<Vec<(KeyId, KeyId)>> {
+        let duplicate = matches!(op, Action::Duplicate(_));
+        let mut copies = Vec::new();
         let op = if let Action::Duplicate(k) = op {
             Action::Paste(Box::new(snapshot(
                 c,
@@ -116,6 +118,14 @@ impl Editor {
                     );
                 }
                 g.insert(copy.root, v.wire)?;
+                if duplicate {
+                    copies.extend(
+                        t.processors
+                            .iter()
+                            .zip(&copy.processors)
+                            .map(|(a, b)| (a.id, b.id)),
+                    );
+                }
                 c.processors.extend(copy.processors);
                 v.select(id)
             }
@@ -184,6 +194,6 @@ impl Editor {
         let mut ids = vec![];
         root.plugin_ids(&mut ids);
         c.processors.retain(|p| ids.contains(&p.id));
-        Ok(())
+        Ok(copies)
     }
 }

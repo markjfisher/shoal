@@ -136,6 +136,10 @@ impl Patchbay {
         {
             self.notice = None;
         }
+        #[cfg(feature = "studio")]
+        if let Some(message) = self.managed.as_mut().and_then(|a| a.pins.notice.take()) {
+            self.warn(ctx, message);
+        }
         self.revision = v.revision;
         if !self.enabled || !matches!(v.phase, Phase::Live) || self.temporary {
             self.replace = false;

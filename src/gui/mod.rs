@@ -5,6 +5,8 @@ mod managed;
 mod mixer;
 mod navigation;
 mod patchbay;
+#[cfg(feature = "studio")]
+mod pins;
 #[cfg(feature = "gui-qa")]
 mod qa;
 mod racks;

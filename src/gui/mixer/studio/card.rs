@@ -247,6 +247,7 @@ impl Panel {
         let key = d.key(i);
         let saved = t.controls[&key];
         let (name, scale, unit) = units(t, i);
+        let name = self.parameters.name(t, i, name);
         let choices = d
             .metadata
             .as_ref()
@@ -383,6 +384,7 @@ impl Panel {
                 Instant::now(),
             )
         });
+        self.parameters.focus(id, i);
         self.draft = Some(Draft {
             id,
             key,
@@ -408,18 +410,16 @@ impl Panel {
         ui: &mut Ui,
         p: &mut Patchbay,
         state: &State,
-        _rack: KeyId,
+        enabled: bool,
         t: &Instance,
         n: usize,
         expanded: bool,
     ) {
         let d = &t.plugin;
-        let mut order = if expanded && d.large_bank() {
-            values::bank_page(ui, t, true)
-        } else {
-            (0..d.ports.len()).collect::<Vec<_>>()
-        };
-        if d.label == RN {
+        let custom = self.parameters.order(ui, p, state, t, true);
+        let pinned = custom.is_some();
+        let mut order = custom.unwrap_or_else(|| (0..d.ports.len()).collect());
+        if !pinned && d.label == RN {
             order.sort_by_key(|&i| match units(t, i).0 {
                 "Threshold" => 0,
                 "Grace" => 1,
@@ -431,13 +431,18 @@ impl Panel {
         for i in order {
             let b = &d.ports[i];
             if !d.editable(i) {
-                if expanded && !b.audio && !b.input {
+                if (expanded || pinned) && !b.audio && !b.input {
                     self.feedback_row(ui, t, i, p.status.pending);
+                    if !expanded {
+                        break;
+                    }
                 }
                 continue;
             }
             let shown = self.display_value(t, i);
-            self.parameter(ui, p, state, t, i, Some(n), &shown);
+            ui.add_enabled_ui(enabled || self.draft.is_some(), |ui| {
+                self.parameter(ui, p, state, t, i, Some(n), &shown)
+            });
             if !expanded {
                 break;
             }

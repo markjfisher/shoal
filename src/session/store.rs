@@ -587,6 +587,20 @@ mod tests {
     }
 }
 
+#[cfg(feature = "studio")]
+pub(crate) fn pins_path() -> Result<PathBuf> {
+    Ok(interface_path()?.with_file_name("parameter-pins.json"))
+}
+
+#[cfg(feature = "studio")]
+pub(crate) fn save_pins(path: &Path, data: &[u8]) -> Result<()> {
+    if data.len() > BYTES {
+        return Err("Parameter preferences are too large".into());
+    }
+    directory(path.parent().unwrap())?;
+    publish(path, data, false, false, |_| Ok(())).map_err(Into::into)
+}
+
 fn interface_path() -> Result<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

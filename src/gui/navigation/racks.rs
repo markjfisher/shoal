@@ -266,6 +266,12 @@ impl Navigation {
                     "duplicate_rack",
                 )
             {
+                self.patch
+                    .managed
+                    .as_mut()
+                    .unwrap()
+                    .pins
+                    .duplicate_rack(&s.doc, w.id);
                 self.patch.managed.as_mut().unwrap().action = Some((
                     "rack-plugin",
                     serde_json::to_string(&shoal::plugins::Edit::Duplicate { rack: w.id }).unwrap(),

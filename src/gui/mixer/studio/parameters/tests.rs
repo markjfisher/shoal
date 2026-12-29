@@ -1,0 +1,488 @@
+use super::*;
+use crate::session::Session;
+use shoal::plugins::{Chain, Descriptor, Port};
+use std::fs;
+
+struct Temp(std::path::PathBuf);
+impl Temp {
+    fn new() -> Self {
+        Self(
+            std::env::temp_dir()
+                .join(crate::session::uuid().unwrap())
+                .join("parameter-pins.json"),
+        )
+    }
+    fn patch(&self) -> Patchbay {
+        let mut p = Patchbay::default();
+        p.managed = Some(Attachment::isolated(self.0.clone()));
+        p
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+fn plugin(n: usize) -> Descriptor {
+    let mut ports = vec![
+        Port {
+            name: "Cutoff".into(),
+            input: true,
+            audio: false,
+            min: Some(0.),
+            max: Some(1.),
+            integer: false,
+            toggle: false,
+            default: 0.5,
+            logarithmic: false
+        };
+        n + 1
+    ];
+    ports[n].input = false;
+    ports[n].name = "Level".into();
+    Descriptor {
+        format: "LADSPA".into(),
+        sha256: "a".repeat(64),
+        maker: "Maker".into(),
+        name: "Synth".into(),
+        uid: 42,
+        label: "test".into(),
+        metadata: None,
+        ports,
+    }
+}
+fn fixture(plugin: Descriptor) -> (State, Rack) {
+    let mut doc = Session::new().unwrap();
+    let rack = Rack {
+        id: KeyId(1),
+        inputs: vec![],
+        stages: vec![],
+        outputs: vec![],
+        midi: None,
+    };
+    let t = Instance {
+        id: KeyId(2),
+        controls: Instance::defaults(&plugin),
+        plugin,
+        inputs: vec![],
+        outputs: vec![],
+        presets: Default::default(),
+        state: Default::default(),
+    };
+    doc.chains = Some(vec![Chain {
+        rack: rack.id,
+        network: None,
+        processors: vec![t],
+    }]);
+    (
+        State {
+            doc,
+            volumes: Default::default(),
+            data: Value::Null,
+            racks: None,
+        },
+        rack,
+    )
+}
+fn first(s: &State) -> &Instance {
+    &s.doc.chains.as_ref().unwrap()[0].processors[0]
+}
+fn pin(key: &str, alias: &str) -> Pin {
+    Pin {
+        key: key.into(),
+        alias: alias.into(),
+    }
+}
+
+#[test]
+fn small_defaults_large_search_and_readings() {
+    let tmp = Temp::new();
+    let mut p = tmp.patch();
+    let mut panel = Panel::default();
+    for n in [1, 32, 33, 2442] {
+        let (s, _) = fixture(plugin(n));
+        let t = first(&s);
+        let b = panel.parameters.bank(&mut p, &s, t);
+        assert_eq!(b.custom(), n > 32);
+        let mut w = Browser::new(t, &b);
+        assert_eq!(w.matches.len(), n + 1);
+        assert_eq!(w.rows[0].as_ref().unwrap().label.contains("[p0]"), n > 1);
+        w.query = format!("P{}", n - 1);
+        w.filter(&b);
+        assert_eq!(w.matches, vec![n - 1]);
+        w.select(n - 1, &b);
+        w.query.clear();
+        w.filter = Filter::Readings;
+        w.filter(&b);
+        assert_eq!(w.matches, [n]);
+        assert_eq!(w.selected, Some(n - 1));
+        assert_eq!(panel.reading_value(t, n, false).0, "—");
+        panel.shown = json!({"readings":{t.id.to_string():{t.plugin.key(n):0.75}}});
+        assert_eq!(panel.reading_value(t, n, false).0, "0.75");
+        assert_eq!(panel.reading_value(t, n, true).0, "—");
+    }
+    assert!(!tmp.0.exists());
+}
+
+#[test]
+fn preferences_follow_identity_preserve_sound_and_refuse_wrong_build() {
+    let tmp = Temp::new();
+    let (mut s, _) = fixture(plugin(3));
+    let t = first(&s);
+    let original = serde_json::to_vec(&s.doc).unwrap();
+    let mut p = tmp.patch();
+    let mut pins = vec![pin("p0", "Filter"), pin("p3", "Meter")];
+    reorder(&mut pins, 1, 0);
+    toggle(&mut pins, "p2");
+    toggle(&mut pins, "p2");
+    p.managed
+        .as_mut()
+        .unwrap()
+        .pins
+        .set(&s.doc.uuid, t.id, &pins::signature(t), pins);
+    assert!(p.managed.unwrap().action.is_none());
+    assert_eq!(serde_json::to_vec(&s.doc).unwrap(), original);
+    let mut p = tmp.patch();
+    let mut panel = Panel::default();
+    let b = panel.parameters.bank(&mut p, &s, t);
+    assert_eq!(b.order, [3, 0]);
+    assert!(b.custom());
+    let mut w = Browser::new(t, &b);
+    w.filter = Filter::Pinned;
+    w.filter(&b);
+    assert_eq!(w.matches, [3, 0]);
+    w.query = "METer".into();
+    w.filter(&b);
+    assert_eq!(w.matches, [3]);
+    s.doc.revision += 1;
+    s.doc.chains.as_mut().unwrap()[0].processors[0]
+        .plugin
+        .sha256 = "b".repeat(64);
+    let other = panel.parameters.bank(&mut p, &s, first(&s));
+    assert!(other.stale && other.order.is_empty());
+    let bad = br#"{"version":2,"layouts":[]}"#;
+    fs::write(&tmp.0, bad).unwrap();
+    let store = &mut p.managed.as_mut().unwrap().pins;
+    store.set(&s.doc.uuid, first(&s).id, &other.signature, vec![]);
+    assert!(store.error.is_some());
+    assert_eq!(fs::read(&tmp.0).unwrap(), bad);
+}
+
+#[test]
+fn duplicate_snapshot_waits_for_success_and_is_independent() {
+    for rack in [true, false] {
+        let tmp = Temp::new();
+        let mut p = tmp.patch();
+        let store = &mut p.managed.as_mut().unwrap().pins;
+        let (mut s, _) = fixture(plugin(2));
+        let t = first(&s);
+        let sig = pins::signature(t);
+        let id = t.id;
+        let mut copy = t.clone();
+        copy.id = KeyId(3);
+        let dest = copy.id;
+        let layout = vec![pin("p2", "Out"), pin("p1", "Tone")];
+        store.set(&s.doc.uuid, id, &sig, layout.clone());
+        let queue = |store: &mut pins::Store, doc: &Session| {
+            if rack {
+                store.duplicate_rack(doc, KeyId(1))
+            } else {
+                store.snapshot(doc, vec![id], Some(vec![dest]))
+            }
+        };
+        queue(store, &s.doc);
+        store.observe(&s.doc, true, true);
+        queue(store, &s.doc);
+        store.set(&s.doc.uuid, id, &sig, vec![]);
+        store.observe(&s.doc, rack, false);
+        let chains = s.doc.chains.as_mut().unwrap();
+        if rack {
+            chains.push(Chain {
+                rack: KeyId(4),
+                network: None,
+                processors: vec![copy],
+            });
+        } else {
+            chains[0].processors.push(copy);
+        }
+        s.doc.revision += 1;
+        store.observe(&s.doc, !rack, false);
+        assert_eq!(store.get(&s.doc.uuid, dest, &sig).0, layout);
+        assert!(store.get(&s.doc.uuid, id, &sig).0.is_empty());
+        store.set(&s.doc.uuid, dest, &sig, vec![pin("p0", "Changed")]);
+        assert!(store.get(&s.doc.uuid, id, &sig).0.is_empty());
+        assert!(store.get("different", dest, &sig).0.is_empty());
+    }
+}
+
+fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
+    let tmp = Temp::new();
+    let mut p = tmp.patch();
+    let (s, r) = fixture(plugin);
+    let t = first(&s);
+    let mut panel = Panel::default();
+    let b = panel.parameters.bank(&mut p, &s, t);
+    let mut w = Browser::new(t, &b);
+    let last = (0..t.plugin.ports.len())
+        .rev()
+        .find(|&i| t.plugin.editable(i))
+        .unwrap();
+    let key = t.plugin.key(last);
+    w.query = key.clone();
+    w.filter(&b);
+    assert!(w.matches.contains(&last));
+    w.select(last, &b);
+    w.query.clear();
+    w.filter(&b);
+    let count = w.matches.len();
+    panel.parameters.window = Some(w);
+    let ctx = Context::default();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 580.))),
+        ..Default::default()
+    };
+    for frame in 0..5 {
+        p.enabled = frame >= 3;
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            panel.parameter_window(ui.ctx(), &mut p, &s, &r, "Keys", true, false)
+        });
+        assert!(out.shapes.len() < 1000, "{} shapes", out.shapes.len());
+        out.textures_delta.clear();
+        assert!(panel.draft.is_none() && p.managed.as_ref().unwrap().action.is_none());
+        assert_eq!(
+            panel.parameters.window.as_ref().unwrap().selected,
+            Some(last)
+        );
+    }
+    #[cfg(feature = "gui-qa")]
+    if t.plugin.format == "VST3" {
+        let pos = Pos2::from(p.buttons["plugin_slider"]);
+        assert!(raw.screen_rect.unwrap().contains(pos));
+        for pressed in [true, false] {
+            let mut input = raw.clone();
+            input.events = vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ];
+            let mut out = ctx.run_ui(input, |ui| {
+                panel.parameter_window(ui.ctx(), &mut p, &s, &r, "Keys", true, false);
+            });
+            out.textures_delta.clear();
+        }
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            panel.flush_gesture(ui, &mut p, &s, r.id, true)
+        });
+        out.textures_delta.clear();
+        let (_, body, _) = p.managed.as_mut().unwrap().action.take().unwrap();
+        assert!(
+            matches!(serde_json::from_str::<Edit>(&body).unwrap(),Edit::Set{id,key:k,temporary:false,..} if id==t.id && k==key)
+        );
+    }
+    let mut input = raw;
+    input.events.push(Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    let _ = ctx.run_ui(input, |ui| {
+        panel.parameter_window(ui.ctx(), &mut p, &s, &r, "Keys", true, false)
+    });
+    assert!(!panel.browsing_parameters());
+    (b.editable, count - b.editable)
+}
+#[test]
+fn narrow_and_wide_browser_uses_visible_rows_and_escape() {
+    for width in [395., 1180.] {
+        assert_eq!(render(plugin(2442), width), (2442, 1));
+    }
+}
+
+#[test]
+#[ignore = "optional read-only owner instrument catalogue"]
+fn owner_instruments() {
+    let file = std::env::var_os("SHOAL_TEST_CATALOGUE").unwrap();
+    let data: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    for (name, format, expected) in [
+        ("Pigments", "VST3", (2442, 29)),
+        ("Surge XT", "VST3", (775, 0)),
+        ("Mono Amplifier", "LADSPA", (1, 0)),
+        ("RNNoise suppression for voice", "LV2", (4, 1)),
+    ] {
+        let plugin: Descriptor = serde_json::from_value(
+            data.as_object()
+                .unwrap()
+                .values()
+                .filter_map(|v| v["Ok"].as_array())
+                .flatten()
+                .find(|x| x["name"] == name && x["format"] == format)
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        assert_eq!(render(plugin, 900.), expected);
+    }
+}
+
+#[test]
+fn view_can_pin_and_edit_uses_the_selected_key_only() {
+    let tmp = Temp::new();
+    let mut p = tmp.patch();
+    let mut plugin = plugin(2442);
+    plugin.ports[2441].name = "Last switch".into();
+    plugin.ports[2441].toggle = true;
+    plugin.ports[2441].default = 0.;
+    let (s, r) = fixture(plugin);
+    let t = first(&s);
+    let mut panel = Panel::default();
+    let b = panel.parameters.bank(&mut p, &s, t);
+    let mut w = Browser::new(t, &b);
+    w.query = "Last switch".into();
+    w.filter(&b);
+    w.select(2441, &b);
+    panel.parameters.window = Some(w);
+    let ctx = Context::default();
+    let draw = |panel: &mut Panel, p: &mut Patchbay, events: Vec<Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 768.))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            panel.flush_gesture(ui, p, &s, r.id, true);
+            panel.parameter_window(ui.ctx(), p, &s, &r, "Keys", true, false);
+        });
+        out.textures_delta.clear();
+        out
+    };
+    let point = |out: &FullOutput, text: &str| {
+        out.shapes
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                Shape::Text(x) if x.galley.text() == text => Some(x.pos + x.galley.size() * 0.5),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {text}"))
+    };
+    let click = |panel: &mut Panel, p: &mut Patchbay, pos: Pos2| {
+        for pressed in [true, false] {
+            draw(
+                panel,
+                p,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        draw(panel, p, vec![])
+    };
+    for _ in 0..3 {
+        draw(&mut panel, &mut p, vec![]);
+    }
+    let out = draw(&mut panel, &mut p, vec![]);
+    let row_pos = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(x) if x.galley.text() == "Pin" => Some(x.pos + x.galley.size() * 0.5),
+            _ => None,
+        })
+        .unwrap();
+    click(&mut panel, &mut p, row_pos + vec2(90., 0.));
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    draw(&mut panel, &mut p, vec![key(Key::P, Modifiers::NONE)]);
+    let out = draw(&mut panel, &mut p, vec![]);
+    assert_eq!(panel.parameters.bank(&mut p, &s, t).order, [2441]);
+    let out = click(&mut panel, &mut p, point(&out, "Unpin"));
+    assert!(panel.parameters.bank(&mut p, &s, t).order.is_empty());
+    let out = click(&mut panel, &mut p, point(&out, "Pin"));
+    assert_eq!(panel.parameters.bank(&mut p, &s, t).order, [2441]);
+    click(&mut panel, &mut p, point(&out, "Last switch"));
+    assert!(p.managed.as_ref().unwrap().action.is_none());
+    p.enabled = true;
+    let out = draw(&mut panel, &mut p, vec![]);
+    click(&mut panel, &mut p, point(&out, "Last switch"));
+    let (op, body, _) = p.managed.as_mut().unwrap().action.take().expect("edit");
+    assert_eq!(op, "rack-plugin");
+    assert!(
+        matches!(serde_json::from_str::<Edit>(&body).unwrap(),Edit::Set{id,key,value:1.,temporary:false,..} if id==t.id && key=="p2441")
+    );
+}
+
+#[test]
+fn scrolling_and_idle_frames_only_draw_the_viewport() {
+    let tmp = Temp::new();
+    let mut p = tmp.patch();
+    let ctx = Context::default();
+    for n in [775, 2442] {
+        let (s, _) = fixture(plugin(n));
+        let t = first(&s);
+        let mut panel = Panel::default();
+        let b = panel.parameters.bank(&mut p, &s, t);
+        let mut window = Browser::new(t, &b);
+        for offset in [0., 0., 7500., 15000.] {
+            let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                ui.set_width(680.);
+                let scroll = ScrollArea::vertical()
+                    .max_height(300.)
+                    .vertical_scroll_offset(offset);
+                panel.parameter_list(ui, &mut window, &b, t, scroll, false, false);
+            });
+            out.textures_delta.clear();
+            let visible = out
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,Shape::Text(x) if x.galley.text()=="Pin"))
+                .count();
+            assert!(
+                (1..=12).contains(&visible),
+                "{n} at {offset}: {visible} rows"
+            );
+            assert!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape,Shape::Text(x) if x.galley.text().starts_with("[p0]"))
+                ) == (offset == 0.)
+            );
+        }
+    }
+}
+
+#[test]
+fn close_on_session_or_processor_loss() {
+    for change_session in [true, false] {
+        let tmp = Temp::new();
+        let mut p = tmp.patch();
+        let (mut s, r) = fixture(plugin(10));
+        let mut panel = Panel::default();
+        let t = first(&s);
+        let b = panel.parameters.bank(&mut p, &s, t);
+        panel.parameters.window = Some(Browser::new(t, &b));
+        if change_session {
+            s.doc.uuid = crate::session::uuid().unwrap();
+        } else {
+            s.doc.chains = None;
+        }
+        panel.parameter_window(&Context::default(), &mut p, &s, &r, "Keys", true, false);
+        assert!(!panel.browsing_parameters());
+    }
+}

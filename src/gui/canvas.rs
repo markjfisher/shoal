@@ -873,7 +873,16 @@ impl<'a> Scene<'a> {
 }
 
 fn over_floating_window(ui: &Ui, nav: &Navigation) -> bool {
-    (nav.devices_open()
+    #[cfg(feature = "studio")]
+    let parameters = nav
+        .mixer
+        .as_ref()
+        .and_then(|page| page.studio.as_ref())
+        .is_some_and(|panel| panel.browsing_parameters());
+    #[cfg(not(feature = "studio"))]
+    let parameters = false;
+    (parameters
+        || nav.devices_open()
         || nav.performance_open()
         || nav.patch.managed.as_ref().is_some_and(|a| a.open))
         && ui
