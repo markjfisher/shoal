@@ -41,6 +41,20 @@ the user data directory to locate yabridge. When loading a large VST3 bank,
 the supervisor allows up to eight seconds for missing worker updates.
 Acknowledgement ends this allowance early.
 
+### Wine audio during discovery
+
+On 29 December, a fresh Pigments scan on a private PipeWire server created
+yabridge capture and playback streams requesting 256 frames at 48 kHz.
+The desktop Clarett had stalled twice after fresh scans with different
+capture and playback periods. A longer stop with cached discovery allowed
+both streams to suspend and resume at 1,024 frames without a stall.
+
+Shoal sets `PULSE_SERVER=unix:/dev/null` in plugin subprocesses so Wine's
+device checks cannot open the usual PulseAudio streams. The rack still uses
+native PipeWire and supplies plugin audio through the host. A fresh scan
+under the same private conditions found Pigments without either stream.
+This client setting leaves direct device access outside its scope. See [Recover stalled racks](../productionizing/owner.md#recover-stalled-racks).
+
 ## Choices reviewed before implementation
 
 - Inspected [Effekt 0.1.0](https://docs.rs/effekt/0.1.0/effekt/) and matching core, VST3 and CLAP sources. Both adapters allocate in process calls and advertise stereo layouts. The VST3 state path covers the component alone. Those constraints conflict with the callback and controller requirements.

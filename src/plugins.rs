@@ -5,6 +5,22 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
 };
+/// Wine probes PulseAudio devices even during discovery. Those temporary
+/// streams can wake hardware and change its quantum before the racks bind.
+/// Plugin audio travels through host buffers. Keep native PipeWire available
+/// for the worker and leave the desktop environment alone.
+pub fn plugin_audio_env(cmd: &mut std::process::Command) {
+    cmd.env("PULSE_SERVER", "unix:/dev/null");
+}
+
+pub fn helper_command() -> std::io::Result<std::process::Command> {
+    let mut cmd =
+        std::process::Command::new(std::env::current_exe()?.with_file_name("shoal-ladspa"));
+    plugin_audio_env(&mut cmd);
+    cmd.env("SHOAL_STUDIO_PARENT", std::process::id().to_string());
+    Ok(cmd)
+}
+
 /// Allow one full session's modern plugin budget plus protocol framing.
 pub const EFFECT_BYTES: usize = 2 * 1024 * 1024;
 pub const EDITOR_BYTES: usize = EFFECT_BYTES + 4096;

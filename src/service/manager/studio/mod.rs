@@ -11,13 +11,8 @@ mod discovery;
 mod runner;
 use runner::Runner;
 fn helper() -> Result<Command> {
-    let exe = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("shoal-ladspa");
-    let mut cmd = Command::new(exe);
-    cmd.env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    let mut cmd = shoal::plugins::helper_command().map_err(|e| e.to_string())?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
     Ok(cmd)
 }
 struct Adjustment {

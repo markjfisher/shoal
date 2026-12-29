@@ -71,7 +71,7 @@ fn parse(
     text: String,
 ) -> Result<Conversion, String> {
     use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let catalog: Catalog = serde_json::from_value(state.data["studio"]["catalog"].clone())
         .map_err(|e| e.to_string())?;
     let path = catalog.resolve(&t.plugin)?;
@@ -91,10 +91,9 @@ fn parse(
                 rustix::net::sockopt::set_socket_send_buffer_size(&local, data.len() + 4096)?;
             }
             local.send(&data)?;
-            let mut child = Command::new(std::env::current_exe()?.with_file_name("shoal-ladspa"))
+            let mut child = shoal::plugins::helper_command()?
                 .arg("parse-value")
                 .arg(path)
-                .env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
                 .env_remove("SHOAL_D5_CHILD")
                 .env_remove("SHOAL_SESSION_FILE")
                 .stdin(Stdio::from(OwnedFd::from(remote)))

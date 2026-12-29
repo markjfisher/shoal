@@ -23,6 +23,47 @@ mod diagnostic;
 pub(super) mod live;
 const CONTROL: Duration = Duration::from_millis(600);
 const CALLBACK: Duration = Duration::from_millis(750);
+const CALLBACK_FAULT: &str = "Callback watchdog";
+const SHARED_STALL: &str = "Several racks stalled together · check the PipeWire clock and audio interface before restarting racks";
+
+// Describe correlated symptoms without weakening the watchdog or assuming
+// the server failed. An explicit restart remains necessary for each hold.
+fn record_stall(
+    failures: &mut HashMap<Id, String>,
+    last: &mut Option<(Id, Instant)>,
+    id: Id,
+    now: Instant,
+) {
+    let mut reason = CALLBACK_FAULT;
+    if let Some((other, when)) = last.replace((id, now))
+        && other != id
+        && now.duration_since(when) <= CALLBACK
+        && let Some(previous) = failures.get_mut(&other)
+        && matches!(previous.as_str(), CALLBACK_FAULT | SHARED_STALL)
+    {
+        *previous = SHARED_STALL.into();
+        reason = SHARED_STALL;
+    }
+    failures.insert(id, reason.into());
+}
+
+#[test]
+fn concurrent_callback_faults_suggest_clock_checks() {
+    let mut failures = HashMap::new();
+    let mut last = None;
+    let now = Instant::now();
+    record_stall(&mut failures, &mut last, Id(1), now);
+    assert_eq!(failures[&Id(1)], CALLBACK_FAULT);
+    record_stall(&mut failures, &mut last, Id(2), now + CONTROL);
+    assert_eq!(failures[&Id(1)], SHARED_STALL);
+    assert_eq!(failures[&Id(2)], SHARED_STALL);
+    record_stall(&mut failures, &mut last, Id(3), now + LAUNCH);
+    assert_eq!(failures[&Id(3)], CALLBACK_FAULT);
+    failures.remove(&Id(3));
+    record_stall(&mut failures, &mut last, Id(4), now + LAUNCH);
+    assert_eq!(failures[&Id(4)], CALLBACK_FAULT);
+}
+
 const LAUNCH: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,6 +107,7 @@ pub(super) struct Supervisor {
     pub(super) pid: i32,
     held: HashSet<Id>,
     local_faults: HashSet<Id>,
+    last_stall: Option<(Id, Instant)>,
     next: u64,
     workers: HashMap<Id, Worker>,
     failures: HashMap<Id, String>,
@@ -172,6 +214,7 @@ impl Supervisor {
     // A server outage retires a whole generation. Do not turn that into
     // independent rack failures or clear genuine faults and explicit stops.
     pub fn retire_server(&mut self) {
+        self.last_stall = None;
         self.workers.clear();
         // A worker can lose its socket before the observer reports EOF.
         // Verified rack faults are held by flush_faults. A launch or channel
@@ -307,6 +350,7 @@ impl Supervisor {
             diagnostic: false,
             held: HashSet::new(),
             local_faults: HashSet::new(),
+            last_stall: None,
             next: 0,
             workers: HashMap::new(),
             failures: HashMap::new(),
@@ -407,7 +451,16 @@ impl Supervisor {
                 if !lost {
                     self.local_faults.insert(*id);
                 }
-                self.failures.insert(*id, reason);
+                if reason == CALLBACK_FAULT {
+                    record_stall(
+                        &mut self.failures,
+                        &mut self.last_stall,
+                        *id,
+                        Instant::now(),
+                    );
+                } else {
+                    self.failures.insert(*id, reason);
+                }
                 changed = true;
                 return false;
             }
@@ -516,6 +569,7 @@ impl Worker {
             .arg(&launch);
         #[cfg(feature = "production")]
         if m.muted.as_ref().is_some_and(|s| s.live_gate.is_some()) {
+            shoal::plugins::plugin_audio_env(&mut cmd);
             cmd.env("SHOAL_LIVE_WORKER", "1");
             // The yabridge chainloader requires PATH even when installed in
             // XDG_DATA_HOME. Keep the worker's private HOME and clean environment.
@@ -692,7 +746,7 @@ impl Worker {
         // The callback counter travels in that same heartbeat. A fresh
         // heartbeat with stalled audio still fails during plugin loading.
         } else if !heartbeat_missing && self.progress.elapsed() > CALLBACK {
-            return Err("Callback watchdog".into());
+            return Err(CALLBACK_FAULT.into());
         }
         Ok(())
     }

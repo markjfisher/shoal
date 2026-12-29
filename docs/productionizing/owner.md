@@ -45,6 +45,8 @@ systemctl --user is-enabled shoal.service
 
 Check that the expected studio and racks are active. If login startup was enabled before the upgrade, the last command should still print `enabled`. The installer keeps your XDG files. No migration or repeat enable step is needed. Run `shoal` to reopen the GUI whenever you like.
 
+If multiple racks stop together after an upgrade, see [Recover stalled racks](#recover-stalled-racks).
+
 ### Upgrade a manually started studio
 
 ```bash
@@ -62,6 +64,33 @@ shoal
 ```
 
 Confirm the expected studio, five healthy racks unless deliberately stopped, saved layout and stereo playback. Waiting players can reconnect on launch. Check any review items individually. Session **Import** and **Export** open the desktop chooser directly through optional Zenity. Cancel the chooser to type an absolute path. **Save as** creates an independent library session and offers Export for a portable JSON file. See [file workflows](../design/ui-conventions.md#files-and-library-objects). See [reversal](#normal-operation-and-reversal) for a downgrade or [manager handover](#one-manager-at-a-time) for Carla.
+
+## Recover stalled racks
+
+Run `shoal status`. A single **Callback watchdog** failure calls for checking
+that rack and its plugins. If several racks stall together, check `pw-top`
+for a shared driver with rising ERR counts. Press Q to quit. Shoal holds
+failed racks across service restarts to keep them silent until reviewed.
+Leave deliberately stopped racks alone.
+
+On the Clarett 4Pre USB at 48 kHz, a stalled driver with 1,024-frame capture
+and 256-frame playback periods recovered with a temporary quantum of 256.
+This affects the entire desktop. Pause playback and lower monitoring first.
+Check `pw-metadata -n settings` and only use this example when
+`clock.force-quantum` is initially 0 and the device supports 256 frames.
+
+```bash
+pw-metadata -n settings 0 clock.force-quantum 256
+sleep 1
+pw-metadata -n settings 0 clock.force-quantum 0
+```
+
+The last command restores automatic selection. Check that errors have
+stopped increasing. In Shoal, enable editing, open **Racks**, select each
+affected rack and choose **Restart…**. Review the routes and confirm.
+Check `shoal status` for bound racks and expected routes before raising
+monitoring. If the clock stalls again, leave the affected racks held and
+capture `shoal status` and `pw-top` before further changes.
 
 ## If PipeWire restarts
 

@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     io::ErrorKind,
     os::{fd::OwnedFd, unix::net::UnixDatagram},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
 };
 
 #[derive(Default)]
@@ -203,16 +203,13 @@ impl Editor {
                 .map_err(|e| e.to_string())?;
         }
         socket.send(&initial).map_err(|e| e.to_string())?;
-        let helper = std::env::current_exe()
+        let child = shoal::plugins::helper_command()
             .map_err(|e| e.to_string())?
-            .with_file_name("shoal-ladspa");
-        let child = Command::new(helper)
             .arg("editor")
             .arg(path)
             .arg(&t.plugin.sha256)
             .arg(&t.plugin.label)
             .arg(scale.to_string())
-            .env("SHOAL_STUDIO_PARENT", std::process::id().to_string())
             .env_remove("SHOAL_D5_CHILD")
             .env_remove("SHOAL_SESSION_FILE")
             .stdin(Stdio::from(OwnedFd::from(remote)))
