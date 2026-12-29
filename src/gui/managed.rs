@@ -613,7 +613,7 @@ impl Navigation {
         let ready = !self.patch.status.pending && self.idle();
         let mut confirm = a.confirm.clone();
         let patch = &mut self.patch;
-        let index = Index::new(g);
+        let index = Index::new(g.routing());
         let nodes: std::collections::HashMap<_, _> = s
             .doc
             .nodes
@@ -862,12 +862,14 @@ impl Navigation {
                                 let (title, dest) = s.rack_endpoint(end).unwrap_or_else(|| {
                                     (
                                         format!("{} / {}", display(end), end.port),
-                                        index.endpoint(&nodes, end, out).ok().map(
-                                            |(node, port)| Target {
+                                        index
+                                            .endpoint(&nodes, end, out)
+                                            .ok()
+                                            .map(|e| g.canvas_end(e))
+                                            .map(|(node, port)| Target {
                                                 node,
                                                 port: Some(port),
-                                            },
-                                        ),
+                                            }),
                                     )
                                 });
                                 let b = ui.add_enabled(dest.is_some(), Button::new(title));

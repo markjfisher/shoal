@@ -504,6 +504,7 @@ mod tests {
                     media: None,
                     physical: None,
                     monitor: None,
+                    alsa_card: None,
                 },
             );
         }
@@ -621,6 +622,7 @@ mod tests {
                         media: None,
                         physical: None,
                         monitor: None,
+                        alsa_card: None,
                     },
                 );
             }

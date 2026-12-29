@@ -111,6 +111,9 @@ pub enum Facts {
         media: Option<Media>,
         physical: Option<bool>,
         monitor: Option<bool>,
+        /// Live grouping evidence only. ALSA numbers can change on reconnect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alsa_card: Option<u32>,
     },
     Link {
         output_node: u32,
@@ -425,6 +428,7 @@ mod tests {
             media: None,
             physical: None,
             monitor: None,
+            alsa_card: None,
         }
     }
 

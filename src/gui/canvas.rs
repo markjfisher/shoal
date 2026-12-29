@@ -318,7 +318,8 @@ impl<'a> Scene<'a> {
         }
         if let Some(plan) = &nav.patch.preview {
             for leg in &plan.legs {
-                self.lit.extend([leg.pair.0, leg.pair.1]);
+                self.lit
+                    .extend([graph.canvas_end(leg.pair.0), graph.canvas_end(leg.pair.1)]);
             }
         }
         let mut canvas = ui.new_child(UiBuilder::new().max_rect(body));
@@ -378,8 +379,15 @@ impl<'a> Scene<'a> {
             );
             for (side, ports) in [(r.left(), &card.inputs), (r.right(), &card.outputs)] {
                 for (j, port) in ports.iter().enumerate() {
-                    if let Facts::Port { channel, .. } = &port.record.facts {
-                        colors.insert(port.key, channel_color(channel.as_deref()));
+                    if let Facts::Port { channel, media, .. } = &port.record.facts {
+                        colors.insert(
+                            port.key,
+                            if *media == Some(Media::Midi) {
+                                GOLD
+                            } else {
+                                channel_color(channel.as_deref())
+                            },
+                        );
                     }
                     self.pins.insert(
                         (card.node.key, port.key),
@@ -405,8 +413,11 @@ impl<'a> Scene<'a> {
             ));
         };
         for pair in &nav.patch.pending {
-            if !graph.wires.iter().any(|w| pair.matches(w))
-                && let (Some(a), Some(b)) = (self.pins.get(&pair.0), self.pins.get(&pair.1))
+            if !graph.routing().wires.iter().any(|w| pair.matches(w))
+                && let (Some(a), Some(b)) = (
+                    self.pins.get(&graph.canvas_end(pair.0)),
+                    self.pins.get(&graph.canvas_end(pair.1)),
+                )
             {
                 dashed(*a, *b, GOLD);
             }
@@ -414,7 +425,11 @@ impl<'a> Scene<'a> {
         if let Some(plan) = &nav.patch.preview {
             for l in &plan.legs {
                 if l.existing.is_none() {
-                    dashed(self.pins[&l.pair.0], self.pins[&l.pair.1], GOLD);
+                    dashed(
+                        self.pins[&graph.canvas_end(l.pair.0)],
+                        self.pins[&graph.canvas_end(l.pair.1)],
+                        GOLD,
+                    );
                 }
             }
         } else if let Some(drag) = nav.patch.drag
@@ -640,6 +655,8 @@ impl<'a> Scene<'a> {
             ("Device", GOLD)
         } else if class.starts_with("Stream/") {
             ("Application", BLUE)
+        } else if class == "Midi/Device" {
+            ("MIDI device", GOLD)
         } else if class == "Audio/Source/Virtual" {
             ("Virtual source", LILAC)
         } else if class == "Audio/Source" {
@@ -691,7 +708,7 @@ impl<'a> Scene<'a> {
             .or(description.as_deref())
             .unwrap_or("Unnamed");
         let tag = kind;
-        let id = card.node.key.id;
+        let id = card.node.record.id;
         let left = header.with_max_x(
             nav.level_rect(card.node.key)
                 .or_else(|| nav.meter_rect(card.node.key))
@@ -766,7 +783,15 @@ impl<'a> Scene<'a> {
                 {
                     text.push_str(&format!(" {ch}"))
                 }
-                if *physical == Some(true) {
+                if class == "Midi/Device" {
+                    let short = display.split_once(": ").map_or(display, |(_, s)| s);
+                    let short = short
+                        .strip_suffix(" (capture)")
+                        .or_else(|| short.strip_suffix(" (playback)"))
+                        .unwrap_or(short);
+                    let dir = if input { "In" } else { "Out" };
+                    text = format!("{dir} · {short}");
+                } else if *physical == Some(true) {
                     text.insert_str(0, "HW ")
                 }
                 let connected = links.get(&key);
@@ -835,7 +860,11 @@ impl<'a> Scene<'a> {
                     "{}   /   {display}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
                     nav.patch.rack_name(card.node.key).unwrap_or(title),
                     port.key.id,
-                    channel.as_deref().unwrap_or("Unknown channel"),
+                    if *media == Some(Media::Midi) {
+                        "All channels"
+                    } else {
+                        channel.as_deref().unwrap_or("Unknown channel")
+                    },
                     format.as_deref().unwrap_or("Unknown format")
                 ));
             }
@@ -896,6 +925,7 @@ mod tests {
             media: None,
             physical: None,
             monitor: None,
+            alsa_card: None,
         }
     }
 
@@ -1286,6 +1316,21 @@ mod tests {
                     }
                 }
             }
+            if kind == Media::Midi {
+                if let Facts::Node { class, .. } = &mut g.cards[0].node.record.facts {
+                    *class = Some("Midi/Bridge".into());
+                }
+                if let Facts::Port {
+                    alsa_card, name, ..
+                } = &mut g.cards[0].outputs[0].record.facts
+                {
+                    *alsa_card = Some(5);
+                    *name = Some("LPK25: MIDI 1 (capture)".into());
+                }
+            }
+            let g = g.for_canvas();
+            let source = g.canvas_end((inv.token(1), inv.token(3))).0;
+            assert_eq!(source != inv.token(1), kind == Media::Midi);
             let mut nav = Navigation::default();
             nav.sync(&g, 1, clip, true);
             nav.patch.enabled = true;
@@ -1293,7 +1338,7 @@ mod tests {
                 scale,
                 offset: [0., 0.],
             };
-            nav.ws.positions.insert(inv.token(1), [0., 0.]);
+            nav.ws.positions.insert(source, [0., 0.]);
             nav.ws
                 .positions
                 .insert(inv.token(2), [1200. / scale, 400. / scale]);

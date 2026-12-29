@@ -410,7 +410,7 @@ impl Library {
                     ui.label("Shoal will check the processors before closing the current racks.");
                 }
             }
-            let index = nav.patch.rack_index(g);
+            let index = nav.patch.rack_index(g.routing());
             let missing = s
                 .nodes
                 .iter()

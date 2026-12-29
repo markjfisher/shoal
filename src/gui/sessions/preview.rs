@@ -3,7 +3,7 @@ use super::*;
 use std::collections::HashMap;
 pub(super) fn graph(ui: &mut Ui, s: &Session, nav: &Navigation, g: &Graph, h: f32) {
     let cols = (ui.available_width() / 105.).floor().max(1.) as usize;
-    let index = nav.patch.rack_index(g);
+    let index = nav.patch.rack_index(g.routing());
     let mut nodes = Vec::new();
     let mut missing = 0;
     for n in &s.nodes {

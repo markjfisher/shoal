@@ -28,6 +28,7 @@ fn port(node: u32, channel: &str, direction: Direction) -> Facts {
         name: None,
         physical: None,
         monitor: None,
+        alsa_card: None,
     }
 }
 fn fixture() -> Inventory {

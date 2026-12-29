@@ -22,6 +22,11 @@ evidence on every port. MIDI and audio feedback checks follow separate paths.
   paused route stayed idle and an external link survived resume, forget
   and service shutdown. PipeWire logged buffer and unknown control warnings
   during negotiation. The recorded event bytes matched on both runs.
-- Desktop hardware review is pending. UMP matching was checked in the model,
+- The canvas groups named hardware ports by live ALSA card within each
+  bridge. A read-only check found separate LPK25 and Clarett 4Pre USB MIDI
+  cards and centred the LPK25 from search. Automated checks cover dragging
+  from both ends, routing through the original bridge, link removal and
+  position recall after ALSA renumbering.
+- Physical event delivery is pending desktop review. UMP matching was checked in the model,
   without a physical UMP device. No protocol conversion, instrument hosting,
   event processing or controller mapping is included.

@@ -409,6 +409,7 @@ fn bind(
                     format,
                     physical: p.flag("port.physical"),
                     monitor: p.flag("port.monitor"),
+                    alsa_card: p.number("api.alsa.card"),
                 }
             }
         }),

@@ -29,10 +29,135 @@ pub struct Graph {
     pub devices: Vec<Item>,
     pub cards: Vec<Card>,
     pub wires: Vec<Wire>,
+    #[serde(skip)]
+    midi: Option<std::sync::Arc<MidiProjection>>,
+}
+
+// Physical MIDI cards are canvas objects only. Preserve the original
+// snapshot for all patch decisions, including review labels and ownership.
+struct MidiProjection {
+    routing: Graph,
+    // Port token -> (real bridge, displayed device)
+    ports: HashMap<Token, (Token, Token)>,
+}
+
+impl Graph {
+    pub fn routing(&self) -> &Self {
+        self.midi.as_ref().map_or(self, |m| &m.routing)
+    }
+
+    pub fn canvas_end(&self, (node, port): (Token, Token)) -> (Token, Token) {
+        if let Some(&(bridge, device)) = self.midi.as_ref().and_then(|m| m.ports.get(&port))
+            && node == bridge
+        {
+            return (device, port);
+        }
+        (node, port)
+    }
+
+    #[cfg(feature = "gui")]
+    pub fn routing_end(&self, (node, port): (Token, Token)) -> (Token, Token) {
+        if let Some(&(bridge, device)) = self.midi.as_ref().and_then(|m| m.ports.get(&port))
+            && node == device
+        {
+            return (bridge, port);
+        }
+        (node, port)
+    }
+
+    fn split_midi(self) -> Self {
+        let mut ports = HashMap::new();
+        let mut devices = BTreeMap::new();
+        for bridge in &self.cards {
+            let Facts::Node {
+                class: Some(class), ..
+            } = &bridge.node.record.facts
+            else {
+                continue;
+            };
+            if class != "Midi/Bridge" {
+                continue;
+            }
+            for p in bridge.inputs.iter().chain(&bridge.outputs) {
+                let Facts::Port {
+                    alsa_card: Some(card),
+                    name: Some(name),
+                    direction,
+                    media: Some(crate::model::Media::Midi),
+                    ..
+                } = &p.record.facts
+                else {
+                    continue;
+                };
+                let Some((title, _)) = name.split_once(": ") else {
+                    continue;
+                };
+                if title.trim().is_empty() {
+                    continue;
+                }
+                let device = devices
+                    .entry((bridge.node.key.id, *card))
+                    .or_insert_with(|| {
+                        let mut node = bridge.node.clone();
+                        // The first port is unique in this snapshot. Its full
+                        // token expires with the port and is never persisted.
+                        node.key = p.key;
+                        if let Facts::Node {
+                            name,
+                            description,
+                            class,
+                            ..
+                        } = &mut node.record.facts
+                        {
+                            *name = Some(title.into());
+                            *description = Some(title.into());
+                            *class = Some("Midi/Device".into());
+                        }
+                        Card {
+                            node,
+                            inputs: vec![],
+                            outputs: vec![],
+                        }
+                    });
+                ports.insert(p.key, (bridge.node.key, device.node.key));
+                match direction {
+                    Direction::Input => device.inputs.push(p.clone()),
+                    Direction::Output => device.outputs.push(p.clone()),
+                }
+            }
+        }
+        if ports.is_empty() {
+            return self;
+        }
+        let mut canvas = self.clone();
+        canvas.cards.retain_mut(|c| {
+            let before = c.inputs.len() + c.outputs.len();
+            c.inputs.retain(|p| !ports.contains_key(&p.key));
+            c.outputs.retain(|p| !ports.contains_key(&p.key));
+            before == 0 || !c.inputs.is_empty() || !c.outputs.is_empty()
+        });
+        canvas.cards.extend(devices.into_values());
+        for wire in &mut canvas.wires {
+            for end in [&mut wire.from, &mut wire.to] {
+                if let Some(&(_, device)) = ports.get(&end.1) {
+                    end.0 = device;
+                }
+            }
+        }
+        canvas.midi = Some(std::sync::Arc::new(MidiProjection {
+            routing: self,
+            ports,
+        }));
+        canvas
+    }
 }
 
 #[cfg(feature = "gui")]
 impl Card {
+    pub fn midi_device(&self) -> bool {
+        self.node.key.id != self.node.record.id
+    }
+
     pub fn video_only(&self) -> bool {
         matches!(&self.node.record.facts, Facts::Node {class:Some(class), ..}
             if class.starts_with("Video/") || matches!(class.as_str(), "Stream/Input/Video" | "Stream/Output/Video"))
@@ -150,7 +275,7 @@ impl Graph {
                 name: Some(name), class: None, device: None, ..
             } if matches!(name.as_str(), "Dummy-Driver" | "Freewheel-Driver"))
         });
-        self
+        self.split_midi()
     }
 
     /// Group directed layers, keeping unlinked endpoints separate. Break cycles

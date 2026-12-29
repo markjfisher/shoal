@@ -320,6 +320,7 @@ impl<'a> Index<'a> {
 }
 
 pub fn preview(session: &Session, g: &Graph, owned: &HashSet<Token>) -> Vec<String> {
+    let g = g.routing();
     let index = Index::new(g);
     let nodes = session
         .nodes

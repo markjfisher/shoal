@@ -123,6 +123,7 @@ fn port(parent: u32, name: &str, direction: Direction) -> Facts {
         media: Some(Media::Audio),
         physical: None,
         monitor: None,
+        alsa_card: None,
     }
 }
 fn graph(inv: &Inventory) -> Graph {
@@ -617,4 +618,115 @@ fn midi_bridge_routes_follow_names_not_numbers_and_never_change_protocol() {
         *format = Some("8 bit raw midi".into());
     }
     assert!(gesture(&ump, p, false).is_err());
+}
+
+#[cfg(feature = "gui")]
+#[test]
+fn midi_cards_keep_bridge_routes_and_restore_independent_positions() {
+    use crate::{patch, service::canvas, workspace::friendly};
+    let fixture = |generation, number| {
+        let mut inv = Inventory::new(generation);
+        let mut bridge = node("Midi-Bridge");
+        if let Facts::Node { class, .. } = &mut bridge {
+            *class = Some("Midi/Bridge".into());
+        }
+        insert(&mut inv, 1, bridge);
+        let mut receiver = node("Receiver");
+        if let Facts::Node { class, .. } = &mut receiver {
+            *class = Some("Midi/Sink".into());
+        }
+        insert(&mut inv, 2, receiver);
+        for (id, parent, title, card, dir) in [
+            (3, 1, "Midi Through: Port-0", None, Direction::Output),
+            (
+                4,
+                1,
+                "LPK25: MIDI 1 (playback)",
+                Some(number),
+                Direction::Input,
+            ),
+            (
+                5,
+                1,
+                "LPK25: MIDI 1 (capture)",
+                Some(number),
+                Direction::Output,
+            ),
+            (
+                6,
+                1,
+                "Clarett: MIDI 1 (capture)",
+                Some(4),
+                Direction::Output,
+            ),
+            (7, 2, "Events", None, Direction::Input),
+        ] {
+            let mut p = port(parent, title, dir);
+            if let Facts::Port {
+                alsa_card,
+                media,
+                channel,
+                format,
+                physical,
+                ..
+            } = &mut p
+            {
+                *alsa_card = card;
+                *media = Some(Media::Midi);
+                *channel = None;
+                *format = Some("8 bit raw midi".into());
+                *physical = Some(parent == 1);
+            }
+            insert(&mut inv, id, p);
+        }
+        insert(
+            &mut inv,
+            8,
+            Facts::Link {
+                output_node: 1,
+                output_port: 5,
+                input_node: 2,
+                input_port: 7,
+                state: Some("active".into()),
+                error: None,
+            },
+        );
+        canvas::decode(canvas::projection(&graph(&inv)))
+            .unwrap()
+            .for_canvas()
+    };
+    let g = fixture(1, 5);
+    assert_eq!(g.cards.len(), 4);
+    let keyboard = g.cards.iter().find(|c| friendly(&g, c) == "LPK25").unwrap();
+    assert_eq!((keyboard.inputs.len(), keyboard.outputs.len()), (1, 1));
+    let wire = &g.wires[0];
+    assert_eq!(wire.from.0, keyboard.node.key);
+    let raw = g.routing();
+    assert_eq!(g.routing_end(wire.from), raw.wires[0].from);
+    assert_eq!(g.canvas_end(raw.wires[0].from), wire.from);
+    let removal =
+        patch::disconnect(raw, &[wire.link.key], &HashSet::from([wire.link.key])).unwrap();
+    assert_eq!(removal.legs[0].pair.0, raw.wires[0].from);
+    let claim = patch::plan(raw, removal.legs[0].pair, false, None, &HashSet::new()).unwrap();
+    let saved = canvas::addition(
+        &Session::new().unwrap(),
+        raw,
+        &claim,
+        true,
+        &Index::new(raw),
+    )
+    .unwrap();
+    let mut layout = Layout::new(saved.clone());
+    let mut ws = Workspace::default();
+    let size = [1400., 900.];
+    layout.reconcile(&g, &mut ws, size);
+    ws.positions.insert(keyboard.node.key, [42., 33.]);
+    layout.capture(&ws).unwrap();
+    assert!(saved.layout_only(&layout.draft));
+    let persisted = Session::decode(&layout.draft.encode().unwrap()).unwrap();
+    assert_eq!(persisted.routes, saved.routes);
+    let g = fixture(2, 9);
+    let mut ws = Workspace::default();
+    Layout::new(persisted).reconcile(&g, &mut ws, size);
+    assert_eq!(ws.positions[&g.wires[0].from.0], [42., 33.]);
 }

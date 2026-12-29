@@ -307,6 +307,8 @@ impl Patchbay {
             }
             return Ok(Some(m.plan));
         }
+        let pair = Pair(g.routing_end(pair.0), g.routing_end(pair.1));
+        let g = g.routing();
         let plan = patch::gesture(g, pair, self.stereo)?;
         if let (Some(a), Some(p)) = (&self.managed, &plan) {
             let state = a.state.as_ref().ok_or("Disconnected")?;
@@ -334,7 +336,7 @@ impl Patchbay {
                 }
                 let route =
                     state.and_then(|s| s.saved_index(k).map(|i| s.doc.routes[i].key.clone()));
-                patch::Removal::snapshot(g, k, &self.status.owned, route)
+                patch::Removal::snapshot(g.routing(), k, &self.status.owned, route)
             })
             .collect()
     }
@@ -410,6 +412,7 @@ impl Patchbay {
                 "Save both routes"
             };
             let Pair(from, to) = plan.legs[0].pair;
+            let g = g.routing();
             let summary = format!(
                 "{title}   ·   {}   to   {}",
                 identity(g, from, true),
@@ -726,6 +729,7 @@ impl Patchbay {
         }
     }
     pub fn wire_details(&mut self, ui: &mut Ui, g: &Graph, key: Token, single: bool) {
+        let g = g.routing();
         let Some(w) = g.wires.iter().find(|w| w.link.key == key) else {
             return;
         };
@@ -973,6 +977,15 @@ impl Navigation {
 
 fn identity(g: &Graph, end: End, out: bool) -> String {
     use crate::session::{Selector, resolve::candidate};
+    if let Ok((_, p)) = patch::endpoint(g, end, out)
+        && let Facts::Port {
+            media: Some(crate::model::Media::Midi),
+            name: Some(name),
+            ..
+        } = &p.record.facts
+    {
+        return name.clone();
+    }
     match patch::endpoint(g, end, out).and_then(|(c, _)| candidate(g, c)) {
         Ok(Selector::Rack { id }) => format!("Rack {id}"),
         Ok(Selector::Virtual { name, class }) => format!("{name} ({class})"),

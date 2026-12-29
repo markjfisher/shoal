@@ -406,7 +406,19 @@ impl Navigation {
                     .destination_controls(ui, graph, card.node.key, None);
                 self.meter_toggle(ui, graph, card.node.key);
                 self.patch.node_volume(ui, card.node.key);
-                details(ui, &card.node);
+                if card.midi_device() {
+                    ui.label("Hardware MIDI ports");
+                    if let Some(bridge) = graph
+                        .routing()
+                        .cards
+                        .iter()
+                        .find(|c| c.node.key.id == card.node.record.id)
+                    {
+                        details(ui, &bridge.node);
+                    }
+                } else {
+                    details(ui, &card.node);
+                }
                 if let Facts::Node {
                     device: Some(id), ..
                 } = card.node.record.facts
@@ -536,7 +548,7 @@ fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec
             .rack_name(card.node.key)
             .map(str::to_owned)
             .unwrap_or_else(|| friendly(graph, card));
-        let id = card.node.key.id;
+        let id = card.node.record.id;
         let label = format!("{title}  #{id}");
         let mut keywords = format!(
             "{label} {} {}",

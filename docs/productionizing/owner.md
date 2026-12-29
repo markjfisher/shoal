@@ -107,14 +107,20 @@ Resume manual operation with `shoal start`. For startup failures inspect `system
 ## MIDI routing
 
 In the system graph, enable editing and choose **Add**. Drag between the
-square MIDI pins of an output and an input, starting at either end. For
-example, connect a keyboard's capture port on **Midi-Bridge** to a running
-synth application's MIDI input. Route the synth's audio outputs separately
+square MIDI pins of an output and an input, starting at either end. Press
+**Ctrl+F** and search for the keyboard by name. Connect its right-hand
+**Out** pin to a running synth application's MIDI input. Route the synth's audio outputs separately
 to hear it. The MIDI wire carries all channels, even with Stereo enabled.
 
 Leave **Remember** on to restore the wire when both ports return. Turn it
 off for a one-time connection. Select a wire and press Delete to review
 removal. Use **Routes** to pause, resume or forget a saved rule.
+
+Hardware with an ALSA card number and a device name in its bridge port
+labels gets its own movable MIDI card. Save its position with **Ctrl+S**.
+Unidentified ports and MIDI Through remain on **Midi-Bridge**. The inspector
+shows the underlying bridge. Feedback protection still applies across cards
+on the same bridge.
 
 Shoal matches bridge name and class, port name, direction and protocol.
 A bridge port identifies the exposed endpoint. Two units that take turns
