@@ -1,6 +1,8 @@
 // C ABI used only by the disposable host. The main loop owns lifetimes, UI
 // and state. Only process() and the input staging buffer run on the data loop.
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -337,8 +339,16 @@ struct Host {
       disconnected = true;
   }
   void resize(int w, int h) {
-    if (display && window && w > 0 && h > 0 && w <= 8192 && h <= 8192)
+    if (display && window && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+      // The plugin controls its own zoom. A tiled or independently resized
+      // parent can clip the embedded view or expose a blank border.
+      XSizeHints hints{};
+      hints.flags = PSize | PMinSize | PMaxSize;
+      hints.width = hints.min_width = hints.max_width = w;
+      hints.height = hints.min_height = hints.max_height = h;
+      XSetWMNormalHints(display, window, &hints);
       XResizeWindow(display, window, w, h);
+    }
   }
   void attach(int fd, double scale) {
     check(editor && !display, "Editor unavailable or already open");
@@ -347,6 +357,10 @@ struct Host {
     window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 480,
                                  280, 0, 0, 0);
     XStoreName(display, window, ("Shoal - " + name).c_str());
+    Atom dialog = XInternAtom(display, "_NET_WM_WINDOW_TYPE_DIALOG", False);
+    XChangeProperty(display, window,
+                    XInternAtom(display, "_NET_WM_WINDOW_TYPE", False), XA_ATOM,
+                    32, PropModeReplace, (unsigned char *)&dialog, 1);
     wmDelete = XInternAtom(display, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display, window, &wmDelete, 1);
     XSelectInput(display, window, StructureNotifyMask);

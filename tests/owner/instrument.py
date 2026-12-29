@@ -4,7 +4,7 @@ from repatch import ExitStack, Repatch, REMOTE, studio, deepcopy
 import sys, subprocess, hashlib, json, os, tempfile, time
 from pathlib import Path
 
-# --editor runs the same live test with an isolated display and Pillow.
+# --editor runs the same live test on an isolated display using Pillow and libXtst.
 display = None
 if sys.argv[1:] == ["--editor"]:
     os.execvp(
@@ -37,13 +37,17 @@ if sys.argv[1:] == ["--editor"]:
             "xvfb-run",
             "--server-num=99",
             "--auto-servernum",
+            "-s",
+            "-screen 0 2560x1440x24",
             sys.executable,
             "-B",
             __file__,
             "--private-display",
+            str(os.stat("/proc/self/ns/net").st_ino),
         ],
     )
-if sys.argv[1:] == ["--private-display"]:
+if sys.argv[1:2] == ["--private-display"]:
+    assert os.stat("/proc/self/ns/net").st_ino != int(sys.argv[2])
     import ctypes
     from PIL import ImageGrab
 
@@ -132,7 +136,7 @@ def setup(doc, plan):
                 application=dict(
                     id="org.shoal.miditest",
                     stream="EventSource",
-                    **{"class": "Stream/Output/Midi"}
+                    **{"class": "Stream/Output/Midi"},
                 )
             ),
         )
@@ -217,9 +221,60 @@ with ExitStack() as stack:
                         break
                 else:
                     raise AssertionError("Surge editor did not paint")
+                # Surge's default skin highlights the selected scene in orange.
+                # Check the full aspect ratio and the right-hand output panel.
+                left, top, w, h = image.getbbox()
+                assert (left, top) == (0, 0) and 1.59 < w / h < 1.62
+                assert image.crop((w * 0.85, 0, w, h // 3)).getcolors(32) is None
+                # Clear the patch browser on the embedded child and request an
+                # Expose. An independently animated meter can hide a stale UI.
+                child = ctypes.c_ulong(x.XDefaultRootWindow(connection))
+                for _ in range(2):
+                    parent = child.value
+                    dx, dy = ctypes.c_int(), ctypes.c_int()
+                    assert (
+                        x.XTranslateCoordinates(
+                            connection,
+                            parent,
+                            parent,
+                            w // 3,
+                            h // 20,
+                            ctypes.byref(dx),
+                            ctypes.byref(dy),
+                            ctypes.byref(child),
+                        )
+                        and child.value
+                    )
+                area = (w // 3, h // 20, w // 3 + 60, h // 20 + 20)
+                x.XClearArea(connection, child, *area[:2], 60, 20, 1)
+                x.XSync(connection, 0)
+                for _ in range(20):
+                    time.sleep(0.08)
+                    frame = ImageGrab.grab(xdisplay=display["DISPLAY"])
+                    if frame.crop(area).convert("L").getextrema()[1] > 100:
+                        break
+                else:
+                    raise AssertionError("Exposed patch browser stayed black")
+                xt = ctypes.CDLL("libXtst.so.6")
+                xt.XTestFakeMotionEvent(connection, 0, int(w * 0.03), int(h * 0.075), 0)
+                x.XSync(connection, 0)
+                for down in (1, 0):
+                    xt.XTestFakeButtonEvent(connection, 1, down, 0)
+                    x.XSync(connection, 0)
+                    time.sleep(0.1)
+                xt.XTestFakeMotionEvent(connection, 0, w // 2, h // 2, 0)
+                x.XSync(connection, 0)
+                for _ in range(20):
+                    time.sleep(0.08)
+                    frame = ImageGrab.grab(xdisplay=display["DISPLAY"])
+                    red, _, blue = frame.getpixel((int(w * 0.015), int(h * 0.075)))
+                    if red - blue > 100:
+                        break
+                else:
+                    raise AssertionError("Scene B click did not repaint")
                 a.send(b"close")
                 assert editor.wait(timeout=4) == 0
-                print("PASS Surge XT native editor painted and closed")
+                print("PASS Surge XT full editor, repaint, Scene B click and close")
             finally:
                 if editor.poll() is None:
                     editor.kill()
@@ -236,7 +291,7 @@ with ExitStack() as stack:
         "tests/d5/probe.c",
         "-o",
         probe,
-        *f.run("pkg-config", "--cflags", "--libs", "libpipewire-0.3").split()
+        *f.run("pkg-config", "--cflags", "--libs", "libpipewire-0.3").split(),
     )
     f.start(probe, str(f.server.pid), "0", "1024", "1", "1500", "0", "receiver")
     time.sleep(0.2)

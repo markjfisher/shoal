@@ -340,12 +340,20 @@ struct VstHost : Host,
       for (auto &[h, t] : map(timers))
         if (timers.count(h) && timers[h].due())
           h->onTimer();
-    if (!handlers.empty())
-      for (auto &[h, fd] : multimap(handlers)) {
-        pollfd f{fd, POLLIN, 0};
-        if (registered(h, fd) && poll(&f, 1, 0) > 0)
-          h->onFDIsSet(fd);
+    // A callback may pull events from another descriptor into a toolkit
+    // queue. Snapshot all readiness before invoking any callback.
+    if (!handlers.empty()) {
+      auto snapshot = handlers;
+      vector<pollfd> fds;
+      for (auto &[h, fd] : snapshot)
+        fds.push_back({fd, POLLIN, 0});
+      if (poll(fds.data(), fds.size(), 0) > 0) {
+        size_t i = 0;
+        for (auto &[h, fd] : snapshot)
+          if ((fds[i++].revents & POLLIN) && registered(h, fd))
+            h->onFDIsSet(fd);
       }
+    }
     if (view)
       publishOutputs();
   }
