@@ -295,9 +295,10 @@ Choose **Shoal → Preferences → Graph visibility → Show video-only nodes**.
 
 Open **Performance** in the System graph toolbar in View or Edit. The two lines show the last 60 seconds of CPU usage. Hover to compare values at a point in time. Shoal reads Linux CPU counters once a second and averages up to five intervals. The first reading needs two samples. 100% means one logical CPU.
 
-- **Service** measures the dedicated `shoal.service` cgroup, including the supervisor. Without that accounting, **Engine + racks** sums the routing process and current rack workers.
+- **Service** measures the dedicated `shoal.service` cgroup, including the supervisor. Without that accounting, **Engine + racks** sums the routing process and the rack totals below.
 - **GUI** covers this window’s process, including the panel itself. **Meter threads** is the portion spent on the dedicated passive tap threads. It excludes drawing, shared PipeWire work and rack meters that reuse existing readings. To compare the overall effect, toggle **Show enabled level meters** and allow five seconds for the average to settle.
-- Racks appear in descending CPU order. **Peak** is the longest render since the worker started. **Buffer** uses the current frame count and sample rate, which may have changed since that peak. **Late** counts renders that reached or exceeded their actual cycle budget. **Xruns** counts PipeWire recovery flags observed by that rack. Both counters cover the worker lifetime. Several racks can observe the same incident, so avoid adding their counts.
+- Racks are sorted by **Total CPU**, the sum of **Host** (the rack worker, including native processing) and **Bridged plugins** (dedicated yabridge processes launched by that worker). Shared Wine services and unassigned helpers count only towards **Service** when they belong to its systemd unit. A newly started bridge needs two samples before its CPU and the rack total are available.
+- **Peak** is the longest render since the worker started. **Buffer** uses the current frame count and sample rate, which may have changed since that peak. **Late** counts renders that reached or exceeded their actual cycle budget. **Xruns** counts PipeWire recovery flags observed by that rack. Both counters cover the worker lifetime. Several racks can observe the same incident, so avoid adding their counts.
 
 A dash means no reading is available. Closing the panel, minimising the GUI or leaving the live system graph releases panel sampling and discards history. No samples are written to the session or disk.
 

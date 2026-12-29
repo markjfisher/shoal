@@ -13,6 +13,7 @@ use std::{
 };
 
 const STEP: Duration = Duration::from_secs(1);
+const PANEL_WIDTH: f32 = 720.;
 const WINDOW: Duration = Duration::from_secs(60);
 const BLUE: Color32 = Color32::from_rgb(117, 182, 255);
 
@@ -44,6 +45,8 @@ struct Session {
 struct Row {
     name: String,
     cpu: Option<f64>,
+    host: Option<f64>,
+    bridged: Option<f64>,
     timing: Option<Timing>,
 }
 
@@ -134,6 +137,48 @@ impl Counter {
     }
 }
 
+// Each Linux task lists its own direct children. Stay within the worker
+// rather than scanning every process or charging a shared wineserver to it.
+fn bridge_pids(root: &std::path::Path, worker: u32) -> Option<Vec<u32>> {
+    let tasks = fs::read_dir(root.join(worker.to_string()).join("task")).ok()?;
+    let mut children = Vec::new();
+    for task in tasks {
+        let list = fs::read_to_string(task.ok()?.path().join("children")).ok()?;
+        for pid in list.split_whitespace() {
+            children.push(pid.parse::<u32>().ok()?);
+        }
+    }
+    children.sort_unstable();
+    children.dedup();
+    let mut bridges = Vec::new();
+    for pid in children {
+        let args = fs::read(root.join(pid.to_string()).join("cmdline")).ok()?;
+        let mut args = args.split(|&b| b == 0).filter(|s| !s.is_empty());
+        let Some(exe) = args.next() else { continue };
+        // Dedicated hosts receive the parent PID as their final argument.
+        if matches!(
+            exe.rsplit(|&b| b == b'/').next()?,
+            b"yabridge-host.exe.so"
+                | b"yabridge-host-32.exe.so"
+                | b"yabridge-host.exe"
+                | b"yabridge-host-32.exe"
+        ) && args.next_back() == Some(worker.to_string().as_bytes())
+        {
+            bridges.push(pid);
+        }
+    }
+    Some(bridges)
+}
+
+fn bridge_cpu(pids: &[u32], mut sample: impl FnMut(u32) -> Option<f64>) -> Option<f64> {
+    // Prime every counter even if one of the hosts is new this interval.
+    let mut total = Some(0.);
+    for &pid in pids {
+        total = total.zip(sample(pid)).map(|(a, b)| a + b);
+    }
+    total
+}
+
 impl Session {
     fn sample(&mut self, state: &State, meters: &meters::Meters, now: Instant) {
         self.previous = Some(now);
@@ -182,7 +227,12 @@ impl Session {
             .iter()
             .zip(state.doc.racks.iter().flatten())
         {
-            let used = w.pid.and_then(|pid| cpu(pid, false));
+            let host = w.pid.and_then(|pid| cpu(pid, false));
+            let bridged = w
+                .pid
+                .and_then(|pid| bridge_pids(std::path::Path::new("/proc"), pid))
+                .and_then(|pids| bridge_cpu(&pids, |pid| cpu(pid, false)));
+            let used = host.zip(bridged).map(|(a, b)| a + b);
             if w.pid.is_some() {
                 service = service.zip(used).map(|(a, b)| a + b);
             }
@@ -200,6 +250,8 @@ impl Session {
             self.racks.push(Row {
                 name: d.name.clone(),
                 cpu: used,
+                host,
+                bridged,
                 timing,
             });
         }
@@ -348,7 +400,16 @@ impl Session {
                 .striped(true)
                 .spacing(vec2(16., 7.))
                 .show(ui, |ui| {
-                    for label in ["Rack", "CPU", "Peak", "Buffer", "Late", "Xruns"] {
+                    for label in [
+                        "Rack",
+                        "Total CPU",
+                        "Host",
+                        "Bridged plugins",
+                        "Peak",
+                        "Buffer",
+                        "Late",
+                        "Xruns",
+                    ] {
                         ui.colored_label(DIM, label);
                     }
                     ui.end_row();
@@ -356,6 +417,8 @@ impl Session {
                         ui.add(Label::new(&r.name).truncate())
                             .on_hover_text(&r.name);
                         ui.label(RichText::new(percent(r.cpu)).monospace().color(MINT));
+                        ui.monospace(percent(r.host));
+                        ui.monospace(percent(r.bridged));
                         if let Some(t) = &r.timing {
                             ui.monospace(format!("{:.3} ms", t.peak_ms));
                             ui.monospace(format!("{:.2} ms", t.budget_ms))
@@ -379,6 +442,7 @@ impl Session {
                 });
         });
         ui.add_space(6.);
+        ui.small("Total CPU includes the rack host and its dedicated yabridge processes. Shared Wine services are excluded from rack totals.");
         ui.small("Peak is the longest render since rack start. Buffer is the current time available per cycle.");
         ui.small("Late counts renders that used the full buffer or longer. Xruns count PipeWire recovery flags seen by each rack. A single event can affect several racks.");
         ui.small("Samples every second while visible. A dash means no current reading.");
@@ -436,10 +500,10 @@ impl Navigation {
         Window::new("Performance")
             .open(&mut panel.open)
             .collapsible(false)
-            .default_width(560.)
+            .default_width(PANEL_WIDTH)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.set_width(560.);
+                ui.set_width(PANEL_WIDTH);
                 #[cfg(feature = "production")]
                 if let Some(graph) = _graph {
                     ui.horizontal(|ui| {
@@ -494,6 +558,47 @@ mod tests {
         assert!(next.percent(Counter { born: 9, ..first }, 1.).is_none());
     }
     #[test]
+    fn dedicated_bridges_across_worker_threads_are_counted_once() {
+        let root = std::env::temp_dir().join(format!("shoal-bridges-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for (tid, children) in [(10, "21 22 23"), (11, "21 24")] {
+            let path = root.join(format!("10/task/{tid}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("children"), children).unwrap();
+        }
+        for (pid, exe, parent) in [
+            (21, "yabridge-host.exe.so", 10),
+            (22, "wineserver", 10),
+            (23, "yabridge-host.exe.so", 99),
+            (24, "yabridge-host-32.exe.so", 10),
+        ] {
+            let path = root.join(pid.to_string());
+            fs::create_dir(&path).unwrap();
+            fs::write(
+                path.join("cmdline"),
+                format!("/dir with spaces/{exe}\0VST3\0{parent}\0\0"),
+            )
+            .unwrap();
+        }
+        let pids = bridge_pids(&root, 10).unwrap();
+        assert_eq!(pids, [21, 24]);
+        assert_eq!(bridge_cpu(&pids, |pid| Some(pid as f64)), Some(45.));
+        let mut seen = vec![];
+        assert_eq!(
+            bridge_cpu(&pids, |pid| {
+                seen.push(pid);
+                None
+            }),
+            None
+        );
+        assert_eq!(seen, pids);
+        assert_eq!(bridge_cpu(&[], |_| unreachable!()), Some(0.));
+        fs::remove_file(root.join("24/cmdline")).unwrap();
+        assert!(bridge_pids(&root, 10).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn worker_budget_uses_current_quantum_and_independent_counters() {
         let mut v = serde_json::json!({"rate":48000,"peak_render_ns":525000,"progress":{"last":{"duration":1024},"xruns":2},"late":3});
         let t = Timing::read(&v).unwrap();
@@ -515,7 +620,9 @@ mod tests {
             ]),
             racks: vec![Row {
                 name: "Voice".into(),
-                cpu: Some(1.3),
+                cpu: Some(42.3),
+                host: Some(0.8),
+                bridged: Some(41.5),
                 timing: Some(Timing {
                     rate: 48000,
                     frames: 1024,
@@ -534,9 +641,9 @@ mod tests {
                     .collapsible(false)
                     .resizable(false)
                     .show(ui.ctx(), |ui| {
-                        ui.set_width(560.);
+                        ui.set_width(PANEL_WIDTH);
                         session.draw(ui);
-                        assert!(ui.min_rect().width() <= 561.);
+                        assert!(ui.min_rect().width() <= PANEL_WIDTH + 1.);
                     });
             });
             output.textures_delta.clear();
