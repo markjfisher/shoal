@@ -50,6 +50,7 @@ pub(in crate::gui::mixer) struct Draft {
     value: f32,
     dragging: bool,
     finish: bool,
+    pub(super) submitted: bool,
     converting: Option<Conversion>,
     ticket: Option<String>,
     sent: Instant,
@@ -57,6 +58,9 @@ pub(in crate::gui::mixer) struct Draft {
 }
 
 impl Draft {
+    pub(super) fn target(&self) -> Option<f32> {
+        (self.dragging || self.finish).then_some(self.value)
+    }
     pub(super) fn matches(&self, id: KeyId, key: &str) -> bool {
         self.id == id && self.key == key
     }
@@ -129,15 +133,15 @@ impl Panel {
         current: bool,
     ) {
         let syncing = self.syncing();
-        let Some(d) = &mut self.draft else {
-            // Escape may race the first preview acknowledgement. Dropping its
-            // socket releases the lease even if the reply arrived a frame later.
-            if self.release_preview && !p.status.pending {
-                self.release_preview = false;
-                if let Some(a) = &mut p.managed {
-                    a.hold = None;
-                }
+        // Escape may race the first preview acknowledgement. Dropping its
+        // socket releases the lease even if the reply arrived a frame later.
+        if self.release_preview && !p.status.pending {
+            self.release_preview = false;
+            if let Some(a) = &mut p.managed {
+                a.hold = None;
             }
+        }
+        let Some(d) = &mut self.draft else {
             return;
         };
         let tmp = &s.data["studio"]["temporary"][rack.to_string()];
@@ -146,18 +150,29 @@ impl Panel {
             || !p.enabled
             || d.service != s.data["instance"]
             || d.revision != s.doc.revision
-            || ui.input(|i| i.key_pressed(Key::Escape))
+            || !d.submitted && ui.input(|i| i.key_pressed(Key::Escape))
             || p.status.failed
             || p.status.unknown
-            || d.dragging && d.start.elapsed() > Duration::from_secs(29)
+            || !d.submitted && d.dragging && d.start.elapsed() > Duration::from_secs(29)
         {
-            if d.dragging {
+            if !d.submitted && d.dragging {
                 ui.ctx().stop_dragging();
             }
-            self.release_preview = d.ticket.is_some();
+            self.release_preview = d.ticket.is_some() && p.status.pending;
             self.draft = None;
             if let Some(a) = &mut p.managed {
                 a.hold = None
+            }
+            return;
+        }
+        // Keep the submitted target on screen across both the command and
+        // the gap before the next session snapshot. Never send it twice.
+        if d.submitted {
+            if d.sent.elapsed() >= Duration::from_secs(16) {
+                self.draft = None;
+                self.message = "Save unconfirmed. Check the saved parameter value.".into();
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
             }
             return;
         }
@@ -228,7 +243,8 @@ impl Panel {
         );
         if d.finish {
             self.release_preview = d.ticket.is_some();
-            self.draft = None;
+            d.submitted = true;
+            d.sent = Instant::now();
         }
     }
 
@@ -258,11 +274,11 @@ impl Panel {
         let raw = active.map_or(saved, |a| a.value);
         let mut x = display(raw, scale);
         let units = active
-            .filter(|a| !a.dragging)
+            .filter(|a| !a.dragging && !a.finish)
             .map_or(shown, |a| a.units.as_str());
         let modern = d.modern() && !units.ends_with("norm.");
         let mut text = active
-            .filter(|a| !a.dragging)
+            .filter(|a| !a.dragging && !a.finish)
             .map(|a| a.text.clone())
             .unwrap_or_else(|| if modern { shown.into() } else { x.to_string() });
         let mut drag = false;
@@ -399,6 +415,7 @@ impl Panel {
             value: x / scale,
             dragging: drag,
             finish,
+            submitted: false,
             converting,
             ticket,
             sent,

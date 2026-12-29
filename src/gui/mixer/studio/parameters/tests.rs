@@ -280,9 +280,41 @@ fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
         });
         out.textures_delta.clear();
         let (_, body, _) = p.managed.as_mut().unwrap().action.take().unwrap();
-        assert!(
-            matches!(serde_json::from_str::<Edit>(&body).unwrap(),Edit::Set{id,key:k,temporary:false,..} if id==t.id && k==key)
-        );
+        let Edit::Set {
+            id,
+            key: k,
+            temporary: false,
+            value,
+            ..
+        } = serde_json::from_str::<Edit>(&body).unwrap()
+        else {
+            panic!("expected a saved adjustment")
+        };
+        assert_eq!((id, k.as_str()), (t.id, key.as_str()));
+        assert_ne!(value, t.controls[&key]);
+        panel.shown =
+            json!({"display":{id.to_string():{key.clone():[t.controls[&key],"Old value"]}}});
+        for pending in [true, false, false] {
+            p.status.pending = pending;
+            let mut out = ctx.run_ui(raw.clone(), |ui| {
+                panel.flush_gesture(ui, &mut p, &s, r.id, true)
+            });
+            out.textures_delta.clear();
+            assert_eq!(panel.draft.as_ref().unwrap().target(), Some(value));
+            assert_eq!(
+                panel.control_status(t, last, &key, false).0,
+                Some("Saving…")
+            );
+            assert_ne!(panel.display_value(t, last), "Old value");
+            assert!(p.managed.as_ref().unwrap().action.is_none());
+        }
+        p.status.failed = true;
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            panel.flush_gesture(ui, &mut p, &s, r.id, true)
+        });
+        out.textures_delta.clear();
+        assert!(panel.draft.is_none());
+        assert_eq!(panel.display_value(t, last), "Old value");
     }
     let mut input = raw;
     input.events.push(Event::Key {
@@ -292,9 +324,10 @@ fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
         repeat: false,
         modifiers: Modifiers::NONE,
     });
-    let _ = ctx.run_ui(input, |ui| {
+    let mut output = ctx.run_ui(input, |ui| {
         panel.parameter_window(ui.ctx(), &mut p, &s, &r, "Keys", true, false)
     });
+    output.textures_delta.clear();
     assert!(!panel.browsing_parameters());
     (b.editable, count - b.editable)
 }
@@ -573,6 +606,40 @@ fn expanded_modern_diagnostics_stay_compact() {
             !labels
                 .iter()
                 .any(|s| s.contains("Cutoff") || s.contains("Level"))
+        );
+    }
+}
+
+#[test]
+fn diagnostics_share_columns_at_each_width() {
+    for width in [180., 354., 660.] {
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = vec2(6., 3.);
+            detail(ui, "Name", "Synth", false);
+            detail(ui, "SHA-256", &"a".repeat(64), true);
+            detail(ui, "Path", "/tmp/plugin", true);
+            detail(ui, "controller", "146589 bytes", false);
+            assert!(ui.min_rect().width() <= width + 1.);
+        });
+        out.textures_delta.clear();
+        let positions: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t)
+                    if matches!(t.galley.text(), "Synth" | "/tmp/plugin" | "146589 bytes") =>
+                {
+                    Some(t.pos.x)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(positions.len(), 3);
+        assert!(
+            positions.iter().all(|x| *x == positions[0]),
+            "{positions:?}"
         );
     }
 }

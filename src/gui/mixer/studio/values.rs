@@ -154,7 +154,12 @@ impl Panel {
         let id = t.id;
         let key = t.plugin.key(i);
         let (label, scale, unit) = card::units(t, i);
-        let raw = t.controls[&key];
+        let raw = self
+            .draft
+            .as_ref()
+            .filter(|a| a.matches(id, &key))
+            .and_then(super::card::Draft::target)
+            .unwrap_or(t.controls[&key]);
         let report = &self.shown["display"][id.to_string()][&key];
         if t.plugin.ports[i].toggle {
             return if raw == 0. { "Off".into() } else { "On".into() };
@@ -165,8 +170,6 @@ impl Panel {
             let shown = pretty(label, text);
             if x as f32 == raw {
                 self.formatted.insert((id, i), (raw, shown.clone()));
-            }
-            if x as f32 == raw || self.draft.as_ref().is_some_and(|a| a.matches(id, &key)) {
                 return shown;
             }
         }

@@ -375,7 +375,14 @@ impl Panel {
                     let row =
                         values::row(ui, &label, &shown, status, Some(editing)).on_hover_ui(|ui| {
                             ui.strong(original);
-                            ui.label(format!("Saved   {shown}"));
+                            if self.draft.as_ref().is_some_and(|a| a.matches(t.id, &key)) {
+                                ui.label(format!(
+                                    "Saved   {} {unit}",
+                                    card::display(t.controls[&key], scale)
+                                ));
+                            } else {
+                                ui.label(format!("Saved   {shown}"));
+                            }
                             if let Some(v) = mismatch {
                                 ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));
                             }

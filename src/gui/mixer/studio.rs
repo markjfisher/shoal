@@ -61,6 +61,100 @@ fn lane(r: &Rack, id: Option<KeyId>) -> &str {
         .find(|i| Some(i.port.id) == id)
         .map_or("Silence", |i| &i.port.label)
 }
+fn cell(ui: &mut Ui, width: f32, text: &str, color: Color32) {
+    let size = vec2(width.max(1.), 22.);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(size.x);
+        ui.add(Label::new(RichText::new(text).color(color)).truncate())
+            .on_hover_text(text);
+    });
+}
+
+fn detail(ui: &mut Ui, label: &str, value: &str, copy: bool) {
+    ui.horizontal(|ui| {
+        let key = (ui.available_width() * 0.38).min(108.);
+        cell(ui, key, label, DIM);
+        let reserve = if copy {
+            54. + ui.spacing().item_spacing.x
+        } else {
+            0.
+        };
+        cell(ui, ui.available_width() - reserve, value, TEXT);
+        if copy
+            && ui
+                .add_sized([54., 22.], Button::new("Copy").small())
+                .on_hover_text(format!("Copy {label}"))
+                .clicked()
+        {
+            ui.ctx().copy_text(value.to_owned());
+        }
+    });
+}
+
+fn port_table(ui: &mut Ui, t: &Instance, plan: Option<&Rack>) {
+    let width = ui.available_width();
+    let show_id = width >= 280.;
+    let available = width - 34. - ui.spacing().item_spacing.x * if show_id { 3. } else { 2. };
+    let id_width = if show_id {
+        (available * 0.27).min(164.)
+    } else {
+        0.
+    };
+    let bus_width = ((available - id_width) * 0.43).min(128.);
+    let name_width = available - id_width - bus_width;
+    let row = |ui: &mut Ui, dir: &str, name: &str, bus: &str, id: &str, color| {
+        ui.horizontal(|ui| {
+            cell(ui, 34., dir, DIM);
+            cell(ui, name_width, name, color);
+            cell(ui, bus_width, bus, color);
+            if show_id {
+                cell(ui, id_width, id, DIM);
+            }
+        })
+        .response
+    };
+    row(ui, "Dir", "Port", "Role", "ID", DIM);
+    ui.separator();
+    let mut inputs = t.inputs.iter();
+    let mut outputs = t.outputs.iter();
+    for (i, pin) in t.plugin.ports.iter().enumerate() {
+        let meta = t.plugin.metadata.as_ref().map(|m| &m.pins[i]);
+        if !pin.audio && !meta.is_some_and(|m| m.kind == "sequence") {
+            continue;
+        }
+        let id = t.plugin.key(i);
+        let role = meta
+            .map(|m| m.group.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if pin.audio { "Audio" } else { "Events" });
+        let dir = if pin.input { "In" } else { "Out" };
+        row(ui, dir, &pin.name, role, &id, TEXT).on_hover_ui(|ui| {
+            ui.label(format!("{} · {id}", pin.name));
+            if let Some(m) = meta {
+                for text in [&m.kind, &m.group, &m.unit, &m.designation] {
+                    if !text.is_empty() {
+                        ui.small(text);
+                    }
+                }
+            }
+        });
+        if pin.audio
+            && let Some(plan) = plan
+        {
+            if pin.input
+                && let Some(src) = inputs.next()
+            {
+                detail(ui, "Reads", lane(plan, *src), false);
+            }
+            if !pin.input
+                && let Some(dst) = outputs.next()
+            {
+                detail(ui, "Writes", lane(plan, Some(*dst)), false);
+            }
+        }
+    }
+}
+
 fn latency(t: &Instance, i: usize) -> bool {
     let b = &t.plugin.ports[i];
     !b.input
@@ -107,8 +201,8 @@ impl Panel {
             .or_else(|| report[0].as_f64())
             .map(|v| v as f32);
         let mismatch = actual.filter(|v| !stopped && values::different(raw, *v));
-        let status = if self.draft.as_ref().is_some_and(|a| a.matches(id, key)) {
-            Some("Editing")
+        let status = if let Some(d) = self.draft.as_ref().filter(|a| a.matches(id, key)) {
+            Some(if d.submitted { "Saving…" } else { "Editing" })
         } else {
             mismatch.map(|_| "Differs")
         };
@@ -603,22 +697,17 @@ impl Panel {
         }
         ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
             let plugin = &t.plugin;
-            let copy = |ui: &mut Ui, label: &str, text: &str| {
-                ui.horizontal(|ui| {
-                    if ui.small_button(format!("Copy {label}")).clicked() {
-                        ui.ctx().copy_text(text.to_owned());
-                    }
-                    ui.add(Label::new(text).truncate()).on_hover_text(text);
-                });
-            };
-            ui.strong(&plugin.name);
-            ui.small(format!("{} · {}", plugin.format, plugin.maker));
-            copy(ui, "plugin ID", &plugin.label);
-            copy(ui, "instance ID", &id.to_string());
+            ui.spacing_mut().item_spacing = vec2(6., 3.);
+            ui.spacing_mut().button_padding = vec2(5., 2.);
+            detail(ui, "Name", &plugin.name, false);
+            detail(ui, "Format", &plugin.format, false);
+            detail(ui, "Maker", &plugin.maker, false);
+            detail(ui, "Plugin ID", &plugin.label, true);
+            detail(ui, "Instance ID", &id.to_string(), true);
             if plugin.metadata.is_none() {
-                copy(ui, "UID", &plugin.uid.to_string());
+                detail(ui, "UID", &plugin.uid.to_string(), true);
             }
-            copy(ui, "SHA-256", &plugin.sha256);
+            detail(ui, "SHA-256", &plugin.sha256, true);
             for entry in state.data["studio"]["catalog"]["entries"]
                 .as_array()
                 .into_iter()
@@ -629,7 +718,7 @@ impl Panel {
                     && d["label"] == plugin.label
                     && let Some(path) = entry[0].as_str()
                 {
-                    copy(ui, "path", path);
+                    detail(ui, "Path", path, true);
                     if d["sha256"] != plugin.sha256 {
                         ui.colored_label(GOLD, "Different installed build");
                     }
@@ -637,63 +726,58 @@ impl Panel {
             }
             let (edit, read) = self.parameters.counts(p, state, t);
             ui.separator();
-            ui.label(format!(
-                "Audio   {} in · {} out",
-                plugin.audio(true).count(),
-                plugin.audio(false).count()
-            ));
+            detail(
+                ui,
+                "Audio",
+                &format!(
+                    "{} in · {} out",
+                    plugin.audio(true).count(),
+                    plugin.audio(false).count()
+                ),
+                false,
+            );
             if plugin.modern() {
-                ui.label(if plugin.midi() {
-                    "MIDI   Input"
-                } else {
-                    "MIDI   None"
-                });
+                detail(
+                    ui,
+                    "MIDI",
+                    if plugin.midi() { "Input" } else { "None" },
+                    false,
+                );
             }
-            ui.label(format!("{edit} editable · {read} read only"));
+            detail(
+                ui,
+                "Parameters",
+                &format!("{edit} editable · {read} read only"),
+                false,
+            );
             if t.state.is_empty() {
-                ui.small("No saved state properties");
+                detail(ui, "State", "No saved properties", false);
             }
             for (key, prop) in &t.state {
-                if prop.kind.starts_with("bytes-v1")
+                let value = if prop.kind.starts_with("bytes-v1")
                     && let Some(hex) = prop.value.as_str()
                 {
-                    ui.label(format!("{key}   {} bytes", hex.len() / 2));
+                    format!("{} bytes", hex.len() / 2)
                 } else {
-                    ui.small(format!("{key} · {}", prop.kind));
-                }
+                    prop.kind.clone()
+                };
+                let label = match key.as_str() {
+                    "component" => "Component",
+                    "controller" => "Controller",
+                    "clap" => "CLAP state",
+                    other => other,
+                };
+                detail(ui, label, &value, false);
             }
             ui.collapsing("Port details", |ui| {
-                if let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == rack) {
-                    for (port, src) in t.plugin.audio(true).zip(&t.inputs) {
-                        ui.label(format!("{} reads {}", port.name, lane(&r.plan, *src)));
-                    }
-                    for (port, dst) in t.plugin.audio(false).zip(&t.outputs) {
-                        ui.label(format!(
-                            "{} writes {}",
-                            port.name,
-                            lane(&r.plan, Some(*dst))
-                        ));
-                    }
-                }
-                for (i, pin) in plugin.ports.iter().enumerate() {
-                    if !pin.audio
-                        && !plugin
-                            .metadata
-                            .as_ref()
-                            .is_some_and(|m| m.pins[i].kind == "sequence")
-                    {
-                        continue;
-                    }
-                    let direction = if pin.input { "In" } else { "Out" };
-                    ui.label(format!("{direction}   {}   {}", plugin.key(i), pin.name));
-                    if let Some(l) = &plugin.metadata {
-                        let b = &l.pins[i];
-                        ui.small(format!(
-                            "{} {} {} {}",
-                            b.kind, b.unit, b.group, b.designation
-                        ));
-                    }
-                }
+                let plan = state
+                    .doc
+                    .racks
+                    .iter()
+                    .flatten()
+                    .find(|d| d.plan.id == rack)
+                    .map(|d| &d.plan);
+                port_table(ui, t, plan);
             });
         });
         let tmp = &state.data["studio"]["temporary"][rack.to_string()];

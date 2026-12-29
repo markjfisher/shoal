@@ -334,6 +334,8 @@ Select a plugin in a rack and choose **Browse parameters…** in the Inspector. 
 - The Inspector and expanded processor share the order. The collapsed processor shows the first pin. View allows organisation. Enable editing for sound changes. Use the usual drag or precise entry controls. Escape cancels an active adjustment first.
 - Shoal saves pins locally in `$XDG_CONFIG_HOME/shoal/parameter-pins.json` (normally `~/.config/shoal/parameter-pins.json`). They follow session and processor identities through renames. Duplicate a processor or rack to copy its pins once. Session exports and reusable rack files omit them. A changed build keeps the old layout separate until the matching descriptor returns.
 
+Drag the divider between the graph and the rack Inspector to adjust its width. Double-click the divider to restore the automatic width. The split is shared across racks until you close the GUI. Hover over clipped values to read them in full.
+
 For a large processor, open **Processor readings** and choose **Browse … readings** for the complete list. **Identity & state** shows the installed paths, IDs, audio and MIDI summary and saved state sizes. Expand **Port details** for wiring. Hover over the selected browser parameter heading to inspect its key and stored value.
 
 When a native program changes, **Syncing patch…** pauses Shoal parameter editing in the rack. Audio can already reflect the new patch. Wait for **Auto-save** before adjusting controls in Shoal. An unsaved warning means the change has not been confirmed. Check saved settings before reopening. Pins and aliases follow the processor across patches.

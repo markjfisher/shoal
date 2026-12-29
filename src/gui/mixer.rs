@@ -173,11 +173,12 @@ impl Navigation {
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(Key::Escape));
         let body = area.with_min_y(top.bottom());
-        let side = body.with_min_x(body.right() - (body.width() * 0.26).clamp(236., 414.));
-        ui.painter().rect_filled(side, 0, PANEL);
+        let side = inspector_area(ui, body);
         let mut main = pane(ui, body.with_max_x(side.left()).shrink(22.), "processing");
         main.style_mut().override_font_id = Some(FontId::proportional(16.));
         let mut inspector = pane(ui, side.shrink(20.), "parameter");
+        inspector.visuals_mut().indent_has_left_vline = false;
+        inspector.spacing_mut().indent_ends_with_horizontal_line = false;
         inspector.style_mut().override_font_id = Some(FontId::proportional(16.));
         if !current {
             main.colored_label(
@@ -423,6 +424,54 @@ impl Navigation {
             self.mixer = Some(page);
         }
     }
+}
+
+// Share the user's split across rack pages while the GUI is open. Window
+// constraints should never overwrite the preferred width.
+fn inspector_area(ui: &Ui, body: Rect) -> Rect {
+    let id = Id::unique("rack-inspector-width");
+    let default = (body.width() * 0.26).clamp(236., 414.);
+    let max = (body.width() - 320.).max(default).min(body.width());
+    let clamp = |width: f32| width.clamp(236_f32.min(max), max);
+    let mut width = clamp(ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(default));
+    let hit = Rect::from_center_size(
+        pos2(body.right() - width, body.center().y),
+        vec2(12., body.height()),
+    );
+    let split = ui
+        .interact(hit, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .on_hover_text("Drag to resize the Inspector · Double-click to reset");
+    if split.double_clicked() {
+        ui.data_mut(|data| data.remove::<f32>(id));
+        width = default.min(max);
+    } else if split.dragged()
+        && let Some(pos) = split.interact_pointer_pos()
+    {
+        width = clamp(body.right() - pos.x);
+        ui.data_mut(|data| data.insert_temp(id, width));
+    }
+    let side = body.with_min_x(body.right() - width);
+    ui.painter().rect_filled(side, 0, PANEL);
+    let active = split.hovered() || split.dragged();
+    ui.painter().vline(
+        side.left(),
+        body.y_range(),
+        Stroke::new(
+            1.,
+            if active {
+                MINT
+            } else {
+                DIM.gamma_multiply(0.3)
+            },
+        ),
+    );
+    ui.painter().rect_filled(
+        Rect::from_center_size(side.left_center(), vec2(4., 36.)),
+        2.,
+        if active { MINT } else { DIM },
+    );
+    side
 }
 
 fn pane(ui: &mut Ui, area: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Ui {
@@ -771,4 +820,43 @@ fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut
         }
         ui.colored_label(DIM,"—   No send      /      Arrow keys inspect sends      /      Home and End jump to the first and last cells");
     });
+}
+
+#[cfg(test)]
+#[test]
+fn rack_inspector_drag_resize_and_reset() {
+    let ctx = Context::default();
+    let draw = |width, events| {
+        let mut side = Rect::NOTHING;
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.))),
+                events,
+                ..Default::default()
+            },
+            |ui| side = inspector_area(ui, ui.max_rect()),
+        );
+        out.textures_delta.clear();
+        side
+    };
+    let click = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    let initial = draw(1600., vec![]);
+    let start = initial.left_center();
+    let end = start - vec2(200., 0.);
+    draw(1600., vec![Event::PointerMoved(start), click(start, true)]);
+    draw(1600., vec![Event::PointerMoved(end)]);
+    let wide = draw(1600., vec![click(end, false)]);
+    assert_eq!(wide.width(), initial.width() + 200.);
+    assert!(draw(720., vec![]).width() <= 400.);
+    assert_eq!(draw(1600., vec![]), wide);
+    for _ in 0..2 {
+        draw(1600., vec![Event::PointerMoved(end), click(end, true)]);
+        draw(1600., vec![click(end, false)]);
+    }
+    assert_eq!(draw(1600., vec![]), initial);
 }
