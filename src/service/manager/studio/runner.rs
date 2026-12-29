@@ -21,6 +21,7 @@ pub(super) struct Runner {
     pub frame: Value,
     frames: u64,
     received: Instant,
+    startup_timeout: Duration,
 }
 fn stamps(paths: &[PathBuf]) -> Result<Vec<(u64, i64, i64)>> {
     use std::os::unix::fs::MetadataExt;
@@ -111,13 +112,19 @@ impl Runner {
     }
     pub fn prepare(job: Job) -> Result<Self> {
         let mut r = Self::spawn(0, job.paths.clone(), vec![], "prepare")?;
+        if job.processors.iter().any(|p| p.plugin.large_bank()) {
+            r.startup_timeout = Duration::from_secs(12);
+        }
         r.tx.try_send(job).map_err(|_| "Preparation unavailable")?;
         r.waiting = Some((Instant::now(), 0));
         Ok(r)
     }
     pub fn capture(&mut self) -> Option<Result<HashMap<Id, shoal::plugins::State>>> {
-        if self.waiting?.0.elapsed() > Duration::from_secs(2) {
-            return Some(Err("Preparation timeout · 2 s".into()));
+        if self.waiting?.0.elapsed() > self.startup_timeout {
+            return Some(Err(format!(
+                "Preparation timeout · {} s",
+                self.startup_timeout.as_secs()
+            )));
         }
         let data = match self.rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return None,
@@ -144,7 +151,11 @@ impl Runner {
         let mut input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         // Preparation carries opaque state as well as meter readings.
-        let limit = if op == "prepare" { ipc::FRAME } else { 65536 };
+        let limit = if op == "prepare" {
+            ipc::FRAME
+        } else {
+            shoal::plugins::RENDER_FEEDBACK
+        };
         let (tx, jobs) = mpsc::sync_channel::<Job>(1);
         let (out, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
@@ -181,6 +192,7 @@ impl Runner {
             frame: Value::Null,
             frames: 0,
             received: Instant::now(),
+            startup_timeout: Duration::from_secs(2),
         })
     }
     pub fn poll(
@@ -194,8 +206,14 @@ impl Runner {
             return Err(format!("Offline process {status}"));
         }
         if let Some((start, sent)) = self.waiting {
-            if start.elapsed() > Duration::from_secs(2) {
-                return Err("Processor timeout · 2 s".into());
+            let timeout =
+                if self.frames == 0 && chain.processors.iter().any(|p| p.plugin.large_bank()) {
+                    8
+                } else {
+                    2
+                };
+            if start.elapsed() > Duration::from_secs(timeout) {
+                return Err(format!("Processor timeout · {timeout} s"));
             }
             match self.rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),

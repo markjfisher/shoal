@@ -28,13 +28,20 @@ delivery cannot open sessions with these new declarations.
   on input loss, stream restart or overflow. Extreme bursts can lose events.
   Avoid merging multiple keyboards into one input when independent releases
   matter. Existing 48 kHz and bounded state limits apply. Some large patches
-  may exceed 384 KiB per stream or the 1 MiB session budget for serialised
+  may exceed 384 KiB per stream or the 2 MiB session budget for serialised
   modern plugins and presets. If capture fails, the editor stays open with
   an **Unsaved** warning. Choose another patch to resume automatic saving.
 - MIDI processing here is built in. Plugin-generated MIDI, SysEx, clock sync,
   UMP conversion and per-plugin event cables remain outside this scope.
 
 ## Evidence
+
+An isolated Pigments VST3 test through yabridge used a read-only bundle,
+a disposable Wine overlay and private PipeWire. Discovery retained 2,471 of
+4,446 parameters after MIDI filtering. The service verified saved state in a
+fresh instance and inserted the instrument into a connected rack. The worker
+stayed bound, produced stereo audio for a MIDI note and returned to silence
+after release. This test did not exercise the Pigments native editor.
 
 The egui template test draws the forms and round-trips their rack definitions.
 On a private PipeWire server, `python -Bu tests/owner/instrument.py` exercises

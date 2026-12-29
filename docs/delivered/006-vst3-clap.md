@@ -24,9 +24,16 @@ Publicly writable targets and additional redirects are rejected.
 
 The fingerprint includes the destination path and Windows bytes. Moving the
 prefix or updating the plugin requires a rescan and review of saved instances.
-The helper checks the fingerprint before loading. Normal probe, processing
-and state limits still apply. An isolated Pigments discovery probe reached
-the Windows plugin but reported 4,446 parameters against the 4,096 scan limit.
+The helper checks the fingerprint before loading. VST3 discovery accepts up
+to 8,192 reported parameters and hosts up to 4,096 after filtering mapped
+MIDI controls. CLAP limits on parameter counts stay unchanged. Large VST3
+banks have searchable pages of 32 controls in the inspector and expanded
+processor card.
+
+The worker keeps its private home and uses a fixed system search path and
+the user data directory to locate yabridge. When loading a large VST3 bank,
+the supervisor allows up to eight seconds for missing worker updates.
+Acknowledgement ends this allowance early.
 
 ## Choices reviewed before implementation
 
@@ -38,7 +45,7 @@ the Windows plugin but reported 4,446 parameters against the 4,096 scan limit.
 
 Each instance carries explicit controls over a saved state base. Parameter edits reuse the running processor. Insertion and state replacements go through a disposable preparation and fresh restore. State notifications can carry a whole control bank with the opaque state, keeping the live editor open for program changes captured by that instance. VST3 component and controller streams stay separate. Plugins without a state extension rely on their parameters.
 
-State is inline, versioned hex with a SHA-256 integrity check. This keeps session JSON, previous revisions, presets and reusable rack copies independent of any external blob cache. Existing LV2 wire keys remain compatible. Each stream is bounded to 384 KiB. Aggregate modern instance data including presets is limited to 1 MiB per session to leave IPC headroom. The editor allows 1 MiB plus 4 KiB of framing for both launch and patch updates. Large samplers, linked external files and general vendor preset conversion are outside this delivery.
+State is inline, versioned hex with a SHA-256 integrity check. This keeps session JSON, previous revisions, presets and reusable rack copies independent of any external blob cache. Existing LV2 wire keys remain compatible. Each stream is bounded to 384 KiB. Aggregate modern instance data including presets is limited to 2 MiB per session to leave IPC headroom. The editor allows 2 MiB plus 4 KiB of framing for both launch and patch updates. Large samplers, linked external files and general vendor preset conversion are outside this delivery.
 
 ## Evidence and open boundaries
 

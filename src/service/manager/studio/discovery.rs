@@ -316,7 +316,7 @@ fn scan(mut c: Catalog, mut cache: Cache) -> (Catalog, Cache) {
             path.extension().and_then(|s| s.to_str()),
             Some("vst3" | "clap")
         ) {
-            format!("events-1-{hash}")
+            format!("events-2-{hash}")
         } else {
             hash.clone()
         };

@@ -376,7 +376,8 @@ impl Editor {
                     *value = t.controls[&t.plugin.key(*i)];
                 }
                 self.saving = None;
-            } else if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(8) {
+            } else if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(16)
+            {
                 self.saving = None;
                 if self.snapshot.is_none() {
                     self.queued.clear();

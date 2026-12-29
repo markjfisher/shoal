@@ -151,7 +151,7 @@ pub struct Unit {
     handle: HandleOwner,
     ins: Vec<Option<usize>>,
     outs: Vec<usize>,
-    keys: Vec<(i32, String)>,
+    control_slots: Vec<i32>,
 }
 impl Unit {
     pub(super) fn offline_tick(&self) -> Result<()> {
@@ -184,15 +184,18 @@ impl Unit {
             }
         })?;
         let offset = p.plugin.ports.iter().take_while(|b| b.audio).count();
-        let keys = (offset..p.plugin.ports.len())
+        // Validated snapshots have exactly the editable keys. Precompute their
+        // BTreeMap order so an audio-side swap needs no string lookups.
+        let mut keys: Vec<_> = (offset..p.plugin.ports.len())
             .filter(|&i| p.plugin.editable(i))
             .map(|i| ((i - offset) as i32, p.plugin.key(i)))
             .collect();
+        keys.sort_unstable_by(|a, b| a.1.cmp(&b.1));
         let mut u = Self {
             handle: handle.ok_or("Changed plugin signature")?,
             ins: vec![],
             outs: vec![],
-            keys,
+            control_slots: keys.into_iter().map(|(slot, _)| slot).collect(),
         };
         u.set(p);
         let s = CString::new(serde_json::to_vec(&p.state).unwrap()).unwrap();
@@ -228,8 +231,8 @@ impl Unit {
         Ok(u)
     }
     pub fn set(&mut self, p: &Instance) {
-        for (i, key) in &self.keys {
-            unsafe { fx_set(self.handle.0, *i, p.controls[key]) }
+        for (&i, &value) in self.control_slots.iter().zip(p.controls.values()) {
+            unsafe { fx_set(self.handle.0, i, value) }
         }
     }
     pub fn process(

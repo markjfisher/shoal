@@ -517,6 +517,21 @@ impl Worker {
         #[cfg(feature = "production")]
         if m.muted.as_ref().is_some_and(|s| s.live_gate.is_some()) {
             cmd.env("SHOAL_LIVE_WORKER", "1");
+            // The yabridge chainloader requires PATH even when installed in
+            // XDG_DATA_HOME. Keep the worker's private HOME and clean environment.
+            cmd.env("PATH", "/usr/bin:/bin");
+            if let Some(data) = std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_absolute())
+                        .map(|p| p.join(".local/share"))
+                })
+            {
+                cmd.env("XDG_DATA_HOME", data);
+            }
             // Some VST3 toolkits cache the X connection at component initialization.
             // Waiting for the GUI's editor handshake leaves those views blank.
             if let Ok(display) = std::env::var("DISPLAY")
@@ -624,9 +639,6 @@ impl Worker {
                 self.beats = beats
             }
         }
-        if self.control.elapsed() > CONTROL {
-            return Err("Control watchdog".into());
-        }
         Ok(())
     }
     fn poll(&mut self, view: &View, d: &Definition) -> Result<()> {
@@ -653,6 +665,16 @@ impl Worker {
             return Err(format!("Worker terminated · {status}"));
         }
         self.read()?;
+        let heartbeat_missing = self.control.elapsed() > CONTROL;
+        if heartbeat_missing {
+            #[cfg(feature = "private-d5")]
+            let loading = self.native.as_ref().is_some_and(|link| link.loading());
+            #[cfg(not(feature = "private-d5"))]
+            let loading = false;
+            if !loading {
+                return Err("Control watchdog".into());
+            }
+        }
         if self.binding.is_none() && self.started.elapsed() > LAUNCH {
             return Err("Incomplete binding".into());
         }
@@ -667,7 +689,9 @@ impl Worker {
         }
         if !self.running {
             self.progress = Instant::now();
-        } else if self.progress.elapsed() > CALLBACK {
+        // The callback counter travels in that same heartbeat. A fresh
+        // heartbeat with stalled audio still fails during plugin loading.
+        } else if !heartbeat_missing && self.progress.elapsed() > CALLBACK {
             return Err("Callback watchdog".into());
         }
         Ok(())

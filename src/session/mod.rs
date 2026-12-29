@@ -350,8 +350,8 @@ impl Session {
             for i in &chain.processors {
                 if i.plugin.modern() {
                     effect_bytes += serde_json::to_vec(i).map_err(|e| e.to_string())?.len();
-                    if effect_bytes > 1024 * 1024 {
-                        return Err("VST3 and CLAP session data exceeds 1 MiB".into());
+                    if effect_bytes > shoal::plugins::EFFECT_BYTES {
+                        return Err("VST3 and CLAP session data exceeds 2 MiB".into());
                     }
                 }
                 if !processors.insert(i.id)
@@ -468,7 +468,48 @@ mod tests;
 
 #[cfg(all(test, feature = "studio"))]
 #[test]
-fn portable_effect_states_and_presets_are_self_contained() {
+fn large_vst3_bank_round_trips_with_state_and_checked_bounds() {
+    use shoal::plugins::*;
+    let mut doc = effect_session();
+    let p = &mut doc.chains.as_mut().unwrap()[0].processors[0];
+    let add = |d: &mut Descriptor, index| {
+        d.ports.push(Port {
+            name: format!("Control {index}"),
+            input: true,
+            audio: false,
+            min: Some(0.),
+            max: Some(1.),
+            default: 0.25,
+            integer: false,
+            toggle: false,
+            logarithmic: false,
+        });
+        d.metadata.as_mut().unwrap().pins.push(Pin {
+            key: format!("param-{index}"),
+            kind: "control".into(),
+            unit: "normalised".into(),
+            ..Default::default()
+        });
+    };
+    for i in 0..VST3_PARAMETERS {
+        add(&mut p.plugin, i);
+    }
+    p.controls = Instance::defaults(&p.plugin);
+    p.presets.get_mut("Other").unwrap().controls = p.controls.clone();
+    p.set("param-4095", 0.75).unwrap();
+    let bytes = serde_json::to_vec(p).unwrap().len();
+    assert!(bytes > 1024 * 1024 && bytes < EDITOR_BYTES);
+    let mut invalid = p.plugin.clone();
+    invalid.format = "CLAP".into();
+    assert!(invalid.validate().is_err());
+    invalid.format = "VST3".into();
+    add(&mut invalid, VST3_PARAMETERS);
+    assert!(invalid.validate().is_err());
+    assert_eq!(Session::decode(&doc.encode().unwrap()).unwrap(), doc);
+}
+
+#[cfg(all(test, feature = "studio"))]
+fn effect_session() -> Session {
     use serde_json::json;
     use shoal::plugins::*;
     let mut doc = Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap();
@@ -557,6 +598,14 @@ fn portable_effect_states_and_presets_are_self_contained() {
         rack: plan.id,
         processors,
     }]);
+    doc
+}
+
+#[cfg(all(test, feature = "studio"))]
+#[test]
+fn portable_effect_states_and_presets_are_self_contained() {
+    use serde_json::json;
+    let doc = effect_session();
     let portable = doc.encode().unwrap();
     let mut imported = Session::decode(&portable).unwrap();
     assert_eq!(imported, doc);

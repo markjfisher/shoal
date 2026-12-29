@@ -77,6 +77,7 @@ fn parse(
     let path = catalog.resolve(&t.plugin)?;
     let mut instance = t.clone();
     instance.presets.clear();
+    let timeout = if instance.plugin.large_bank() { 8 } else { 2 };
     let data = serde_json::to_vec(&(instance, i, text)).map_err(|e| e.to_string())?;
     if data.len() > shoal::plugins::EDITOR_BYTES {
         return Err("Plugin state too large for precision entry".into());
@@ -85,7 +86,7 @@ fn parse(
     std::thread::spawn(move || {
         let run = || -> std::io::Result<f32> {
             let (local, remote) = UnixDatagram::pair()?;
-            local.set_read_timeout(Some(Duration::from_secs(2)))?;
+            local.set_read_timeout(Some(Duration::from_secs(timeout)))?;
             if data.len() > 200000 {
                 rustix::net::sockopt::set_socket_send_buffer_size(&local, data.len() + 4096)?;
             }
@@ -414,7 +415,11 @@ impl Panel {
         expanded: bool,
     ) {
         let d = &t.plugin;
-        let mut order = (0..d.ports.len()).collect::<Vec<_>>();
+        let mut order = if expanded && d.large_bank() {
+            values::bank_page(ui, t, true)
+        } else {
+            (0..d.ports.len()).collect::<Vec<_>>()
+        };
         if d.label == RN {
             order.sort_by_key(|&i| match units(t, i).0 {
                 "Threshold" => 0,

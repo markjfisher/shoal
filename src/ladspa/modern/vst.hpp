@@ -113,17 +113,36 @@ struct Point : IParamValueQueue {
 struct Changes : IParameterChanges {
   BASIC(IParameterChanges)
   vector<Point> points;
+  // Built at activation. Only slots below count with the matching ID are
+  // current, so resetting a block needs no allocation or table clearing.
+  map<ParamID, int> slots;
+  void prepare(const vector<Param> &params, size_t extra) {
+    points.resize(params.size() + extra);
+    for (auto &p : params)
+      slots.emplace(p.id, -1);
+  }
   int count = 0;
   int getParameterCount() override { return count; }
   Point *getParameterData(int i) override {
     return i >= 0 && i < count ? &points[i] : nullptr;
   }
   Point *addParameterData(const ParamID &id, int &i) override {
-    for (i = 0; i < count; i++)
-      if (points[i].id == id)
+    auto slot = slots.find(id);
+    if (slot != slots.end()) {
+      i = slot->second;
+      if (i >= 0 && i < count && points[i].id == id)
         return &points[i];
+    } else {
+      // Some controllers map MIDI to IDs outside the public bank.
+      for (i = 0; i < count; i++)
+        if (points[i].id == id)
+          return &points[i];
+    }
     if (count == int(points.size()))
       return nullptr;
+    i = count;
+    if (slot != slots.end())
+      slot->second = i;
     auto &p = points[count++];
     p.id = id;
     p.count = 0;
@@ -169,6 +188,7 @@ struct VstHost : Host,
   IAudioProcessor *dsp = nullptr;
   IEditController *ctl = nullptr;
   vector<string> displayUnits;
+  map<ParamID, size_t> indices;
   double parseValue(size_t i, const char *input) override {
     String128 buf{};
     if (strlen(input) >= 128)
@@ -296,11 +316,10 @@ struct VstHost : Host,
   tresult beginEdit(ParamID) override { return kResultOk; }
   tresult endEdit(ParamID) override { return kResultOk; }
   tresult performEdit(ParamID id, double v) override {
-    for (size_t i = 0; i < params.size(); i++)
-      if (params[i].id == id) {
-        emit(i, v);
-        return kResultOk;
-      }
+    if (auto it = indices.find(id); it != indices.end()) {
+      emit(it->second, v);
+      return kResultOk;
+    }
     return kResultFalse;
   }
   tresult restartComponent(int32 f) override {
@@ -363,7 +382,7 @@ struct VstHost : Host,
         update(i, feedback[i].load());
   }
   double current(int i) override {
-    sync();
+    // idle() and save() synchronise once before reading the bank.
     return ctl->getParamNormalized(params[i].id);
   }
   void update(int i, double x) override {
@@ -485,9 +504,9 @@ struct VstHost : Host,
         check(c->activateBus(kAudio, i, j, true) == kResultOk,
               "Bus activation refused");
     int n = ctl->getParameterCount();
-    if (n < 0 || n > 4096)
+    if (n < 0 || n > 8192)
       throw runtime_error("VST3 reports " + to_string(n) +
-                          " parameters (scan limit 4096)");
+                          " parameters (scan limit 8192)");
     vector<ParamID> mapped;
     IMidiMapping *mapping = nullptr;
     if (midi)
@@ -510,6 +529,7 @@ struct VstHost : Host,
       if (!(p.flags & ParameterInfo::kCanAutomate) &&
           find(mapped.begin(), mapped.end(), p.id) != mapped.end())
         continue;
+      indices.emplace(p.id, params.size());
       displayUnits.push_back(text(p.units));
       params.push_back(
           {p.id, text(p.title), p.stepCount == 1 ? "" : "normalised", 0, 1,
@@ -561,11 +581,11 @@ struct VstHost : Host,
     applied = make_unique<atomic<double>[]>(params.size());
     for (size_t i = 0; i < params.size(); i++)
       applied[i] = NAN;
-    in.points.resize(params.size() + (midi ? MIDI_LIMIT : 0));
+    in.prepare(params, midi ? MIDI_LIMIT : 0);
     if (midi)
       for (auto &point : in.points)
         point.pool = &extra;
-    outgoing.points.resize(params.size());
+    outgoing.prepare(params, 0);
     check(c->setActive(true) == kResultOk, "Cannot activate VST3");
     active = true;
     latency = dsp->getLatencySamples();
@@ -621,9 +641,8 @@ struct VstHost : Host,
     for (int j = 0; j < outgoing.count; j++) {
       auto &q = outgoing.points[j];
       if (q.count && isfinite(q.value))
-        for (size_t i = 0; i < params.size(); i++)
-          if (params[i].id == q.id)
-            feedback[i] = q.value;
+        if (auto it = indices.find(q.id); it != indices.end())
+          feedback[it->second] = q.value;
     }
     return true;
   }

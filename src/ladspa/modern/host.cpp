@@ -70,7 +70,7 @@ static string hex(const void *data, size_t n) {
 }
 // Match plugins.rs. Streams are hex encoded alongside the parameter bank.
 static constexpr int limit = 384 * 1024;
-static constexpr int editorBytes = 1024 * 1024 + 4096;
+static constexpr int editorBytes = 2 * 1024 * 1024 + 4096;
 static void editorBuffer(int fd) {
   int size = editorBytes + 4096;
   setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
@@ -284,7 +284,10 @@ struct Host {
         planes[i].push_back(v.data());
       }
     }
-    check(params.size() <= 1024, "Too many parameters");
+    const size_t maxParams = module->vst ? 4096 : 1024;
+    if (params.size() > maxParams)
+      throw runtime_error(to_string(params.size()) + " hosted parameters exceed limit " +
+                          to_string(maxParams));
     labels.resize(params.size());
     appliedInputs = make_unique<atomic<double>[]>(params.size());
     feedback = make_unique<atomic<double>[]>(params.size());

@@ -598,15 +598,16 @@ impl Panel {
             });
         ui.separator();
 
+        let order = if t.plugin.large_bank() {
+            values::bank_page(ui, t, false)
+        } else {
+            (0..t.plugin.ports.len())
+                .filter(|&i| t.plugin.editable(i))
+                .collect()
+        };
         values::row(ui, "Parameter", "Value", None, None);
         let owner = id.to_string();
-        for (i, _) in t
-            .plugin
-            .ports
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| !b.audio && b.input)
-        {
+        for i in order {
             let key = t.plugin.key(i);
             if t.plugin
                 .metadata

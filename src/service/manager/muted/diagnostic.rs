@@ -85,6 +85,7 @@ pub(super) struct Link {
     last: Option<(u64, u64, u64)>,
     progress: Instant,
     last_block: Instant,
+    loading_until: Option<Instant>,
 }
 impl Link {
     pub(super) fn setup(cmd: &mut Command) -> Result<Self> {
@@ -99,7 +100,12 @@ impl Link {
             last: None,
             progress: Instant::now(),
             last_block: Instant::now(),
+            loading_until: None,
         })
+    }
+    pub(super) fn loading(&self) -> bool {
+        self.loading_until
+            .is_some_and(|until| Instant::now() < until)
     }
     pub(super) fn ready(&self) -> bool {
         self.feedback["received"].as_u64().is_some()
@@ -156,10 +162,13 @@ impl Link {
             if msg["samples"] != self.feedback["samples"] {
                 self.last_block = Instant::now();
             }
+            if msg["received"] == self.sent {
+                self.loading_until = None;
+            }
             self.feedback = msg;
             self.progress = Instant::now();
         }
-        if self.sent > 0 && self.progress.elapsed() > CONTROL {
+        if self.sent > 0 && self.progress.elapsed() > CONTROL && !self.loading() {
             return Err("Native telemetry watchdog".into());
         }
         Ok(old != self.ready())
@@ -329,6 +338,17 @@ impl Worker {
                 return Ok(());
             }
         }
+        // Loading a large controller can block the worker main loop while the
+        // previous DSP graph continues. Keep the audio callback watchdog active.
+        let loading = job.processors.iter().any(|p| {
+            p.plugin.large_bank()
+                && !previous.is_some_and(|old| {
+                    old.processors
+                        .iter()
+                        .any(|o| o.id == p.id && o.plugin == p.plugin && o.state == p.state)
+                })
+        });
+        link.loading_until = loading.then(|| Instant::now() + Duration::from_secs(8));
         link.plan = Some(job.clone());
         link.sent += 1;
         link.io.send(&Request {

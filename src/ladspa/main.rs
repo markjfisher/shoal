@@ -600,13 +600,16 @@ fn run() -> Result<()> {
                 let frame = {
                     let mut frame = frame;
                     // Optional display data must never push an otherwise valid
-                    // studio report over the runner's 64 KiB response limit.
+                    // studio report over the runner's response limit.
                     if frame.get("display").is_some()
-                        && serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len() >= 65536
+                        && serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len()
+                            >= shoal::plugins::RENDER_FEEDBACK
                     {
                         frame.as_object_mut().unwrap().remove("display");
                     }
-                    if serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len() >= 65536 {
+                    if serde_json::to_vec(&frame).map_err(|e| e.to_string())?.len()
+                        >= shoal::plugins::RENDER_FEEDBACK
+                    {
                         frame.as_object_mut().unwrap().remove("timing");
                     }
                     frame

@@ -6,8 +6,11 @@ use std::{
     path::PathBuf,
 };
 /// Allow one full session's modern plugin budget plus protocol framing.
-pub const EDITOR_BYTES: usize = 1024 * 1024 + 4096;
+pub const EFFECT_BYTES: usize = 2 * 1024 * 1024;
+pub const EDITOR_BYTES: usize = EFFECT_BYTES + 4096;
 pub const STREAM_BYTES: usize = 384 * 1024;
+pub const VST3_PARAMETERS: usize = 4096;
+pub const RENDER_FEEDBACK: usize = 256 * 1024;
 pub const RATE: u32 = 48000;
 pub const MAX_INSTANCES: usize = 16;
 pub type Result<T> = std::result::Result<T, String>;
@@ -119,9 +122,12 @@ pub struct Snapshot {
 pub struct Pin {
     pub key: String,
     pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub designation: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub group: String,
     pub unit: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<(f32, String)>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +146,9 @@ pub struct Metadata {
 pub const RN: &str = "https://github.com/werman/noise-suppression-for-voice#mono";
 
 impl Descriptor {
+    pub fn large_bank(&self) -> bool {
+        self.format == "VST3" && self.ports.len() > 1024
+    }
     pub fn midi(&self) -> bool {
         self.modern() && self.metadata.as_ref().is_some_and(|m| m.midi)
     }
@@ -258,7 +267,14 @@ impl Descriptor {
             || self.maker.len() > 256
             || self.sha256.len() != 64
             || !self.sha256.bytes().all(|c| c.is_ascii_hexdigit())
-            || self.ports.len() > if self.modern() { 1152 } else { 128 }
+            || match self.format.as_str() {
+                "VST3" => {
+                    self.ports.len() > VST3_PARAMETERS + 128
+                        || self.ports.iter().filter(|p| !p.audio).count() > VST3_PARAMETERS
+                }
+                "CLAP" => self.ports.len() > 1152,
+                _ => self.ports.len() > 128,
+            }
             || !self.midi() && self.audio(true).next().is_none()
             || self.audio(false).next().is_none()
             || self

@@ -266,6 +266,8 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
         stream
             .set_read_timeout(Some(Duration::from_secs(if msg.op == "session-switch" {
                 75
+            } else if msg.op == "rack-plugin" {
+                15
             } else {
                 6
             })))
@@ -288,10 +290,19 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
 #[cfg(feature = "gui")]
 pub(crate) fn parameter(msg: &Message) -> Result<(Value, UnixStream)> {
     let mut reader = connect(msg)?;
-    reader
+    // Subscription requests have no timeout in connect(). Preserve the
+    // longer transaction deadline for rack-plugin preparation.
+    if reader
         .get_ref()
-        .set_read_timeout(Some(Duration::from_secs(6)))
-        .map_err(|e| e.to_string())?;
+        .read_timeout()
+        .map_err(|e| e.to_string())?
+        .is_none()
+    {
+        reader
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(6)))
+            .map_err(|e| e.to_string())?;
+    }
     let value: Value = serde_json::from_slice(&read(&mut reader)?).map_err(|e| e.to_string())?;
     if value["version"] != 1 || !value["code"].is_u64() {
         return Err("Invalid control reply".into());
