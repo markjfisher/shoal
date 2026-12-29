@@ -245,9 +245,9 @@ impl Owner {
                         && prev.plugin == p.plugin
                         && prev.inputs == p.inputs
                         && prev.outputs == p.outputs
-                        && prev.state == p.state
                         && base.paths[i] == *path
                         && !q.restart.contains(&p.id)
+                        && (prev.state == p.state || (p.plugin.modern() && modern::acknowledge(p)))
                 });
                 if let Some(i) = reuse {
                     remaining.swap_remove(i);

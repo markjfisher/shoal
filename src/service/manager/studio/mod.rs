@@ -478,6 +478,7 @@ impl Manager {
         {
             return Err("Cancel temporary adjustment first".into());
         }
+        let editor_snapshot = matches!(edit, Edit::PluginState { .. });
         let structural = !matches!(edit, Edit::Set { .. } | Edit::SavePreset { .. });
         let prepare = match &edit {
             Edit::Insert { instance, .. } => Some(instance.id),
@@ -659,7 +660,9 @@ impl Manager {
                 runner: Runner::prepare(job)?,
                 draft,
                 rack: id,
-                keys: key.into_iter().collect(),
+                // Verify restore in the disposable runner, but preserve the
+                // original editor bytes. Re-serialisation can change them.
+                keys: key.into_iter().filter(|_| !editor_snapshot).collect(),
                 structural,
                 expected,
                 ticket: msg.expect.clone().unwrap(),

@@ -214,6 +214,18 @@ struct Host {
   virtual void restore(Json) = 0;
   virtual void save(Json) = 0;
   virtual double current(int i) = 0;
+  // A live editor can publish a second program while the first save is
+  // pending. Keep bounded evidence of what this instance already loaded.
+  using Streams = map<string, string>;
+  vector<pair<steady_clock::time_point, Streams>> published;
+  static Streams streams(Json state) {
+    Streams values;
+    json_object_object_foreach(state, key, prop) {
+      if (auto value = field(prop, "value"))
+        values.emplace(key, json_object_get_string(value));
+    }
+    return values;
+  }
   void notifyState() {
     // A program change can alter controls without individual edit gestures.
     // Send the current bank alongside the opaque streams in one transaction.
@@ -236,6 +248,9 @@ struct Host {
                 send(client, text.data(), text.size(),
                      MSG_NOSIGNAL | MSG_DONTWAIT) == ssize_t(text.size()),
             "Cannot transfer plugin state");
+      if (published.size() >= 4)
+        published.erase(published.begin());
+      published.emplace_back(steady_clock::now(), streams(state));
     } catch (...) {
       json_object_put(msg);
       throw;
@@ -388,6 +403,33 @@ struct Host {
       client = -1;
     }
   }
+  // Embedded views do not receive ConfigureNotify when only their parent
+  // moves. Report the root position so toolkit popups follow the editor.
+  void moved() {
+    Window root, parent, *children = nullptr;
+    unsigned count = 0;
+    if (!XQueryTree(display, window, &root, &parent, &children, &count))
+      return;
+    for (unsigned i = 0; i < count; ++i) {
+      XEvent e{};
+      auto &c = e.xconfigure;
+      c.type = ConfigureNotify;
+      c.display = display;
+      c.event = c.window = children[i];
+      unsigned w, h, border, depth;
+      Window unused;
+      if (!XGetGeometry(display, c.window, &root, &c.x, &c.y, &w, &h, &border,
+                        &depth) ||
+          !XTranslateCoordinates(display, c.window, root, 0, 0, &c.x, &c.y,
+                                 &unused))
+        continue;
+      c.width = w;
+      c.height = h;
+      c.border_width = border;
+      XSendEvent(display, c.window, False, StructureNotifyMask, &e);
+    }
+    XFree(children);
+  }
   void tick();
 };
 #include "events.h"
@@ -451,6 +493,28 @@ extern "C" Host *fx_open(const char *path, bool clap, int index, int frames) {
     error = e.what();
     return nullptr;
   }
+}
+// Main-loop only. Never infer that an unrelated preset or restore is live.
+extern "C" bool fx_ack_state(const char *id, const char *state) {
+  try {
+    auto obj = object(json_tokener_parse(state));
+    if (!obj)
+      return false;
+    auto values = Host::streams(obj.get());
+    for (auto h : hosts) {
+      if (h->identity != id)
+        continue;
+      auto &pending = h->published;
+      for (auto it = pending.begin(); it != pending.end(); ++it) {
+        if (it->second == values && steady_clock::now() - it->first < seconds(10)) {
+          pending.erase(pending.begin(), next(it));
+          return true;
+        }
+      }
+    }
+  } catch (...) {
+  }
+  return false;
 }
 extern "C" void fx_drop(Host *h) { delete h; }
 extern "C" bool fx_start(Host *h, const char *identity, const char *state,
@@ -578,6 +642,8 @@ void Host::tick() {
   for (int j = 0; j < 128 && XPending(display); j++) {
     XEvent e;
     XNextEvent(display, &e);
+    if (e.type == ConfigureNotify && e.xconfigure.window == window)
+      moved();
     if (e.type == ClientMessage && Atom(e.xclient.data.l[0]) == wmDelete)
       done = true;
   }

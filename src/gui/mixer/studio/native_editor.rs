@@ -18,6 +18,7 @@ struct Editor {
     child: Child,
     worker: Option<u32>,
     snapshot: Option<shoal::plugins::Snapshot>,
+    saving: Option<(shoal::plugins::Snapshot, Instant)>,
     buffer: Vec<u8>,
     socket: UnixDatagram,
     id: KeyId,
@@ -104,8 +105,11 @@ impl Panel {
                 if p.clicked(ui.button("Close editor"), "close_native") {
                     let _ = e.socket.send(b"close");
                 }
-                let saving =
-                    e.exited || e.snapshot.is_some() || e.waiting.is_some() || !e.queued.is_empty();
+                let saving = e.exited
+                    || e.snapshot.is_some()
+                    || e.saving.is_some()
+                    || e.waiting.is_some()
+                    || !e.queued.is_empty();
                 let (text, color) = if saving {
                     ("Saving…", GOLD)
                 } else if e.ready {
@@ -141,7 +145,11 @@ impl Panel {
             }
             match result {
                 Ok(true) => {
-                    if e.snapshot.is_some() || e.waiting.is_some() || !e.queued.is_empty() {
+                    if e.snapshot.is_some()
+                        || e.saving.is_some()
+                        || e.waiting.is_some()
+                        || !e.queued.is_empty()
+                    {
                         *back = false;
                     }
                 }
@@ -212,6 +220,7 @@ impl Editor {
             child,
             worker,
             snapshot: None,
+            saving: None,
             buffer: vec![0; if t.plugin.modern() { 160000 } else { 1024 }],
             socket,
             id: t.id,
@@ -280,9 +289,14 @@ impl Editor {
                         t.plugin
                             .check_snapshot(&snapshot.controls, &snapshot.state)?;
                         self.queued.clear();
-                        if snapshot.state != t.state || snapshot.controls != t.controls {
+                        if self.saving.is_some()
+                            || snapshot.state != t.state
+                            || snapshot.controls != t.controls
+                        {
                             self.snapshot = Some(snapshot);
                             self.last_change = Instant::now();
+                        } else {
+                            self.snapshot = None;
                         }
                     }
                     continue;
@@ -320,6 +334,21 @@ impl Editor {
                 return Err("Window stopped responding".into());
             }
         }
+        // Keep draining the socket while a program save is pending. Do not
+        // replay the previous program's controls into the open editor.
+        if let Some((saved, at)) = &self.saving {
+            if saved.state == t.state && saved.controls == t.controls {
+                for (i, value) in &mut self.seen {
+                    *value = t.controls[&t.plugin.key(*i)];
+                }
+                self.saving = None;
+            } else if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(8) {
+                self.saving = None;
+                self.refusal = Some("Patch save unconfirmed. Check saved settings.".into());
+            } else {
+                return Ok(true);
+            }
+        }
         if let Some((i, x, at)) = self.waiting {
             if p.status.failed && !p.status.unknown {
                 // A definite refusal has no pending publication. Re-send the
@@ -346,7 +375,7 @@ impl Editor {
             }
         }
         let preview = &s.data["studio"]["temporary"][rack.to_string()];
-        if self.ready && !self.exited {
+        if self.ready && !self.exited && self.snapshot.is_none() {
             let readings = &shown["readings"][self.id.to_string()];
             for (i, port) in self.plugin.ports.iter().enumerate() {
                 if (self.plugin.modern() && !port.input)
@@ -396,6 +425,17 @@ impl Editor {
                 for (&i, &x) in &self.queued {
                     controls.insert(t.plugin.key(i), x);
                 }
+                self.queued.clear();
+                if state == t.state && controls == t.controls {
+                    return Ok(!self.exited);
+                }
+                self.saving = Some((
+                    shoal::plugins::Snapshot {
+                        state: state.clone(),
+                        controls: controls.clone(),
+                    },
+                    Instant::now(),
+                ));
                 send(
                     p,
                     Edit::PluginState {
@@ -405,8 +445,7 @@ impl Editor {
                         controls,
                     },
                 );
-                // A state replacement changes the underlying instance.
-                return Ok(false);
+                return Ok(true);
             }
             while let Some((i, value)) = self.queued.pop_first() {
                 let key = self.plugin.key(i);

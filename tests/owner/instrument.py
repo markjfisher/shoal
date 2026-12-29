@@ -167,27 +167,75 @@ with ExitStack() as stack:
             else False
         )
     )
+
     # Use the same framed edit as the GUI. Large descriptors exceed a shell argument.
-    req = dict(
-        version=1,
-        session="studio",
-        remote=str(f.socket),
-        op="rack-plugin",
-        edit=True,
-        release=False,
-        expect=f.call("rack-preview")["expect"],
-        argument=json.dumps(dict(modular=dict(chain=chain, unity=False))),
-    )
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(6)
-        sock.connect(
-            str(next((Path(f.env["XDG_RUNTIME_DIR"]) / "shoal").glob("*.sock")))
+    def publish(argument):
+        req = dict(
+            version=1,
+            session="studio",
+            remote=str(f.socket),
+            op="rack-plugin",
+            edit=True,
+            release=False,
+            expect=f.call("rack-preview")["expect"],
+            argument=json.dumps(argument),
         )
-        sock.sendall(json.dumps(req).encode() + b"\n")
-        reply = json.loads(sock.makefile("rb").readline())
-        assert reply["code"] == 0, str(reply)[:500]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(6)
+            sock.connect(
+                str(next((Path(f.env["XDG_RUNTIME_DIR"]) / "shoal").glob("*.sock")))
+            )
+            sock.sendall(json.dumps(req).encode() + b"\n")
+            reply = json.loads(sock.makefile("rb").readline())
+            assert reply["code"] == 0, str(reply)[:500]
+
+    publish(dict(modular=dict(chain=chain, unity=False)))
     assert json.loads(f.session.read_bytes())["chains"][0]["processors"][0]["state"]
+    path = f.root / "note.mid"
+    path.write_bytes(
+        bytes.fromhex(
+            "4d546864 00000006 0000 0001 0060 4d54726b 0000000e 8140903060 8300803000 8300ff2f00"
+        )
+    )
+    probe = f.root / "probe"
+    f.run(
+        "cc",
+        "tests/d5/probe.c",
+        "-o",
+        probe,
+        *f.run("pkg-config", "--cflags", "--libs", "libpipewire-0.3").split(),
+    )
+    f.start(probe, str(f.server.pid), "0", "1024", "1", "5000", "0", "receiver")
+    time.sleep(0.2)
+    pin = next(
+        x.strip()
+        for x in f.run("pw-link", "-r", REMOTE, "-o").splitlines()
+        if f.rack in x
+    )
+    f.run("pw-link", "-r", REMOTE, pin, "receiver:lane-0")
+    player = f.start(
+        "pw-midiplay",
+        "-R",
+        REMOTE,
+        "--target",
+        "0",
+        "-P",
+        "{ application.id = org.shoal.miditest media.name = EventSource }",
+        path,
+    )
+    levels = []
+    for i in range(13):
+        time.sleep(0.32)
+        s = f.wait()
+        w = s["muted_workers"][0]
+        assert w["pid"] == f.pid and w["state"] == "bound"
+        levels.append(min(o["peak"] for o in w["native"]["meters"]["outputs"]))
+    assert levels[0] == 0 and max(levels) > 0.001 and levels[-1] < 0.0001, levels
+    print("PASS Surge XT stereo and note release", max(levels))
     if display:
+        # The transient MIDI player disconnects after note release. Wait for
+        # that topology change before requesting a revision-checked save.
+        player.wait(timeout=8)
         for _ in range(60):
             if f"@shoal.fx.{f.pid}@" in Path("/proc/net/unix").read_text():
                 break
@@ -256,14 +304,42 @@ with ExitStack() as stack:
                 else:
                     raise AssertionError("Exposed patch browser stayed black")
                 xt = ctypes.CDLL("libXtst.so.6")
-                xt.XTestFakeMotionEvent(connection, 0, int(w * 0.03), int(h * 0.075), 0)
-                x.XSync(connection, 0)
-                for down in (1, 0):
-                    xt.XTestFakeButtonEvent(connection, 1, down, 0)
+
+                def click(rx, ry):
+                    xt.XTestFakeMotionEvent(connection, 0, int(w * rx), int(h * ry), 0)
                     x.XSync(connection, 0)
-                    time.sleep(0.1)
-                xt.XTestFakeMotionEvent(connection, 0, w // 2, h // 2, 0)
-                x.XSync(connection, 0)
+                    for down in (1, 0):
+                        xt.XTestFakeButtonEvent(connection, 1, down, 0)
+                        x.XSync(connection, 0)
+                        time.sleep(0.1)
+                    xt.XTestFakeMotionEvent(connection, 0, w // 2, h // 2, 0)
+                    x.XSync(connection, 0)
+
+                # Next category sends a complete program to the GUI. Save it
+                # through the service and interact with the same view again.
+                click(0.194, 0.085)
+                for _ in range(100):
+                    packet = a.recv(200000)
+                    if packet.startswith(b"@"):
+                        snapshot = json.loads(packet[1:])
+                        break
+                    assert packet == b"ready", packet[:100]
+                else:
+                    raise AssertionError("No patch snapshot")
+                for prop in snapshot["state"].values():
+                    prop["kind"] = (
+                        "bytes-v1:" + hashlib.sha256(prop["value"].encode()).hexdigest()
+                    )
+                assert snapshot["state"] != proc["state"]
+                # Allow the same debounce interval as the native editor.
+                time.sleep(0.15)
+                publish(dict(plugin_state=dict(rack=f.rack, id=proc["id"], **snapshot)))
+                saved = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
+                assert saved["state"] == snapshot["state"]
+                time.sleep(0.5)
+                assert editor.poll() is None
+                assert f.wait()["muted_workers"][0]["pid"] == f.pid
+                click(0.03, 0.075)
                 for _ in range(20):
                     time.sleep(0.08)
                     frame = ImageGrab.grab(xdisplay=display["DISPLAY"])
@@ -274,50 +350,11 @@ with ExitStack() as stack:
                     raise AssertionError("Scene B click did not repaint")
                 a.send(b"close")
                 assert editor.wait(timeout=4) == 0
-                print("PASS Surge XT full editor, repaint, Scene B click and close")
+                print(
+                    "PASS Surge XT full editor, repaint, patch save, Scene B click and close"
+                )
             finally:
                 if editor.poll() is None:
                     editor.kill()
                     editor.wait()
-    path = f.root / "note.mid"
-    path.write_bytes(
-        bytes.fromhex(
-            "4d546864 00000006 0000 0001 0060 4d54726b 0000000e 8140903060 8300803000 8300ff2f00"
-        )
-    )
-    probe = f.root / "probe"
-    f.run(
-        "cc",
-        "tests/d5/probe.c",
-        "-o",
-        probe,
-        *f.run("pkg-config", "--cflags", "--libs", "libpipewire-0.3").split(),
-    )
-    f.start(probe, str(f.server.pid), "0", "1024", "1", "1500", "0", "receiver")
-    time.sleep(0.2)
-    pin = next(
-        x.strip()
-        for x in f.run("pw-link", "-r", REMOTE, "-o").splitlines()
-        if f.rack in x
-    )
-    f.run("pw-link", "-r", REMOTE, pin, "receiver:lane-0")
-    f.start(
-        "pw-midiplay",
-        "-R",
-        REMOTE,
-        "--target",
-        "0",
-        "-P",
-        "{ application.id = org.shoal.miditest media.name = EventSource }",
-        path,
-    )
-    levels = []
-    for i in range(13):
-        time.sleep(0.32)
-        s = f.wait()
-        w = s["muted_workers"][0]
-        assert w["pid"] == f.pid and w["state"] == "bound"
-        levels.append(min(o["peak"] for o in w["native"]["meters"]["outputs"]))
-    assert levels[0] == 0 and max(levels) > 0.001 and levels[-1] < 0.0001, levels
-    print("PASS Surge XT stereo and note release", max(levels))
     f.stop()

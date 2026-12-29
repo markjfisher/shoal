@@ -31,7 +31,16 @@ unsafe extern "C" {
     #[cfg(feature = "private-d5")]
     fn fx_tick();
     #[cfg(feature = "private-d5")]
+    fn fx_ack_state(id: *const c_char, state: *const c_char) -> bool;
+    #[cfg(feature = "private-d5")]
     fn fx_levels() -> *const c_char;
+}
+#[cfg(feature = "private-d5")]
+pub fn acknowledge(p: &Instance) -> bool {
+    let id = CString::new(format!("{}:{}", p.id, p.plugin.sha256)).unwrap();
+    let state = CString::new(serde_json::to_vec(&p.state).unwrap()).unwrap();
+    // SAFETY: called on the worker control thread with owned C strings.
+    unsafe { fx_ack_state(id.as_ptr(), state.as_ptr()) }
 }
 #[cfg(feature = "private-d5")]
 pub fn tick() {
