@@ -425,7 +425,7 @@ impl Editor {
         let mut save_layout = false;
         let mut unity = false;
         let mut action = None;
-        ui.horizontal_wrapped(|ui| {
+        toolbar::strip(ui, toolbar::Strip::Structure, |ui| {
             if p.clicked(ui.selectable_label(scope == r.id, "Rack"), "root_scope") {
                 self.path.clear()
             }
@@ -445,7 +445,14 @@ impl Editor {
             if scope != r.id && click(ui, p, true, "‹ Back", "parent_scope") {
                 self.path.pop();
             }
-            if click(ui, p, edit, "+ Plugin", "plugin_add") {
+            toolbar::divider(ui);
+            if p.clicked(
+                ui.add_enabled(
+                    edit,
+                    Button::new(RichText::new("+ Plugin").color(BG)).fill(MINT),
+                ),
+                "plugin_add",
+            ) {
                 panel.browse = true;
                 panel.candidate = None;
                 panel.search.clear();
@@ -503,6 +510,7 @@ impl Editor {
                 self.leave_canvas();
                 self.matrix = !self.matrix
             }
+            toolbar::divider(ui);
             self.history_buttons(ui, p, c, edit);
         });
         if self.scope(c) != scope {
@@ -512,8 +520,11 @@ impl Editor {
             return;
         }
         if self.graph && !self.matrix {
-            ui.horizontal_wrapped(|ui| {
-                if click(ui, p, true, "Fit", "internal_fit") {
+            toolbar::strip(ui, toolbar::Strip::Layout, |ui| {
+                let fit = ui.button("Fit").on_hover_text(
+                    "Fit graph to view\nDrag pins to connect · Middle-drag to pan · Scroll to zoom",
+                );
+                if p.clicked(fit, "internal_fit") {
                     view.camera = Default::default();
                     view.camera.scale = 0.;
                 }
@@ -543,6 +554,7 @@ impl Editor {
                         .hint_text("Find processor")
                         .desired_width(135.),
                 );
+                toolbar::divider(ui);
                 if click(
                     ui,
                     p,
@@ -576,7 +588,6 @@ impl Editor {
                 {
                     view.align()
                 }
-                ui.colored_label(DIM, "Drag pins   ·   middle pan   ·   wheel zoom");
                 let pending = p.status.pending && !panel.adjusting_parameter();
                 #[cfg(feature = "lv2")]
                 let pending = pending && !panel.native.is_open();

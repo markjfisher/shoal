@@ -5,6 +5,8 @@ mod mapping;
 mod meters;
 #[cfg(feature = "studio")]
 mod studio;
+#[cfg(feature = "studio")]
+mod toolbar;
 use super::{
     canvas::{BG, DIM, GOLD, MINT, PANEL, TEXT, channel_color, mark},
     managed::State,
@@ -188,42 +190,32 @@ impl Navigation {
         }
         #[cfg(feature = "studio")]
         if let Some(m) = &plan.midi {
-            main.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    MINT,
-                    if m.output.is_some() {
-                        "MIDI In to MIDI Out"
-                    } else {
-                        "MIDI In to plugins"
-                    },
-                );
-                let listen = if m.listen == 0 {
-                    "All channels".into()
-                } else {
-                    format!("Channel {}", m.listen)
-                };
-                let send = if m.send == 0 {
-                    "Keep channel".into()
-                } else {
-                    format!("Send on {}", m.send)
-                };
-                ui.label(format!("{listen}   ·   {send}   ·   {:+} st", m.transpose));
-                if ui
-                    .add_enabled(
-                        current
-                            && patch.enabled
-                            && !patch.status.pending
-                            && !page
-                                .studio
-                                .as_ref()
-                                .is_some_and(studio::Panel::adjusting_parameter),
-                        Button::new("MIDI settings…"),
-                    )
-                    .clicked()
-                {
-                    patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
-                }
-            });
+            let listen = if m.listen == 0 {
+                "All channels".into()
+            } else {
+                format!("Channel {}", m.listen)
+            };
+            let send = if m.send == 0 {
+                "Keep channel".into()
+            } else {
+                format!("Send on {}", m.send)
+            };
+            if toolbar::midi(
+                &mut main,
+                m.output.is_some(),
+                &listen,
+                &send,
+                m.transpose,
+                current
+                    && patch.enabled
+                    && !patch.status.pending
+                    && !page
+                        .studio
+                        .as_ref()
+                        .is_some_and(studio::Panel::adjusting_parameter),
+            ) {
+                patch.open_boundary(state, "rack-edit", Some(d), main.ctx());
+            }
             if m.output.is_some() {
                 main.label("Connect MIDI In to a keyboard and MIDI Out to an instrument on the system graph.");
                 if back {
@@ -247,12 +239,14 @@ impl Navigation {
             if st.draft.is_some() {
                 back = false;
             }
-            main.horizontal(|ui| {
+            toolbar::views(&mut main, |ui| {
                 if state.data["studio"]["lv2"] == true
                     && patch.clicked(
-                        ui.add_enabled(
+                        toolbar::tab(
+                            ui,
                             !page.controls.busy(),
-                            Button::new("Graph").selected(st.modular.graph && !st.mixer),
+                            "Graph",
+                            st.modular.graph && !st.mixer,
                         ),
                         "tab_graph",
                     )
@@ -264,9 +258,11 @@ impl Navigation {
                     st.modular.matrix = false;
                 }
                 if patch.clicked(
-                    ui.add_enabled(
+                    toolbar::tab(
+                        ui,
                         !page.controls.busy(),
-                        Button::new("Processors").selected(!st.mixer && !st.modular.graph),
+                        "Processors",
+                        !st.mixer && !st.modular.graph,
                     ),
                     "tab_processors",
                 ) {
@@ -277,9 +273,11 @@ impl Navigation {
                     st.modular.matrix = false;
                 }
                 if patch.clicked(
-                    ui.add_enabled(
+                    toolbar::tab(
+                        ui,
                         state.data["studio"]["temporary"][id.to_string()].is_null(),
-                        Button::new("Mixer").selected(st.mixer),
+                        "Mixer",
+                        st.mixer,
                     ),
                     "tab_mixer",
                 ) {
@@ -305,6 +303,7 @@ impl Navigation {
                     st.modular.graph = true;
                     st.modular.matrix = true
                 }
+                toolbar::divider(ui);
                 if state.diagnostic() && worker.fault.is_some() {
                     ui.colored_label(Color32::LIGHT_RED, "Worker failed · restart required");
                 } else if state.data["live_studio"].is_object() && worker.state == "stopped" {
