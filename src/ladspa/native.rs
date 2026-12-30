@@ -66,6 +66,8 @@ struct Block {
 }
 #[derive(Default)]
 struct Stats {
+    // Zero while a new schedule or mixer packet is being published.
+    // masks() commits the nonzero request after the packet is visible.
     requested: AtomicU64,
     dropped: AtomicU64,
     max_ns: AtomicU64,
@@ -268,7 +270,7 @@ impl Owner {
             let plan = Plan::build(&q.plan, q.network.as_ref(), &q.processors, &values)?;
             let (timing, active) = alignment::pair(q, plan, values);
             self.timing = timing;
-            self.next.publish(Swap {
+            let swap = Swap {
                 timing: active,
                 program,
                 processors: q.processors.clone(),
@@ -277,13 +279,16 @@ impl Owner {
                 prepared,
                 moves,
                 renderer,
-            });
+            };
+            self.stats.requested.store(0, Release);
+            self.next.publish(swap);
             if let Some(control) = control {
                 self.control = control;
             }
             self.target = r.sequence;
             self.mixer = false;
         } else if q.plan != old.plan {
+            self.stats.requested.store(0, Release);
             self.target = dsp_result(self.control.retarget(&q.plan))?;
             self.mixer = true;
         }
@@ -339,10 +344,17 @@ impl Owner {
     }
 }
 impl Audio {
-    fn run(&mut self, b: &mut Block, cycle: Cycle, n: usize, inputs: u64, outputs: u64) -> bool {
+    fn run(
+        &mut self,
+        b: &mut Block,
+        cycle: Cycle,
+        requested: u64,
+        inputs: u64,
+        outputs: u64,
+    ) -> bool {
         let start = Instant::now();
         let s = &self.stats;
-        let requested = s.requested.load(Acquire);
+        let n = cycle.duration as usize;
         if s.inputs.load(Acquire) & !inputs != 0 || s.outputs.load(Acquire) & !outputs != 0 {
             return false;
         }
@@ -396,7 +408,13 @@ impl Audio {
             out[..n].copy_from_slice(&src[..n]);
         }
         let p = &mut self.progress;
-        if requested != p.sequence || p.mixer != mixer || p.schedule != self.active.sequence {
+        // A control update can reach the renderer during this block. Keep the
+        // last coherent acknowledgement until a whole block observes the new
+        // request. Sample and clock accounting continue even across a change.
+        if requested != 0
+            && (requested != p.sequence || p.mixer != mixer || p.schedule != self.active.sequence)
+            && s.requested.load(Acquire) == requested
+        {
             p.applied_at = p.samples;
             p.sequence = requested;
             p.mixer = mixer;
@@ -434,7 +452,8 @@ extern "C" fn d5_render(a: &mut Audio, b: &mut Block, cycle: &Cycle, i: u64, o: 
     if a.stats.outputs.load(Acquire) & !o != 0 {
         return 26;
     }
-    if !a.run(b, *cycle, cycle.duration as usize, i, o) {
+    let requested = a.stats.requested.load(Acquire);
+    if !a.run(b, *cycle, requested, i, o) {
         return 27;
     }
     validate_output(&b.outputs[..a.outs.len()], cycle.duration as usize)
@@ -607,7 +626,7 @@ fn native_pcm() {
         assert_eq!(d5_render(&mut audio, &mut b, &bad, 1, 0), 26);
         assert_eq!(audio.progress.samples, at);
         assert_eq!(audio.progress.last.driver, 74);
-        assert!(!audio.run(&mut b, bad, n, 0, 1));
+        assert!(!audio.run(&mut b, bad, audio.stats.requested.load(Acquire), 0, 1));
         let t = owner.feedback().unwrap();
         for (k, v) in [
             ("changes", 1),
@@ -729,8 +748,8 @@ fn float_publication_preserves_headroom_and_rejects_invalid_blocks() {
     }
 }
 
-#[test]
-fn idle_rack_applies_latest_edit_on_first_callback() {
+#[cfg(test)]
+fn simple_request(sequence: u64) -> Request {
     use dsp::{Id, Inlet, Outlet, Port, Rack};
     let port = |n| Port {
         id: Id(n),
@@ -747,26 +766,70 @@ fn idle_rack_applies_latest_edit_on_first_callback() {
         stages: vec![],
         outputs: vec![Outlet::muted(port(3))],
     };
-    let request = |sequence| {
-        let mut network = shoal::network::Network::migrate(&plan, &mut []).unwrap();
-        network.cables[0].weight = 1. / sequence as f32;
-        Request {
-            idle: true,
-            sequence,
-            inputs: 0,
-            outputs: 0,
-            job: Job {
-                plan: plan.clone(),
-                network: Some(network),
-                processors: vec![],
-                paths: vec![],
-                generation: 1,
-                rate: RATE,
-                samples: None,
-                restart: vec![],
-            },
-        }
+    let mut network = shoal::network::Network::migrate(&plan, &mut []).unwrap();
+    network.cables[0].weight = 1. / sequence as f32;
+    Request {
+        idle: true,
+        sequence,
+        inputs: 0,
+        outputs: 0,
+        job: Job {
+            plan,
+            network: Some(network),
+            processors: vec![],
+            paths: vec![],
+            generation: 1,
+            rate: RATE,
+            samples: None,
+            restart: vec![],
+        },
+    }
+}
+
+#[test]
+fn overlapping_volume_edit_does_not_retimestamp_an_applied_request() {
+    let (mut owner, mut audio) = Owner::prepare(simple_request(1)).unwrap();
+    // SAFETY: Block contains only fixed arrays of f32, all zero bits are silence.
+    let mut block = unsafe { Box::<Block>::new_zeroed().assume_init() };
+    let cycle = Cycle {
+        driver: 1,
+        duration: 1024,
+        ..Default::default()
     };
+    assert_eq!(d5_render(&mut audio, &mut block, &cycle, 0, 0), 0);
+    d5_complete(&mut audio, 0);
+    assert_eq!(owner.feedback().unwrap()["applied"], 1);
+    for sequence in 2..=65 {
+        // The callback read the old request just before the new trim was queued.
+        let started = audio.stats.requested.load(Acquire);
+        let mut edit = simple_request(1);
+        edit.idle = false;
+        edit.sequence = sequence;
+        edit.job.plan.outputs[0].trim_db = if sequence % 2 == 0 { -6. } else { 0. };
+        owner.change(edit).unwrap();
+        // Alternate between entering just before publication and inside it.
+        let observed = if sequence % 2 == 0 { started } else { 0 };
+        let before = audio.progress.samples;
+        assert!(audio.run(&mut block, cycle, observed, 0, 0));
+        d5_complete(&mut audio, 0);
+        let report = owner.feedback().unwrap();
+        assert_eq!(report["samples"], before + 1024);
+        assert_eq!(report["received"], sequence);
+        assert_eq!(report["applied"], started);
+        assert_eq!(report["progress"]["sequence"], started);
+        assert_eq!(report["progress"]["applied_at"], report["applied_at"]);
+        let next = audio.progress.samples;
+        assert_eq!(d5_render(&mut audio, &mut block, &cycle, 0, 0), 0);
+        d5_complete(&mut audio, 0);
+        let report = owner.feedback().unwrap();
+        assert_eq!(report["applied"], sequence);
+        assert_eq!(report["applied_at"], next);
+    }
+}
+
+#[test]
+fn idle_rack_applies_latest_edit_on_first_callback() {
+    let request = simple_request;
     let (mut owner, mut audio) = Owner::prepare(request(1)).unwrap();
     for i in 2..=12 {
         let mut r = request(i);
