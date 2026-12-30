@@ -2,12 +2,13 @@
 
 [Delivered](delivered/README.md) · [Charter](../PROJECT.md#3-product-requirements) · [Public qualification and PipeWire issues](qualification.md)
 
-## High priority · Session and IPC capacity investigation
+## High priority · Studio capacity
 
-[Studio workload measurements and proposed sequence](design/studio-capacity.md) ready for review. [Original investigation](design/session-capacity.md) · [Surge restoration fix](design/surge-restore.md). No change to limits, formats or defaults.
+[Approved sequence and measurements](design/studio-capacity.md) · [Original investigation](design/session-capacity.md) · [Surge restoration accepted](design/surge-restore.md)
 
-- **Discovery first.** The desktop already uses 81% of the catalogue budget before paths. Separate the browser from routine IPC before expanding headroom for additional Arturia instruments and 500+ plugins.
+- [Stage 1 · Discovery headroom](design/discovery-headroom.md) is ready for desktop acceptance. Check additional instruments, browsing and Folders & scan notes.
 - Bound GUI and worker transfers, then trial four Pigments, two Surge XT, ten modern effects and ten presets per instrument, including the 446,100-byte Surge component. Verify responsiveness, compatibility and recovery separately from DSP capacity.
+- Retain Zstandard-compressed JSON as a future storage option for its size savings, even without faster saves. Bound decompression and preserve recovery.
 - Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.
 
 ## Agreed order

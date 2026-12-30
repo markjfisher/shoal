@@ -3,6 +3,7 @@
 import json, os, signal, shutil, time, uuid, subprocess as sp, select
 from contextlib import ExitStack
 from workflow import Fixture, RN, launch
+from catalogue import descriptor
 from signal_check import amp, zam
 
 
@@ -29,7 +30,8 @@ def check(stack):
     shutil.copyfile(amp, copy)
     plugin = folder / "voice.so"
     shutil.copyfile(RN, plugin)
-    shutil.copyfile(zam, folder / "zam.so")
+    # Distinguish this fixture from a byte-identical system installation.
+    (folder / "zam.so").write_bytes(zam.read_bytes() + b"private fixture")
     original = f.session.read_bytes()
     command = f.run(f.base[0], "--preview-studio", "studio").splitlines()[-1].split()
     assert f.session.read_bytes() == original
@@ -65,7 +67,7 @@ def check(stack):
     a, b = mono["id"], stereo["id"]
 
     def insert(plan, label, controls, allow=(0,)):
-        d = next(d for _, d in st["catalog"]["entries"] if d["label"] == label)
+        d = descriptor(f, label)
         ids = [i["port"]["id"] for i in plan["inputs"]]
         if label == "ZamComp":
             ids = ids[:1]

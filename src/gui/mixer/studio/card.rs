@@ -80,9 +80,7 @@ fn parse(
 ) -> Result<Conversion, String> {
     use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
     use std::process::Stdio;
-    let catalog: Catalog = serde_json::from_value(state.data["studio"]["catalog"].clone())
-        .map_err(|e| e.to_string())?;
-    let path = catalog.resolve(&t.plugin)?;
+    let path = catalog::path(state, t)?;
     let mut instance = t.clone();
     instance.presets.clear();
     let timeout = if instance.plugin.large_bank() { 8 } else { 2 };

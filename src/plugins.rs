@@ -423,9 +423,27 @@ pub struct Catalog {
     #[serde(default)]
     pub clap_folders: Vec<PathBuf>,
     pub folders: Vec<PathBuf>,
+    #[serde(default)]
     pub entries: Vec<(PathBuf, Descriptor)>,
     pub diagnostics: Vec<String>,
 }
+/// Browser metadata only. An offset is meaningful only within its scan generation.
+#[derive(Serialize, Deserialize)]
+pub struct CatalogRow {
+    pub path: PathBuf,
+    pub name: String,
+    pub label: String,
+    pub format: String,
+    pub maker: String,
+    pub uid: u64,
+    pub sha256: String,
+    pub inputs: usize,
+    pub outputs: usize,
+    pub midi: bool,
+    pub editor: bool,
+    pub ambiguous: bool,
+}
+pub const CATALOG_ENTRIES: usize = 2048;
 impl Catalog {
     pub fn resolve(&self, d: &Descriptor) -> Result<PathBuf> {
         if d.metadata.is_some()

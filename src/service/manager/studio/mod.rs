@@ -65,7 +65,7 @@ impl Studio {
     pub(super) fn catalog(&self) -> &Catalog {
         &self.scan.catalog
     }
-    pub fn new(path: &Path) -> Result<Self> {
+    pub fn new(path: &Path, session: &Session) -> Result<Self> {
         let holds = path.with_extension("failed");
         let faults = if holds.exists() {
             serde_json::from_slice(&store::read(&holds)?).map_err(|e| e.to_string())?
@@ -74,7 +74,7 @@ impl Studio {
         };
         Ok(Self {
             capture: None,
-            scan: discovery::Scan::new(path)?,
+            scan: discovery::Scan::new(path, session)?,
             jobs: HashMap::new(),
             temporary: HashMap::new(),
             generation: 0,
@@ -93,8 +93,20 @@ impl Studio {
                 .try_send(ipc::frame(&error(4, "Studio watch limit")));
         }
     }
-    pub fn report(&self) -> Value {
-        let mut v = json!({"lv2":cfg!(feature="lv2"),"catalog":self.scan.catalog,"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
+    pub(super) fn lookup(&self, msg: &Message) -> Result<Value> {
+        self.scan.lookup(msg)
+    }
+    pub fn report(&self, session: &Session) -> Value {
+        let mut v = json!({"lv2":cfg!(feature="lv2"),"catalog":self.scan.summary(),"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
+        // Editors and precision helpers need only exact session bindings,
+        // including when the browser has never been opened.
+        for i in session.chains.iter().flatten().flat_map(|c| &c.processors) {
+            let binding = match self.scan.catalog.resolve(&i.plugin) {
+                Ok(path) => json!({"path":path}),
+                Err(reason) => json!({"error":reason}),
+            };
+            v["bindings"][i.id.to_string()] = binding;
+        }
         for (k, r) in &self.jobs {
             v["runners"][k.to_string()] = json!({"pid":r.pid(),"generation":r.generation});
         }
@@ -286,6 +298,15 @@ impl Manager {
         }
         let expected = self.expect();
         let st = self.studio.as_mut().unwrap();
+        if matches!(
+            edit,
+            Edit::Scan { .. }
+                | Edit::ForgetFolder { .. }
+                | Edit::Lv2Folder { .. }
+                | Edit::EffectFolder { .. }
+        ) {
+            st.scan.prioritise(&self.editor.base);
+        }
         let id = match edit {
             Edit::Duplicate { rack } => {
                 if !cfg!(feature = "lv2") || st.temporary.contains_key(&rack) {

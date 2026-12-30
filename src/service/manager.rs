@@ -174,7 +174,9 @@ fn prepare(
         #[cfg(feature = "production")]
         devices: devices::Devices::default(),
         #[cfg(feature = "studio")]
-        studio: studio.then(|| studio::Studio::new(&path)).transpose()?,
+        studio: studio
+            .then(|| studio::Studio::new(&path, &editor.base))
+            .transpose()?,
         #[cfg(feature = "service-qa")]
         lab: lab::Lab::start(!studio && muted.as_ref().is_some_and(|s| s.routing))?,
         muted,
@@ -1457,7 +1459,7 @@ impl Manager {
             }
             #[cfg(feature = "studio")]
             if let Some(st) = &self.studio {
-                status["studio"] = st.report();
+                status["studio"] = st.report(s);
             }
         }
         if let Some(m) = &self.model {
@@ -1496,6 +1498,13 @@ impl Manager {
     fn command(&mut self, msg: Message, reply: &Reply) -> Value {
         if msg.remote != self.remote || msg.session != self.name {
             return error(2, "Wrong remote or session");
+        }
+        #[cfg(feature = "studio")]
+        if matches!(msg.op.as_str(), "catalog-index" | "catalog-descriptor") {
+            return match &self.studio {
+                Some(st) => st.lookup(&msg).unwrap_or_else(|e| error(2, &e)),
+                None => error(2, "Plugin discovery unavailable"),
+            };
         }
         #[cfg(feature = "service-qa")]
         if matches!(msg.op.as_str(), "offline" | "offline-test") {

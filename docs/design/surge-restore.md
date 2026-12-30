@@ -2,6 +2,8 @@
 
 30 December 2026 · [Original failure and capacity measurements](session-capacity.md) · [Roadmap](../roadmap.md)
 
+**Desktop acceptance passed.** The owner confirmed that Init Sine and Init Square retained their correct sound after service restart, before reopening the native editor.
+
 **The saved component was correct.** The native program changed the running sound while the separate controller still exposed scalars from the previous program. Shoal captured both and honoured the differences as edits on restore. This explains why a verified, audible patch with matching controls could still play the wrong waveform.
 
 ## Which code runs

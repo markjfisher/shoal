@@ -1,6 +1,7 @@
 //! Editor for the wet lanes in front of the built-in mixer.
 use super::*;
 mod card;
+mod catalog;
 mod live;
 mod modular;
 #[cfg(feature = "lv2")]
@@ -31,6 +32,7 @@ pub(crate) struct Panel {
     search: String,
     folder: String,
     candidate: Option<Instance>,
+    catalog: catalog::Browser,
     unity: bool,
     selected: Option<KeyId>,
     field: Option<(KeyId, String)>,
@@ -718,20 +720,10 @@ impl Panel {
                 detail(ui, "UID", &plugin.uid.to_string(), true);
             }
             detail(ui, "SHA-256", &plugin.sha256, true);
-            for entry in state.data["studio"]["catalog"]["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                let d = &entry[1];
-                if d["format"] == plugin.format
-                    && d["label"] == plugin.label
-                    && let Some(path) = entry[0].as_str()
-                {
-                    detail(ui, "Path", path, true);
-                    if d["sha256"] != plugin.sha256 {
-                        ui.colored_label(GOLD, "Different installed build");
-                    }
+            match catalog::path(state, t) {
+                Ok(path) => detail(ui, "Path", &path.display().to_string(), true),
+                Err(reason) => {
+                    ui.colored_label(GOLD, reason);
                 }
             }
             let (edit, read) = self.parameters.counts(p, state, t);
@@ -1004,10 +996,31 @@ impl Panel {
             DIM,
             "Trusted folders apply to all sessions on this profile. Plugins run with your user permissions.",
         );
+        let meta = &state.data["studio"]["catalog"];
+        let limits = &meta["limits"];
+        let used = meta["used"].as_u64().unwrap_or_default();
+        let budget = limits["bytes"].as_u64().unwrap_or_default().max(1);
+        if let Some(reasons) = meta["exhausted"].as_array().filter(|v| !v.is_empty()) {
+            let why = reasons
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.colored_label(GOLD,format!("Discovery capacity reached ({why}) · {} libraries skipped. Remove unused search folders and rescan.", meta["skipped"]));
+        }
+        if state.data["studio"]["scanning"] == true {
+            ui.colored_label(GOLD, "Scanning · previous results remain available");
+        }
         ui.collapsing(
-            format!("Folders & scan notes   /   {}", c.diagnostics.len()),
+            format!("Folders & scan notes   /   {}", meta["notes"]),
             |ui| {
+                ui.label(format!("Libraries {} / {}   ·   Plugins {} / {}",meta["libraries"],limits["libraries"],meta["count"],limits["entries"]));
+                ui.add(ProgressBar::new(used as f32/budget as f32).text(format!("Metadata {:.2} / {} MiB · {:.1}%",used as f64/1048576.,budget/1048576,100.*used as f64/budget as f64)));
+                if meta["notes"].as_u64().unwrap_or_default()>c.diagnostics.len() as u64{ui.label("Showing the first 32 scan notes");}
                 ScrollArea::vertical().max_height(135.).show(ui, |ui| {
+                    for example in meta["examples"].as_array().into_iter().flatten() {
+                        ui.colored_label(GOLD, format!("Skipped · {}",example.as_str().unwrap_or_default()));
+                    }
                     ui.label("System folders · ~/.ladspa · LADSPA_PATH");
                     for (n,path) in c.folders.iter().enumerate() {
                         ui.horizontal_wrapped(|ui|{
@@ -1048,111 +1061,102 @@ impl Panel {
         if !ready {
             ui.colored_label(GOLD, "Waiting for discovery or edit access");
         }
+        let loaded = self.catalog.refresh(ui, p, meta, &mut self.candidate);
+        let rows = self.catalog.rows.clone();
         let query = self.search.to_lowercase();
-        ScrollArea::vertical().id_salt("catalog").show(ui, |ui| {
-            for (path, d) in &c.entries {
-                let alias = if d.label.starts_with("noise_suppressor_") {
-                    "RNNoise"
-                } else {
-                    ""
-                };
-                if !format!("{} {} {} {} {}", d.name, d.label, d.maker, alias, d.format)
-                    .to_lowercase()
-                    .contains(&query)
+        let visible: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.search.contains(&query))
+            .collect();
+        if visible.is_empty() && !self.catalog.busy() && state.data["studio"]["scanning"] == false {
+            ui.label("No matching plugins · check search terms, folders and scan notes");
+        }
+        ScrollArea::vertical()
+            .id_salt("catalog")
+            .show_rows(ui, 58., visible.len(), |ui, range| {
+                for &(n, row) in &visible[range] {
+                    let d = &row.info;
+                    let b = ui
+                        .add_enabled(
+                            !d.ambiguous && !self.catalog.busy(),
+                            Button::new(row.text.as_str())
+                                .truncate()
+                                .selected(self.catalog.selected == Some(n))
+                                .min_size(vec2(ui.available_width(), 58.)),
+                        )
+                        .on_hover_text(format!("ID {} · {}", d.uid, d.sha256));
+                    if p.clicked(b, &format!("pick_{}", d.label)) {
+                        self.candidate = None;
+                        self.catalog.request(ui, p, Some(n));
+                    }
+                }
+            });
+        if let Some(d) = loaded.as_ref() {
+            let Ok(id) = crate::session::uuid()
+                .and_then(|s| serde_json::from_value(json!(s)).map_err(|e| e.to_string()))
+            else {
+                self.message = "Cannot allocate processor identity".into();
+                return;
+            };
+            let n = d.audio(true).count();
+            let m = d.audio(false).count();
+            let main = d.metadata.as_ref().filter(|_| d.modern()).map(|m| {
+                m.pins
+                    .iter()
+                    .take(n)
+                    .take_while(|p| p.group == "main")
+                    .count()
+            });
+            let matching = main.unwrap_or(n) == m
+                && m == r.inputs.len()
+                && (m == 1
+                    || m == 2
+                        && r.inputs[0].port.channel.as_deref() == Some("FL")
+                        && r.inputs[1].port.channel.as_deref() == Some("FR")
+                        && [true, false].into_iter().all(|input| {
+                            let mut ports = d.audio(input);
+                            let left = &ports.next().unwrap().name;
+                            let right = &ports.next().unwrap().name;
+                            (left.ends_with("(Left)")
+                                || left.ends_with("(L)")
+                                || left.ends_with(" L"))
+                                && (right.ends_with("(Right)")
+                                    || right.ends_with("(R)")
+                                    || right.ends_with(" R"))
+                        }));
+            let lane = |i: usize| {
+                if matching && i < m
+                    || i == 0
+                        && r.inputs.len() == 1
+                        && m == 1
+                        && n == 2
+                        && d.audio(true)
+                            .nth(1)
+                            .is_some_and(|p| p.name.to_lowercase().contains("sidechain"))
                 {
-                    continue;
+                    Some(r.inputs[i].port.id)
+                } else {
+                    None
                 }
-                let selected = self.candidate.as_ref().is_some_and(|t| t.plugin == *d);
-                let msg = format!(
-                    "{}  {}    /    {} to {}    ·    {}\n{}    ·    {}",
-                    format_args!(
-                        "{}   {alias}{}{}",
-                        d.format,
-                        if d.midi() { " · MIDI input" } else { "" },
-                        if d.metadata.as_ref().is_some_and(|m| m.editor == Some(true)) {
-                            " · Native editor"
-                        } else {
-                            ""
-                        }
-                    ),
-                    d.name,
-                    d.audio(true).count(),
-                    d.audio(false).count(),
-                    d.label,
-                    d.maker,
-                    path.display()
-                );
-                let b = ui
-                    .add_enabled(
-                        ready && c.resolve(d).is_ok(),
-                        Button::new(msg)
-                            .selected(selected)
-                            .min_size(vec2(ui.available_width(), 58.)),
-                    )
-                    .on_hover_text(format!("ID {} · {}", d.uid, d.sha256));
-                if p.clicked(b, &format!("pick_{}", d.label)) {
-                    let Ok(id) = crate::session::uuid()
-                        .and_then(|s| serde_json::from_value(json!(s)).map_err(|e| e.to_string()))
-                    else {
-                        self.message = "Cannot allocate processor identity".into();
-                        return;
-                    };
-                    let n = d.audio(true).count();
-                    let m = d.audio(false).count();
-                    let main = d.metadata.as_ref().filter(|_| d.modern()).map(|m| {
-                        m.pins
-                            .iter()
-                            .take(n)
-                            .take_while(|p| p.group == "main")
-                            .count()
-                    });
-                    let matching = main.unwrap_or(n) == m
-                        && m == r.inputs.len()
-                        && (m == 1
-                            || m == 2
-                                && r.inputs[0].port.channel.as_deref() == Some("FL")
-                                && r.inputs[1].port.channel.as_deref() == Some("FR")
-                                && [true, false].into_iter().all(|input| {
-                                    let mut ports = d.audio(input);
-                                    let left = &ports.next().unwrap().name;
-                                    let right = &ports.next().unwrap().name;
-                                    (left.ends_with("(Left)")
-                                        || left.ends_with("(L)")
-                                        || left.ends_with(" L"))
-                                        && (right.ends_with("(Right)")
-                                            || right.ends_with("(R)")
-                                            || right.ends_with(" R"))
-                                }));
-                    let lane = |i: usize| {
-                        if matching && i < m
-                            || i == 0
-                                && r.inputs.len() == 1
-                                && m == 1
-                                && n == 2
-                                && d.audio(true)
-                                    .nth(1)
-                                    .is_some_and(|p| p.name.to_lowercase().contains("sidechain"))
-                        {
-                            Some(r.inputs[i].port.id)
-                        } else {
-                            None
-                        }
-                    };
-                    self.candidate = Some(Instance {
-                        state: Default::default(),
-                        presets: Default::default(),
-                        id,
-                        plugin: d.clone(),
-                        controls: Instance::defaults(d),
-                        inputs: (0..n).map(lane).collect(),
-                        outputs: (0..m).map(|i| lane(i).unwrap_or(KeyId(0))).collect(),
-                    });
-                    self.unity = false;
-                }
-            }
-        });
+            };
+            self.candidate = Some(Instance {
+                state: Default::default(),
+                presets: Default::default(),
+                id,
+                plugin: d.clone(),
+                controls: Instance::defaults(d),
+                inputs: (0..n).map(lane).collect(),
+                outputs: (0..m).map(|i| lane(i).unwrap_or(KeyId(0))).collect(),
+            });
+            self.unity = false;
+        }
         ScrollArea::vertical().id_salt("insert").show(side, |ui| {
             let Some(t) = &mut self.candidate else {
+                if self.catalog.busy() {
+                    ui.spinner();
+                    return;
+                }
                 ui.heading("Choose a processor");
                 ui.label("Select a result to review its audio ports and insertion point.");
                 return;
@@ -1225,7 +1229,9 @@ impl Panel {
                 self.unity = false
             }
             ui.colored_label(DIM, "Existing mute and dry paths stay unchanged.");
-            let valid = t.validate(r).and_then(|_| c.resolve(&t.plugin));
+            // Browser selection requires an unambiguous row in this generation.
+            // The service resolves the exact descriptor again before insertion.
+            let valid = t.validate(r);
             if let Err(e) = &valid {
                 ui.colored_label(GOLD, e);
             }

@@ -1,6 +1,7 @@
 """No playback. Exercise both the disposable state owner and rack owner."""
 
 from mixed import Fixture, it, launch, bundle, uri, ExitStack
+from catalogue import descriptor
 from pathlib import Path
 import subprocess as sp, os, json, shutil, time, uuid, signal, select
 
@@ -31,7 +32,8 @@ def check(stack):
     ]:
         other = shutil.copytree(test, folder / (name + ".lv2"))
         (other / "manifest.ttl").write_text(text)
-    zam = shutil.copytree(it.OUT / "usr/lib/lv2/ZamComp.lv2", folder / "ZamComp.lv2")
+    if not Path("/usr/lib/lv2/ZamComp.lv2").is_dir():
+        shutil.copytree(it.OUT / "usr/lib/lv2/ZamComp.lv2", folder / "ZamComp.lv2")
     doc = json.loads(f.session.read_text())
     doc.update(schema=4, chains=[])
     f.session.write_text(json.dumps(doc))
@@ -56,13 +58,13 @@ def check(stack):
         "malformed.lv2",
         "escape.lv2",
         "remote.lv2",
-        "Ambiguous LV2 URI · urn:studio:test",
+        "Ambiguous LV2 ID · urn:studio:test",
     ):
         assert any(word in msg for msg in diag)
     a, b = [d["plan"] for d in doc["racks"][:2]]
 
     def item(plan, label):
-        d = next(v for _, v in st["catalog"]["entries"] if v["label"] == label)
+        d = descriptor(f, label)
         lane = [plan["inputs"][0]["port"]["id"]]
         controls = {
             pin["key"]: port["default"]

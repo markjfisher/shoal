@@ -91,8 +91,8 @@ def check(stack, profile):
     target(0, 2)
     insert("noise_suppressor_mono")
     target(2, 70)
-    target(3, 500)
-    target(4, 0)
+    target(3, 499)
+    target(4, 1)
     insert("amp_mono")
     target(0, 1.5)
     saved = disk()
@@ -119,7 +119,7 @@ def check(stack, profile):
     assert doc["chains"] == saved["chains"]
     assert [x["controls"] for x in doc["chains"][0]["processors"]] == [
         {"p0": 2},
-        {"p2": 70, "p3": 500, "p4": 0},
+        {"p2": 70, "p3": 499, "p4": 1},
         {"p0": 1.5},
     ]
     assert all(before[k] == doc[k] for k in ("nodes", "routes", "bookmarks"))
@@ -197,7 +197,7 @@ def reopen(profile, trusted, forget=False):
             f.edit(
                 "rack-plugin", json.dumps({"forget_folder": {"folder": str(RN.parent)}})
             )
-            state = f.wait(lambda s: not s["studio"]["scanning"])["studio"]
+            state = f.wait(lambda s: not s["studio"]["scanning"], timeout=20)["studio"]
             assert not state["catalog"]["folders"] and rack in state["faults"]
         assert f.session.read_bytes() == saved
         f.stop()

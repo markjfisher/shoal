@@ -220,9 +220,7 @@ impl Editor {
     }
 
     fn open(s: &State, t: &Instance, scale: f32) -> Result<Self, String> {
-        let catalog: Catalog = serde_json::from_value(s.data["studio"]["catalog"].clone())
-            .map_err(|e| e.to_string())?;
-        let path = catalog.resolve(&t.plugin)?;
+        let path = catalog::path(s, t)?;
         let (socket, remote) = UnixDatagram::pair().map_err(|e| e.to_string())?;
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         let worker = worker(s, t);
