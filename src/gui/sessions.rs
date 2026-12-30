@@ -13,6 +13,7 @@ use std::{path::PathBuf, time::Duration};
 
 use super::files;
 mod desk;
+mod menu_strip;
 mod operations;
 mod preview;
 
@@ -581,7 +582,9 @@ impl Library {
                 rect,
                 Button::new(RichText::new(title).color(MINT)).truncate(),
             )
-            .on_hover_text("Sessions    Ctrl+N  New    Ctrl+O  Open    Ctrl+S  Save layout");
+            .on_hover_text(
+                "Alt  Toggle menus    Ctrl+N  New    Ctrl+O  Open    Ctrl+S  Save layout",
+            );
         if nav.patch.clicked(button, "sessions") && available {
             if self.page == Some(Page::Session) {
                 self.dismiss()

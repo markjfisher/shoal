@@ -36,7 +36,7 @@ pub(super) fn mark(p: &Painter, at: Pos2) {
     }
 }
 
-fn health(ui: &mut Ui, rect: Rect, view: &View) -> bool {
+fn health(ui: &mut Ui, rect: Rect, view: &View, menu_height: f32) -> bool {
     let p = ui.painter();
     let center = rect.center().y;
     let (name, reason, color) = match &view.phase {
@@ -50,6 +50,7 @@ fn health(ui: &mut Ui, rect: Rect, view: &View) -> bool {
     if matches!(view.phase, Phase::Live) {
         return false;
     }
+    let rect = rect.translate(vec2(0., menu_height));
     let y = rect.bottom() + 20.;
     let banner = Rect::from_min_size(rect.left_bottom(), vec2(rect.width(), 40.));
     p.rect_filled(banner, 0, color.gamma_multiply(0.16));
@@ -87,11 +88,11 @@ pub fn draw(
     path: &Path,
     nav: &mut Navigation,
     lib: &mut super::sessions::Library,
+    menu_height: f32,
 ) -> bool {
     let rect = ui.max_rect();
     let p = ui.painter().clone();
-    p.rect_filled(rect, 0, BG);
-    let top = rect.with_max_y(rect.top() + 60.);
+    let top = rect.with_max_y(rect.top() + super::TITLE_HEIGHT);
     let y = top.center().y;
     p.rect_filled(top, 0, PANEL);
     mark(&p, pos2(rect.left() + 26., y));
@@ -121,10 +122,10 @@ pub fn draw(
         Rect::from_center_size(pos2(rect.right() - 210., y), vec2(132., 30.)),
         matches!(view.phase, Phase::Live),
     );
-    let retry = health(ui, top, view);
+    let retry = health(ui, top, view, menu_height);
     let live = matches!(view.phase, Phase::Live);
     let body = rect
-        .with_min_y(top.bottom() + if live { 0. } else { 40. })
+        .with_min_y(top.bottom() + menu_height + if live { 0. } else { 40. })
         .with_max_y(rect.bottom() - 42.);
     let bottom = rect.with_min_y(body.bottom());
     let y = bottom.center().y;

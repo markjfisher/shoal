@@ -14,6 +14,7 @@ pub(super) struct Desk {
     pub(super) saved: Option<std::time::Instant>,
     pub(super) fresh: bool,
     scaled: bool,
+    strip: menu_strip::Strip,
     names: Vec<String>,
     startup: Option<PathBuf>,
     query: String,
@@ -139,7 +140,7 @@ impl Library {
             }
         }
     }
-    pub(in crate::gui) fn menubar(&mut self, ui: &mut Ui, nav: &mut Navigation) {
+    pub(in crate::gui) fn menubar(&mut self, ui: &mut Ui, nav: &mut Navigation) -> f32 {
         if !std::mem::replace(&mut self.desk.scaled, true)
             && let Some(scale) = self.interface.scale
         {
@@ -173,7 +174,8 @@ impl Library {
             }
             save = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
         }
-        MenuBar::new().ui(ui, |ui| {
+        let dirty = self.dirty();
+        let height = self.desk.strip.show(ui, |ui| {
             if !ready {
                 ui.disable();
             }
@@ -198,14 +200,14 @@ impl Library {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(self.dirty(), Button::new("Save layout      Ctrl+S"))
+                    .add_enabled(dirty, Button::new("Save layout      Ctrl+S"))
                     .clicked()
                 {
                     save = true;
                     ui.close();
                 }
                 if ui
-                    .add_enabled(self.dirty(), Button::new("Discard layout changes…"))
+                    .add_enabled(dirty, Button::new("Discard layout changes…"))
                     .clicked()
                 {
                     discard = true;
@@ -260,7 +262,7 @@ impl Library {
             if self.desk.pending.is_some() || self.desk.waiting.is_some() {
                 ui.spinner();
                 ui.label("Updating sessions…");
-            } else if self.dirty() && ui.button("Save layout").clicked() {
+            } else if dirty && ui.button("Save layout").clicked() {
                 save = true;
             }
         });
@@ -275,6 +277,7 @@ impl Library {
         if discard {
             self.begin(Page::Discard);
         }
+        height
     }
     fn request(&mut self, ui: &Ui, op: &str, name: String, id: &str, rev: u64) -> Result<()> {
         let doc = self.active.as_mut().ok_or("No running session")?;

@@ -11,10 +11,13 @@ mod pins;
 mod qa;
 mod racks;
 mod sessions;
+
 use crate::feed::{Feed, Phase, View};
 use crate::graph::Graph;
 use eframe::egui::{self, Key};
 use std::{path::PathBuf, sync::Arc};
+
+const TITLE_HEIGHT: f32 = 60.;
 
 // Explicitly selectable even in compact inspector rows. The menu copies
 // the full value, including text that wraps outside the viewport.
@@ -173,12 +176,16 @@ impl eframe::App for App {
         self.nav
             .patch
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);
-        self.library.menubar(ui, &mut self.nav);
-        let ui =
-            &mut ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
+        ui.painter().rect_filled(ui.max_rect(), 0, canvas::BG);
+        let menu_height = self.library.menubar(ui, &mut self.nav);
+        let ui = &mut ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("workspace")
+                .max_rect(ui.available_rect_before_wrap()),
+        );
         let retry = if self.nav.mixer.is_some() {
             self.nav.stop_meters();
-            self.nav.show_mixer(ui, &self.view);
+            self.nav.show_mixer(ui, &self.view, menu_height);
             false
         } else {
             let retry = canvas::draw(
@@ -187,6 +194,7 @@ impl eframe::App for App {
                 &self.path,
                 &mut self.nav,
                 &mut self.library,
+                menu_height,
             );
             self.nav.routes(ui.ctx(), &self.view);
             retry

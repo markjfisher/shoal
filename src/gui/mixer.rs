@@ -66,7 +66,7 @@ impl Navigation {
             ctx.request_repaint();
         }
     }
-    pub fn show_mixer(&mut self, ui: &mut Ui, v: &View) {
+    pub fn show_mixer(&mut self, ui: &mut Ui, v: &View, menu_height: f32) {
         let mut page = self.mixer.take().unwrap();
         let current = matches!(v.phase, Phase::Live);
         if current && let Some(s) = self.patch.managed.as_ref().and_then(|a| a.state.clone()) {
@@ -94,8 +94,7 @@ impl Navigation {
 
         let area = ui.max_rect();
         let p = ui.painter();
-        p.rect_filled(area, 0, BG);
-        let top = area.with_max_y(area.top() + 62.);
+        let top = area.with_max_y(area.top() + super::TITLE_HEIGHT);
         p.rect_filled(top, 0, PANEL);
         mark(p, top.left_center() + vec2(22., 0.));
         let mut back = false;
@@ -174,7 +173,7 @@ impl Navigation {
             && !patch.busy()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(Key::Escape));
-        let body = area.with_min_y(top.bottom());
+        let body = area.with_min_y(top.bottom() + menu_height);
         let side = inspector_area(ui, body);
         let mut main = pane(ui, body.with_max_x(side.left()).shrink(22.), "processing");
         main.style_mut().override_font_id = Some(FontId::proportional(16.));
