@@ -48,6 +48,24 @@ impl Drop for Editor {
     }
 }
 
+// Keep the action in one Inspector row through opening, saves and closure.
+fn editor_action(ui: &mut Ui, open: bool, enabled: bool, status: &str, color: Color32) -> Response {
+    ui.horizontal(|ui| {
+        let label = if open {
+            "Close native editor"
+        } else {
+            "Open native editor…"
+        };
+        let button = ui.add_enabled(enabled, Button::new(label));
+        if !status.is_empty() {
+            ui.add(Label::new(RichText::new(status).color(color)).truncate())
+                .on_hover_text(status);
+        }
+        button
+    })
+    .inner
+}
+
 impl Windows {
     pub(super) fn is_open(&self) -> bool {
         self.open.is_some()
@@ -72,13 +90,51 @@ impl Windows {
         t: &Instance,
         ready: bool,
     ) {
-        if self.open.is_some() {
+        if let Some(e) = &self.open {
+            if e.id != t.id {
+                ui.add_enabled(false, Button::new("Open native editor…"))
+                    .on_disabled_hover_text(format!(
+                        "Close the editor for {} first.",
+                        e.plugin.name
+                    ));
+                return;
+            }
+            let saving = e.exited
+                || e.snapshot.is_some()
+                || e.saving.is_some()
+                || e.waiting.is_some()
+                || !e.queued.is_empty();
+            let (text, color) = if e.unsaved.is_some() {
+                ("Unsaved", GOLD)
+            } else if e.syncing() {
+                ("Syncing patch…", GOLD)
+            } else if saving {
+                ("Saving…", GOLD)
+            } else if e.ready {
+                ("", DIM)
+            } else {
+                ("Opening…", DIM)
+            };
+            let help = if e.syncing() {
+                "Parameter editing paused until patch synchronisation completes."
+            } else if e.plugin.label == RN {
+                "Editor statistics use a private copy. See Shoal meters for live audio."
+            } else if e.worker.is_some() {
+                "Live rack instance. Changes save after each adjustment."
+            } else {
+                "Changes save after each adjustment."
+            };
+            if p.clicked(
+                editor_action(ui, true, !e.exited, text, color).on_hover_text(help),
+                "close_native",
+            ) {
+                let _ = e.socket.send(b"close");
+            }
             return;
         }
-        let help = "Changes save after each adjustment.";
         if p.clicked(
-            ui.add_enabled(ready, Button::new("Open native editor…"))
-                .on_hover_text(help),
+            editor_action(ui, false, ready, "", DIM)
+                .on_hover_text("Changes save after each adjustment."),
             "open_native",
         ) {
             match Editor::open(state, t, ui.ctx().pixels_per_point()) {
@@ -107,55 +163,18 @@ impl Panel {
         if let Some(e) = &mut windows.open {
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             let result = e.poll(s, p, rack, current, &self.shown);
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(MINT, format!("{} · Native editor", e.plugin.name));
-                if p.clicked(ui.button("Close editor"), "close_native") {
-                    let _ = e.socket.send(b"close");
-                }
-                let saving = e.exited
-                    || e.snapshot.is_some()
-                    || e.saving.is_some()
-                    || e.waiting.is_some()
-                    || !e.queued.is_empty();
-                let (text, color) = if e.unsaved.is_some() {
-                    ("Unsaved", GOLD)
-                } else if e.syncing() {
-                    ("Syncing patch…", GOLD)
-                } else if saving {
-                    ("Saving…", GOLD)
-                } else if e.ready {
-                    ("Auto-save", DIM)
-                } else {
-                    ("Opening…", DIM)
-                };
-                ui.add_sized(
-                    [100., 22.],
-                    Label::new(RichText::new(text).color(color)).truncate(),
+            if let Some(reason) = &e.unsaved {
+                ui.colored_label(GOLD, reason);
+            }
+            if let Some(i) = e.rejected {
+                ui.colored_label(
+                    GOLD,
+                    format!(
+                        "{} · outside the supported range. Kept the last valid value.",
+                        e.plugin.ports[i].name
+                    ),
                 );
-                if let Some(reason) = &e.unsaved {
-                    ui.colored_label(GOLD, reason);
-                }
-                if e.syncing() {
-                    ui.colored_label(GOLD, "Parameter editing paused");
-                }
-                if let Some(i) = e.rejected {
-                    ui.colored_label(
-                        GOLD,
-                        format!(
-                            "{} · outside the supported range. Kept the last valid value.",
-                            e.plugin.ports[i].name
-                        ),
-                    );
-                }
-                if e.worker.is_some() {
-                    ui.small("Live rack instance");
-                }
-                if e.plugin.label == RN {
-                    ui.small(
-                        "Editor statistics use a private copy. See Shoal meters for live audio.",
-                    );
-                }
-            });
+            }
             if let Some(reason) = e.refusal.take() {
                 windows.error = Some(reason);
             }
@@ -591,6 +610,34 @@ fn control(plugin: &Descriptor, data: &[u8]) -> Result<(usize, Option<f32>), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_editor_action_keeps_inspector_layout_stable() {
+        let ctx = Context::default();
+        for width in [196., 374.] {
+            let mut position = None;
+            for (open, status) in [
+                (false, ""),
+                (true, "Opening…"),
+                (true, ""),
+                (true, "Syncing patch…"),
+                (true, "Saving…"),
+                (false, ""),
+            ] {
+                let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                    ui.set_width(width);
+                    ui.style_mut().override_font_id = Some(FontId::proportional(16.));
+                    ui.spacing_mut().button_padding = vec2(10., 7.);
+                    let action = editor_action(ui, open, true, status, GOLD);
+                    let next = ui.label("Identity & state");
+                    let layout = (action.rect.min, next.rect.min);
+                    assert_eq!(*position.get_or_insert(layout), layout);
+                    assert!(ui.min_rect().width() <= width + 1.);
+                });
+                output.textures_delta.clear();
+            }
+        }
+    }
 
     #[test]
     fn patch_supersedes_scalar_and_waits_for_confirmation() {
