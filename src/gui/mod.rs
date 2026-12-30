@@ -173,6 +173,10 @@ impl eframe::App for App {
         }
         let canvas_view = self.filter.view(&self.view, self.library.show_video());
         let veto = self.library.before_close(ui.ctx());
+        #[cfg(feature = "lv2")]
+        if !veto {
+            self.nav.patch.native.before_close(ui.ctx());
+        }
         self.nav
             .patch
             .begin(&self.view, self.feed.as_ref().map(|f| &f.1), ui.ctx(), veto);

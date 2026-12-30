@@ -668,6 +668,11 @@ void Host::tick() {
       break;
     }
     buf[n] = 0;
+    if (!strcmp(buf, "raise")) {
+      XMapRaised(display, window);
+      XFlush(display);
+      continue;
+    }
     if (!strcmp(buf, "close")) {
       done = true;
       break;
@@ -862,7 +867,7 @@ extern "C" bool fx_editor(Host *h, int pid, const char *handshake,
           }
           check(send(f[1 - i].fd, s.data(), n, MSG_NOSIGNAL) == n,
                 "Editor disconnected");
-          if (i && s.starts_with("!"))
+          if (i && (s == "handoff" || s.starts_with("!")))
             return true;
         }
     }

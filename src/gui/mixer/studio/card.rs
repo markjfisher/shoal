@@ -138,7 +138,9 @@ impl Panel {
         rack: KeyId,
         current: bool,
     ) {
-        let syncing = self.syncing() || self.live.row["valid"] == false;
+        let syncing = self.live.row["valid"] == false;
+        #[cfg(feature = "lv2")]
+        let syncing = syncing || self.draft.as_ref().is_some_and(|d| p.native.syncing(d.id));
         // Escape may race the first preview acknowledgement. Dropping its
         // socket releases the lease even if the reply arrived a frame later.
         if self.release_preview && !p.status.pending {
@@ -341,11 +343,12 @@ impl Panel {
         let mut typing = false;
         let mut enter = false;
         let mut blur = false;
-        let busy = self.syncing()
-            || self.live.row["valid"] == false
+        let busy = self.live.row["valid"] == false
             || self.draft.as_ref().is_some_and(|a| {
                 a.converting.is_some() || a.finish || (a.dragging && active.is_none())
             });
+        #[cfg(feature = "lv2")]
+        let busy = busy || p.native.syncing(id);
         let cancel = ui.input(|i| i.key_pressed(Key::Escape));
         ui.push_id(("plugin-control", id, i, n), |ui| {
             ui.add_enabled_ui(!busy, |ui| {

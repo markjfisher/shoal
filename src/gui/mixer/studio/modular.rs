@@ -324,6 +324,8 @@ impl Editor {
         free: bool,
     ) {
         let edit = ready && free;
+        #[cfg(feature = "lv2")]
+        let edit = edit && !p.native.graph_busy(r.id);
         if ui.input(|i| i.key_pressed(Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
             if self.gesture.is_none() && !self.delete && !self.group && self.boundary.is_none() {
                 self.path.pop();
@@ -590,7 +592,7 @@ impl Editor {
                 }
                 let pending = p.status.pending && !panel.adjusting_parameter();
                 #[cfg(feature = "lv2")]
-                let pending = pending && !panel.native.is_open();
+                let pending = pending && !p.native.in_rack(r.id);
                 ui.add_sized(
                     [82., 20.],
                     Label::new(RichText::new(if pending { "Saving…" } else { "" }).color(GOLD))

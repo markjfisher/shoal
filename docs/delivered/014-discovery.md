@@ -33,10 +33,27 @@ A verified program can be newer than the worker’s graph description. While liv
 
 Shoal holds one graph request for up to 15 seconds while normal verification runs. The rack header shows the wait. A failed verification, different program, replaced worker or expired request cancels the graph edit. Pending patch recovery remains independent. Acknowledged scalar changes to the same program follow verification into the retained processor.
 
-The worker checks the program and edit revisions, closes the native view if open and checks again for late changes. The audio thread adopts the sounding values as its comparison baseline. Both graph descriptions now refer to the verified state. Normal graph validation, disposable preparation and the existing audio block swap follow. A refused edit can leave the view closed. Open it again from the inspector. Multi-processor racks use synchronous program saves. Returning to one eligible instrument restores live patch support on its next native program change.
+The worker checks the program and edit revisions, closes the native view if open and checks again for late changes. The audio thread adopts the sounding values as its comparison baseline. Both graph descriptions now refer to the verified state. Normal graph validation, disposable preparation and the existing audio block swap follow. During this handoff the inspector shows **Reopening…**. If Shoal cannot confirm the transition within 20 seconds, check the rack and reopen the editor from the inspector. Multi-processor racks use synchronous program saves. Returning to one eligible instrument restores live patch support on its next native program change.
 
 ### Private acceptance checks
 
 Using a private PipeWire server, isolated Xvfb and a disposable Wine overlay, select a Jun-6 V preset in its native editor. Change volume in Shoal and insert Chorus JUN-6 during verification. Add Rev PLATE-140, swap the stereo return cables, then remove the effects in reverse order. Check the worker identity, external MIDI and audio links, and exact saved instrument state and controls after every swap. Repeat with one held MIDI note. Reopen the native editor, select a second preset and verify that live capture resumes. Reject an invalid return cable and check the working graph. Restart the private service from the verified session.
 
 Both runs passed with the same worker PID through all five swaps and both external links present afterwards. Chorus insertion returned in 1.97 s with verification pending and 1.45 s after verification, excluding worker application. The volume value of 0.63 and saved instrument streams survived every swap. With one sustained note and no retrigger, sampled peaks were 0.155 before insertion and 0.218, 0.242, 0.211, 0.245 and 0.155 after successive swaps. These samples check continuity of the voice but cannot exclude short glitches. The invalid cable left the document and worker intact. Both private restarts reached bound in about 0.97 s. Existing worker crash and quarantine policies still apply.
+
+## Concurrent native editors
+
+Open an editor from each processor’s inspector. **Show** asks the window manager to raise an existing window. **Close native editor** affects just that processor. Editors remain active on the system graph and while visiting other racks. Close them before switching to View mode. Closing Shoal requests editor closure and drains queued changes while the service keeps running.
+
+The GUI tracks each rack and processor independently. Each editor keeps its own helper, socket, capture, queued changes and error status. Shoal polls all sockets during saves and rotates submissions through the existing revision-checked service queue. A slow transaction can delay another save. Ordinary navigation does not end the editor connection.
+
+Retained instances normally keep their windows. This includes freshly prepared effects in idle racks awaiting their first audio callback. During live patch handoff only the owning editor detaches for the final gesture check. A distinct handoff message lets Shoal reopen it from the current controls once ownership and graph preparation clear. The window manager may place it differently. Closing a window, removing its processor or rack, or losing the worker cancels the reopen. Service identity, worker generation and processor checks prevent an old window from targeting a replacement.
+
+### Isolated desktop checks
+
+A GUI test driver exercised navigation and service dispatch under private Xvfb and PipeWire with a disposable Wine overlay. It opened the real editors directly and drove their controls with pointer events.
+
+- Changed a Jun-6 V program and inserted Chorus JUN-6 and Rev PLATE-140. Jun-6 V reopened after handoff. With all three windows open on the system graph, six alternating gestures changed only the intended volume, mix or blend parameter each time.
+- Closed all editors and checked that the private service remained bound. Restarted the service and reopened all three. Each edited control region matched its pre-restart image and differed from its initial position.
+- Opened ZamComp VST3 in a second rack. Adjusted Jun-6 V, Rev PLATE-140 and ZamComp from the system graph. Removing Rev PLATE-140 left all three other window IDs intact. Repeated with ZamComp disconnected to exercise its first edit before audio processing.
+- Regression tests cover independent refusal handling, queue rotation, processor removal and rejecting late gestures from retired workers.

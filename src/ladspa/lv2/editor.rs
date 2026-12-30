@@ -13,6 +13,7 @@ unsafe extern "C" {
         scale: f32,
     ) -> Handle;
     fn lv_editor_event(editor: Handle, index: u32, value: f32);
+    fn lv_editor_raise(editor: Handle);
     fn lv_editor_idle(editor: Handle) -> i32;
     fn lv_editor_close(editor: Handle);
 }
@@ -104,6 +105,10 @@ fn serve(socket: &UnixDatagram, path: &Path, hash: &str, uri: &str, scale: &str)
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) => return Err(e.to_string()),
                 };
+                if &buf[..n] == b"raise" {
+                    lv_editor_raise(editor);
+                    continue;
+                }
                 if &buf[..n] == b"close" {
                     closing = true;
                     break;

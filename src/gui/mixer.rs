@@ -5,6 +5,8 @@ mod mapping;
 mod meters;
 #[cfg(feature = "studio")]
 mod studio;
+#[cfg(feature = "lv2")]
+pub(super) use studio::Windows;
 #[cfg(feature = "studio")]
 mod toolbar;
 use super::{
@@ -228,8 +230,7 @@ impl Navigation {
         #[cfg(feature = "studio")]
         if let Some(st) = &mut page.studio {
             st.refresh_levels(&mut main, state, plan, current);
-            #[cfg(feature = "lv2")]
-            st.poll_editor(&mut main, patch, state, id, current, &mut back);
+
             let adjusting = st.draft.is_some();
             st.flush_gesture(&main, patch, state, id, current);
             if st.browsing_parameters() {

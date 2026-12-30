@@ -366,7 +366,7 @@ impl Panel {
                     }
                     let (original, scale, unit) = card::units(t, i);
                     let label = self.parameters.name(t, i, original).to_owned();
-                    let (status, mismatch) = self.control_status(t, i, &key, stopped);
+                    let (status, mismatch) = self.control_status(p, t, i, &key, stopped);
                     let shown = self.display_value(t, i);
                     let editing = self
                         .field
@@ -464,15 +464,8 @@ impl Panel {
                     ui.set_min_size(ui.available_size());
                     let scroll =
                         w.header(ui, &b, p.managed.as_ref().unwrap().pins.error.as_deref());
-                    changes = self.parameter_list(
-                        ui,
-                        &mut w,
-                        &b,
-                        t,
-                        scroll,
-                        p.status.pending,
-                        stopped(state, r.id),
-                    );
+                    changes =
+                        self.parameter_list(ui, &mut w, &b, t, scroll, p, stopped(state, r.id));
                     w.details(ui, &b, t, self, p, state, ready, &mut changes);
                 });
             });
@@ -635,7 +628,7 @@ impl Panel {
         b: &Bank,
         t: &Instance,
         scroll: ScrollArea,
-        pending: bool,
+        p: &Patchbay,
         stopped: bool,
     ) -> Option<Vec<Pin>> {
         let mut changes = None;
@@ -650,7 +643,7 @@ impl Panel {
                     row.label.clone()
                 };
                 let value = if row.reading {
-                    self.reading_value(t, i, pending).0
+                    self.reading_value(t, i, p.status.pending).0
                 } else {
                     self.display_value(t, i)
                 };
@@ -676,7 +669,7 @@ impl Panel {
                             let status = if row.reading {
                                 Some("Read only")
                             } else {
-                                self.control_status(t, i, &row.key, stopped).0
+                                self.control_status(p, t, i, &row.key, stopped).0
                             };
                             let item = values::row(
                                 ui,

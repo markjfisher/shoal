@@ -24,7 +24,7 @@ extern "C" bool fx_live_release(const char *id, uint64_t program,
   // End the editor protocol before changing its mode. Closing the view
   // can itself deliver a final gesture or program notification.
   if (h->client >= 0) {
-    message(h->client, "closed");
+    message(h->client, "handoff");
     h->detach();
     if (!current())
       return false;

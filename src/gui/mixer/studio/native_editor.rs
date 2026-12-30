@@ -1,4 +1,4 @@
-//! One floating editor owned by the open rack. Edits use revision-checked studio transactions.
+//! Floating editors belong to the application, independent of navigation. Edits use revision-checked studio transactions.
 use super::*;
 use shoal::plugins::{Descriptor, RN, patch_timing};
 use std::{
@@ -9,12 +9,19 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Windows {
-    open: Option<Editor>,
-    error: Option<String>,
+pub(in crate::gui) struct Windows {
+    open: std::collections::VecDeque<(KeyId, Editor)>,
+    errors: BTreeMap<(KeyId, KeyId), String>,
+    levels: Option<Levels>,
+    closing: bool,
 }
 
 struct Editor {
+    operation: u64,
+    handoff: Option<Instant>,
+    closing: bool,
+    generation: Option<u64>,
+    scale: f32,
     child: Child,
     worker: Option<u32>,
     capturing: Option<Instant>,
@@ -68,44 +75,84 @@ fn editor_action(ui: &mut Ui, open: bool, enabled: bool, status: &str, color: Co
 }
 
 impl Windows {
-    pub(super) fn is_open(&self) -> bool {
-        self.open.is_some()
+    pub(in crate::gui) fn before_close(&mut self, ctx: &Context) {
+        if self.is_open() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.closing = true;
+            for (_, editor) in &mut self.open {
+                editor.close();
+            }
+        }
     }
-
-    pub(super) fn syncing(&self) -> bool {
-        self.open.as_ref().is_some_and(|e| e.syncing())
+    pub(in crate::gui) fn is_open(&self) -> bool {
+        !self.open.is_empty()
     }
-
+    pub(super) fn in_rack(&self, rack: KeyId) -> bool {
+        self.open.iter().any(|(r, _)| *r == rack)
+    }
+    pub(super) fn graph_busy(&self, rack: KeyId) -> bool {
+        self.open.iter().any(|(r, e)| {
+            *r == rack && (e.syncing() || e.waiting.is_some() || !e.queued.is_empty())
+        })
+    }
+    pub(super) fn syncing(&self, id: KeyId) -> bool {
+        self.open.iter().any(|(_, e)| e.id == id && e.syncing())
+    }
     pub(super) fn pending(&self, id: KeyId, index: usize) -> bool {
-        self.open.as_ref().is_some_and(|e| {
+        self.open.iter().any(|(_, e)| {
             e.id == id
                 && (e.queued.contains_key(&index) || e.waiting.is_some_and(|(i, _, _)| i == index))
         })
     }
-
     pub(super) fn button(
         &mut self,
         ui: &mut Ui,
         p: &mut Patchbay,
         state: &State,
         t: &Instance,
+        (rack, levels): (KeyId, &Levels),
         ready: bool,
     ) {
-        if let Some(e) = &self.open {
-            if e.id != t.id {
-                ui.add_enabled(false, Button::new("Open native editor…"))
-                    .on_disabled_hover_text(format!(
-                        "Close the editor for {} first.",
-                        e.plugin.name
-                    ));
-                return;
+        let key = (rack, t.id);
+        self.errors.retain(|(r, id), _| {
+            state
+                .doc
+                .chains
+                .iter()
+                .flatten()
+                .any(|c| c.rack == *r && c.processors.iter().any(|t| t.id == *id))
+        });
+        if let Some(error) = self.errors.get(&key)
+            && ui
+                .horizontal_wrapped(|ui| {
+                    ui.colored_label(GOLD, error);
+                    ui.small_button("Dismiss").clicked()
+                })
+                .inner
+        {
+            self.errors.remove(&key);
+        }
+        if let Some((_, e)) = self.open.iter_mut().find(|(r, e)| (*r, e.id) == key) {
+            if let Some(reason) = &e.unsaved {
+                ui.colored_label(GOLD, reason);
+            }
+            if let Some(i) = e.rejected {
+                ui.colored_label(
+                    GOLD,
+                    format!(
+                        "{} · outside the supported range. Kept the last valid value.",
+                        e.plugin.ports[i].name
+                    ),
+                );
             }
             let saving = e.exited
                 || e.snapshot.is_some()
                 || e.saving.is_some()
                 || e.waiting.is_some()
                 || !e.queued.is_empty();
-            let (text, color) = if e.unsaved.is_some() {
+            let (text, color) = if e.handoff.is_some() {
+                ("Reopening…", GOLD)
+            } else if e.unsaved.is_some() {
                 ("Unsaved", GOLD)
             } else if e.syncing() {
                 ("Syncing patch…", GOLD)
@@ -125,94 +172,138 @@ impl Windows {
             } else {
                 "Changes save after each adjustment."
             };
-            if p.clicked(
-                editor_action(ui, true, !e.exited, text, color).on_hover_text(help),
-                "close_native",
-            ) {
-                let _ = e.socket.send(b"close");
-            }
+            ui.horizontal(|ui| {
+                if p.clicked(
+                    ui.add_enabled(e.ready && !e.exited, Button::new("Show"))
+                        .on_hover_text("Raise native editor"),
+                    "show_native",
+                ) {
+                    let _ = e.socket.send(b"raise");
+                }
+                if p.clicked(
+                    editor_action(ui, true, !e.exited, text, color).on_hover_text(help),
+                    "close_native",
+                ) {
+                    e.close();
+                }
+            });
             return;
         }
         if p.clicked(
-            editor_action(ui, false, ready, "", DIM)
+            editor_action(ui, false, ready && !self.closing, "", DIM)
                 .on_hover_text("Changes save after each adjustment."),
             "open_native",
         ) {
             match Editor::open(state, t, ui.ctx().pixels_per_point()) {
                 Ok(editor) => {
-                    self.open = Some(editor);
-                    self.error = None;
+                    self.open.push_back((rack, editor));
+                    self.levels.get_or_insert_with(|| levels.clone());
+                    self.errors.remove(&key);
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    self.errors.insert(key, e);
+                }
             }
             ui.ctx().request_repaint();
         }
     }
 }
 
-impl Panel {
-    pub(in crate::gui::mixer) fn poll_editor(
+impl Windows {
+    pub(in crate::gui) fn poll(
         &mut self,
-        ui: &mut Ui,
+        ctx: &Context,
         p: &mut Patchbay,
-        s: &State,
-        rack: KeyId,
         current: bool,
-        back: &mut bool,
+        available: bool,
     ) {
-        let windows = &mut self.native;
-        if let Some(e) = &mut windows.open {
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-            let result = e.poll(s, p, rack, current, &self.shown);
-            if let Some(reason) = &e.unsaved {
-                ui.colored_label(GOLD, reason);
+        let Some(state) = p
+            .managed
+            .as_ref()
+            .and_then(|a| a.state.clone())
+            .filter(|_| current && p.enabled)
+        else {
+            if self.closing {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
-            if let Some(i) = e.rejected {
-                ui.colored_label(
-                    GOLD,
-                    format!(
-                        "{} · outside the supported range. Kept the last valid value.",
-                        e.plugin.ports[i].name
-                    ),
-                );
+            *self = Self::default();
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(33));
+        // All sockets keep draining while a request is in flight. Rotate
+        // the writer behind its peers so long gestures cannot starve them.
+        // A successful reply can precede its canvas revision. Do not
+        // submit another editor against that stale token.
+        let available = available
+            && !self
+                .open
+                .iter()
+                .any(|(_, e)| e.waiting.is_some() || e.saving.is_some());
+        let mut writer = None;
+        for _ in 0..self.open.len() {
+            let (rack, mut e) = self.open.pop_front().unwrap();
+            let key = (rack, e.id);
+            if !state
+                .doc
+                .chains
+                .iter()
+                .flatten()
+                .any(|c| c.rack == rack && c.processors.iter().any(|t| t.id == e.id))
+            {
+                self.errors.remove(&key);
+                continue;
             }
-            if let Some(reason) = e.refusal.take() {
-                windows.error = Some(reason);
+            let shown = if !e.plugin.modern()
+                && let Some(slot) = &self.levels
+            {
+                Panel::levels(slot, &state, rack)
+            } else {
+                Value::Null
+            };
+            let old = e.operation;
+            let result = e.poll(&state, p, rack, available, &shown);
+            if let Some(reason) = result
+                .as_ref()
+                .err()
+                .cloned()
+                .or_else(|| e.refusal.take())
+                .or_else(|| {
+                    matches!(result, Ok(false))
+                        .then(|| e.unsaved.take())
+                        .flatten()
+                })
+            {
+                p.warn(ctx, format!("{} · {reason}", e.plugin.name));
+                self.errors.insert(key, reason);
             }
-            match result {
-                Ok(true) => {
-                    if e.capturing.is_some()
-                        || e.snapshot.is_some()
-                        || e.saving.is_some()
-                        || e.waiting.is_some()
-                        || !e.queued.is_empty()
-                    {
-                        *back = false;
-                    }
-                }
-                Ok(false) => windows.open = None,
-                Err(error) => {
-                    windows.open = None;
-                    windows.error = Some(error);
+            if matches!(result, Ok(true)) {
+                if old != e.operation {
+                    writer = Some((rack, e));
+                } else {
+                    self.open.push_back((rack, e));
                 }
             }
         }
-        if let Some(error) = &windows.error {
-            let mut dismiss = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(GOLD, format!("Native editor · {error}"));
-                dismiss = ui.small_button("Dismiss").clicked();
-            });
-            if dismiss {
-                windows.error = None;
+        if let Some(window) = writer {
+            self.open.push_back(window);
+        }
+        if self.open.is_empty() {
+            self.levels = None;
+            if std::mem::take(&mut self.closing) {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
     }
 }
 
 impl Editor {
+    fn close(&mut self) {
+        self.closing = true;
+        let _ = self.socket.send(b"close");
+    }
     fn syncing(&self) -> bool {
-        self.live_program.is_some()
+        self.handoff.is_some()
+            || self.live_program.is_some()
             || self.capturing.is_some()
             || self.snapshot.is_some()
             || self.saving.is_some()
@@ -253,7 +344,9 @@ impl Editor {
             .stdout(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
-        Ok(Self::connected(s, t, child, socket, worker))
+        let mut e = Self::connected(s, t, child, socket, worker);
+        e.scale = scale;
+        Ok(e)
     }
     fn connected(
         s: &State,
@@ -266,6 +359,11 @@ impl Editor {
             .filter_map(|i| Some((i, *t.controls.get(&t.plugin.key(i))?)))
             .collect();
         Self {
+            operation: 0,
+            generation: owner(s, t).and_then(|w| w.generation),
+            scale: 1.,
+            handoff: None,
+            closing: false,
             child,
             worker,
             capturing: None,
@@ -301,10 +399,10 @@ impl Editor {
         s: &State,
         p: &mut Patchbay,
         rack: KeyId,
-        current: bool,
+        available: bool,
         shown: &Value,
     ) -> Result<bool, String> {
-        if !current || !p.enabled || self.service != s.data["instance"] {
+        if !p.enabled || self.service != s.data["instance"] {
             return Err("Editing context changed".into());
         }
         let t = s
@@ -319,11 +417,12 @@ impl Editor {
                     .find(|t| t.id == self.id && t.plugin == self.plugin)
             })
             .ok_or("Processor changed")?;
+        if self.worker != worker(s, t) || self.generation != owner(s, t).and_then(|w| w.generation)
+        {
+            return Err("Rack worker changed. Reopen editor".into());
+        }
         if !self.exited {
             let exit = self.child.try_wait().map_err(|e| e.to_string())?;
-            if self.worker != worker(s, t) {
-                return Err("Rack worker changed. Reopen editor".into());
-            }
             let buf = &mut self.buffer;
             for _ in 0..256 {
                 let n = match self.socket.recv(buf) {
@@ -332,6 +431,10 @@ impl Editor {
                     Err(e) => return Err(e.to_string()),
                 };
                 let msg = &buf[..n];
+                if msg == b"handoff" && self.worker.is_some() && t.plugin.format == "VST3" {
+                    self.handoff = Some(Instant::now());
+                    continue;
+                }
                 if msg == b"ready" {
                     self.ready = true;
                     self.heartbeat = Instant::now();
@@ -454,6 +557,25 @@ impl Editor {
             }
         }
         let live = &s.data["patches"][rack.to_string()];
+        // A live release must detach before the final gesture check. Only
+        // reattach to a surviving instance once its new graph is visible.
+        if let Some(at) = self.handoff {
+            if self.closing {
+                return Ok(!self.exited);
+            }
+            if at.elapsed() > Duration::from_secs(20) {
+                return Err("Graph edit unconfirmed. Reopen editor".into());
+            }
+            if self.exited
+                && live.is_null()
+                && !p.status.pending
+                && s.data["studio"]["waiting_graph"] != rack.to_string()
+                && s.data["studio"]["preparing_rack"] != rack.to_string()
+            {
+                *self = Self::open(s, t, self.scale)?;
+            }
+            return Ok(true);
+        }
         if live["id"] == self.id.to_string() || self.live_program.is_some() {
             if live["program"].as_u64() >= self.live_program {
                 self.live_program = None;
@@ -469,7 +591,9 @@ impl Editor {
                     *value = t.controls[&t.plugin.key(*i)];
                 }
                 self.saving = None;
-            } else if p.status.failed || p.status.unknown || at.elapsed() > Duration::from_secs(16)
+            } else if (p.status.id == self.operation && p.status.failed)
+                || p.status.unknown
+                || at.elapsed() > Duration::from_secs(16)
             {
                 self.saving = None;
                 if self.snapshot.is_none() {
@@ -487,7 +611,7 @@ impl Editor {
             return Ok(true);
         }
         if let Some((i, x, at)) = self.waiting {
-            if p.status.failed && !p.status.unknown {
+            if p.status.id == self.operation && p.status.failed && !p.status.unknown {
                 // A definite refusal has no pending publication. Re-send the
                 // saved snapshot for every local change, without replaying it.
                 self.waiting = None;
@@ -547,7 +671,8 @@ impl Editor {
                 }
             }
         }
-        if preview.is_null()
+        if available
+            && preview.is_null()
             && self.waiting.is_none()
             && !p.status.pending
             && !p.busy()
@@ -574,6 +699,7 @@ impl Editor {
                     },
                     Instant::now(),
                 ));
+                self.operation = p.sequence + 1;
                 send(
                     p,
                     Edit::PluginState {
@@ -590,6 +716,7 @@ impl Editor {
                 if t.controls[&key] == value {
                     continue;
                 }
+                self.operation = p.sequence + 1;
                 send(
                     p,
                     Edit::Set {
@@ -615,6 +742,9 @@ fn worker(s: &State, t: &Instance) -> Option<u32> {
     if !t.plugin.modern() {
         return None;
     }
+    owner(s, t)?.pid
+}
+fn owner<'a>(s: &'a State, t: &Instance) -> Option<&'a crate::gui::racks::Worker> {
     let rack = s
         .doc
         .chains
@@ -622,7 +752,7 @@ fn worker(s: &State, t: &Instance) -> Option<u32> {
         .iter()
         .find(|c| c.processors.iter().any(|a| a.id == t.id))?
         .rack;
-    s.racks.as_ref()?.workers.iter().find(|w| w.id == rack)?.pid
+    s.racks.as_ref()?.workers.iter().find(|w| w.id == rack)
 }
 
 fn control(plugin: &Descriptor, data: &[u8]) -> Result<(usize, Option<f32>), String> {
@@ -665,8 +795,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn patch_supersedes_scalar_and_waits_for_confirmation() {
+    fn fixture() -> State {
         let plugin: Descriptor = serde_json::from_value(json!({
             "format":"VST3","name":"Synth","label":"test","maker":"Shoal",
             "uid":0,"sha256":"", "ports":[{"name":"Gain","audio":false,"input":true,
@@ -690,20 +819,107 @@ mod tests {
                 state: Default::default(),
             }],
         }]);
-        let mut s = State {
+        State {
             doc,
             volumes: Default::default(),
             data: Value::Null,
             racks: None,
-        };
+        }
+    }
+    fn connected(s: &State, t: &Instance) -> (Editor, UnixDatagram) {
         let (socket, remote) = UnixDatagram::pair().unwrap();
         socket.set_nonblocking(true).unwrap();
         let child = std::process::Command::new("cat")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
+        (Editor::connected(s, t, child, socket, None), remote)
+    }
+
+    #[test]
+    fn retired_worker_cannot_reopen_or_forward_a_late_gesture() {
+        let s = fixture();
         let t = &s.doc.chains.as_ref().unwrap()[0].processors[0];
-        let mut e = Editor::connected(&s, t, child, socket, None);
+        let (mut e, remote) = connected(&s, t);
+        e.generation = Some(1);
+        e.handoff = Some(Instant::now());
+        remote.send(b"[0,0.25]").unwrap();
+        let mut p = Patchbay::default();
+        p.enabled = true;
+        assert_eq!(
+            e.poll(&s, &mut p, KeyId(1), true, &Value::Null)
+                .unwrap_err(),
+            "Rack worker changed. Reopen editor"
+        );
+        assert!(e.queued.is_empty());
+    }
+
+    #[test]
+    fn editors_drain_across_racks_and_only_the_submitting_editor_handles_refusal() {
+        let mut s = fixture();
+        let chains = s.doc.chains.as_mut().unwrap();
+        let mut other = chains[0].clone();
+        other.rack = KeyId(3);
+        other.processors[0].id = KeyId(4);
+        chains.push(other);
+        let ctx = Context::default();
+        let mut windows = Windows::default();
+        let mut peers = vec![];
+        for c in s.doc.chains.as_ref().unwrap() {
+            let (e, remote) = connected(&s, &c.processors[0]);
+            remote.send(b"ready").unwrap();
+            remote.send(b"[0,0.25]").unwrap();
+            windows.open.push_back((c.rack, e));
+            peers.push(remote);
+        }
+        let mut p = Patchbay::default();
+        p.enabled = true;
+        let mut a = Attachment::isolated(Default::default());
+        a.state = Some(Arc::new(s));
+        p.managed = Some(a);
+        windows.poll(&ctx, &mut p, true, true);
+        assert!(windows.pending(KeyId(2), 0) && windows.pending(KeyId(4), 0));
+        assert!(windows.open.iter().all(|(_, e)| e.ready));
+        for (_, e) in &mut windows.open {
+            e.last_change = Instant::now() - Duration::from_secs(1);
+        }
+        windows.poll(&ctx, &mut p, true, true);
+        let take = |p: &mut Patchbay| {
+            let (_, body, _) = p.managed.as_mut().unwrap().action.take().unwrap();
+            let Edit::Set { rack, id, .. } = serde_json::from_str(&body).unwrap() else {
+                panic!()
+            };
+            (rack, id)
+        };
+        assert_eq!(take(&mut p), (KeyId(1), KeyId(2)));
+        p.sequence = 1;
+        p.status.id = 1;
+        p.status.failed = true;
+        windows.poll(&ctx, &mut p, true, true);
+        assert_eq!(windows.errors.len(), 1);
+        assert!(windows.errors.contains_key(&(KeyId(1), KeyId(2))));
+        p.status = Default::default();
+        windows.poll(&ctx, &mut p, true, true);
+        assert_eq!(take(&mut p), (KeyId(3), KeyId(4)));
+        let s = Arc::get_mut(p.managed.as_mut().unwrap().state.as_mut().unwrap()).unwrap();
+        let chains = s.doc.chains.as_mut().unwrap();
+        chains.remove(0);
+        chains[0].processors[0].controls.insert("gain".into(), 0.25);
+        windows.poll(&ctx, &mut p, true, true);
+        assert_eq!(windows.open.len(), 1);
+        assert!(windows.in_rack(KeyId(3)) && !windows.pending(KeyId(4), 0));
+        let s = Arc::get_mut(p.managed.as_mut().unwrap().state.as_mut().unwrap()).unwrap();
+        s.doc.chains.as_mut().unwrap()[0].processors.clear();
+        windows.poll(&ctx, &mut p, true, true);
+        assert!(!windows.is_open());
+    }
+
+    #[test]
+    fn patch_supersedes_scalar_and_waits_for_confirmation() {
+        let mut s = fixture();
+        let rack = KeyId(1);
+        let t = &s.doc.chains.as_ref().unwrap()[0].processors[0];
+        let (mut e, remote) = connected(&s, t);
         let mut p = Patchbay::default();
         p.enabled = true;
         e.waiting = Some((0, 0.1, Instant::now()));

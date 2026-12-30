@@ -233,7 +233,20 @@ impl Owner {
             if !r.idle && !self.next.is_empty() {
                 return Err("Schedule busy".into());
             }
-            let superseded = self.next.take();
+            let mut superseded = self.next.take();
+            // An idle rack can already have editors attached to freshly
+            // prepared units that the audio thread has never claimed. Only
+            // those moves without a predecessor own a unit, in pop order.
+            let mut parked = Vec::new();
+            if let Some(s) = &mut superseded {
+                parked.extend(
+                    s.moves
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, m)| m.is_none().then_some(i))
+                        .zip(s.prepared.drain(..).rev()),
+                );
+            }
             if superseded.is_none() {
                 self.base = Some(old.clone());
             }
@@ -247,18 +260,28 @@ impl Owner {
                 } else {
                     p.validate_controls()?
                 }
-                let reuse = remaining.iter().position(|&i| {
-                    let prev = &base.processors[i];
+                let compatible = |job: &Job, i: usize| {
+                    let prev = &job.processors[i];
                     prev.id == p.id
                         && prev.plugin == p.plugin
                         && prev.inputs == p.inputs
                         && prev.outputs == p.outputs
-                        && base.paths[i] == *path
+                        && job.paths[i] == *path
                         && !q.restart.contains(&p.id)
-                        && (prev.state == p.state || (p.plugin.modern() && modern::acknowledge(p)))
+                };
+                let reuse = remaining.iter().position(|&i| {
+                    compatible(base, i)
+                        && (base.processors[i].state == p.state
+                            || (p.plugin.modern() && modern::acknowledge(p)))
                 });
                 if let Some(i) = reuse {
                     remaining.swap_remove(i);
+                } else if p.plugin.modern()
+                    && let Some(j) = parked.iter().position(|(i, _)| {
+                        compatible(old, *i) && old.processors[*i].state == p.state
+                    })
+                {
+                    prepared.push(parked.swap_remove(j).1);
                 } else {
                     prepared.push(Unit::new(path, p, &q.plan)?)
                 }

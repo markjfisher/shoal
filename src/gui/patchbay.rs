@@ -46,6 +46,8 @@ impl CableDrag {
 
 #[derive(Default)]
 pub struct Patchbay {
+    #[cfg(feature = "lv2")]
+    pub(super) native: super::mixer::Windows,
     pub created: Option<shoal::dsp::Id>,
     pub boundary: Option<super::boundary::Dialog>,
     pub managed: Option<super::managed::Attachment>,
@@ -233,8 +235,22 @@ impl Patchbay {
             } else {
                 "Toggle temporary patching for this connection"
             });
+        #[cfg(feature = "lv2")]
+        let r = if self.native.is_open() {
+            r.on_hover_text("Close native editors before switching to view mode.")
+        } else {
+            r
+        };
         if self.clicked(r, "mode") && live && !self.busy() && !self.status.pending {
             if self.enabled {
+                #[cfg(feature = "lv2")]
+                if self.native.is_open() {
+                    self.warn(
+                        ui.ctx(),
+                        "Close native editors before switching to view mode.".into(),
+                    );
+                    return;
+                }
                 self.enabled = false;
                 self.drag = None
             } else {
@@ -511,6 +527,19 @@ impl Patchbay {
                         .max_height((ctx.content_rect().height() - 80.).max(180.))
                         .show(ui, |ui| self.content(ui, v));
                 });
+        }
+        // Drain every editor on every page. Give explicit user actions first
+        // use of this frame's one revision-checked service submission.
+        #[cfg(feature = "lv2")]
+        if self.native.is_open() {
+            let mut windows = std::mem::take(&mut self.native);
+            windows.poll(
+                ctx,
+                self,
+                matches!(v.phase, Phase::Live),
+                self.outgoing.is_none(),
+            );
+            self.native = windows;
         }
         if let Some(a) = &mut self.managed {
             let plan = self.outgoing.take();

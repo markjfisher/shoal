@@ -6,6 +6,8 @@ mod live;
 mod modular;
 #[cfg(feature = "lv2")]
 mod native_editor;
+#[cfg(feature = "lv2")]
+pub(in crate::gui) use native_editor::Windows;
 mod parameters;
 mod values;
 use crate::{gui::managed::Attachment, service::ipc};
@@ -16,13 +18,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+type Levels = Arc<Mutex<Option<(Instant, Value)>>>;
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
     live: live::Live,
     parameters: parameters::Parameters,
-    #[cfg(feature = "lv2")]
-    native: native_editor::Windows,
+
     pub(super) modular: modular::Editor,
     pub(super) draft: Option<card::Draft>,
     expanded: std::collections::HashSet<KeyId>,
@@ -36,7 +38,7 @@ pub(crate) struct Panel {
     unity: bool,
     selected: Option<KeyId>,
     field: Option<(KeyId, String)>,
-    slot: Arc<Mutex<Option<(Instant, Value)>>>,
+    slot: Levels,
     pub shown: Value,
     remove: Option<KeyId>,
     message: String,
@@ -184,19 +186,9 @@ impl Panel {
         self.draft.as_ref().and_then(card::Draft::target).is_some()
     }
 
-    fn syncing(&self) -> bool {
-        #[cfg(feature = "lv2")]
-        {
-            self.native.syncing()
-        }
-        #[cfg(not(feature = "lv2"))]
-        {
-            false
-        }
-    }
-
     fn control_status(
         &self,
+        _p: &Patchbay,
         t: &Instance,
         _index: usize,
         key: &str,
@@ -217,7 +209,7 @@ impl Panel {
             mismatch.map(|_| "Differs")
         };
         #[cfg(feature = "lv2")]
-        let status = if self.native.pending(id, _index) {
+        let status = if _p.native.pending(id, _index) {
             Some("Saving…")
         } else {
             status
@@ -226,10 +218,6 @@ impl Panel {
     }
 
     pub(super) fn mode_blocker(&self) -> Option<&'static str> {
-        #[cfg(feature = "lv2")]
-        if self.native.is_open() {
-            return Some("Close the native editor before switching to view mode.");
-        }
         self.draft
             .is_some()
             .then_some("Finish the processor adjustment before switching to view mode.")
@@ -297,9 +285,18 @@ impl Panel {
     }
     pub(super) fn refresh_levels(&mut self, main: &mut Ui, state: &State, r: &Rack, current: bool) {
         let rack = r.id;
+        self.live.refresh(state, rack);
+        self.shown = if current {
+            Self::levels(&self.slot, state, rack)
+        } else {
+            Value::Null
+        };
+        main.ctx().request_repaint_after(Duration::from_millis(250));
+    }
+    fn levels(slot: &Levels, state: &State, rack: KeyId) -> Value {
         let k = rack.to_string();
         let s = &state.data["studio"];
-        self.live.refresh(state, rack);
+
         let native = state
             .diagnostic()
             .then(|| {
@@ -313,14 +310,11 @@ impl Panel {
             })
             .flatten();
         let runner = &s["runners"][&k];
-        self.shown = self
-            .slot
-            .lock()
+        slot.lock()
             .unwrap()
             .as_ref()
             .filter(|(at, v)| {
-                current
-                    && at.elapsed() < Duration::from_millis(500)
+                at.elapsed() < Duration::from_millis(500)
                     && v["instance"] == state.data["instance"]
                     && v["racks"][&k]["stamp"] == state.data["sequence"]
                     && {
@@ -336,8 +330,7 @@ impl Panel {
                     }
             })
             .map(|(_, v)| v["racks"][&k]["report"].clone())
-            .unwrap_or_default();
-        main.ctx().request_repaint_after(Duration::from_millis(250));
+            .unwrap_or_default()
     }
     pub(super) fn native_levels(&self, ui: &mut Ui, r: &Rack, label: &str) {
         let v = &self.shown;
@@ -410,9 +403,7 @@ impl Panel {
         let s = &state.data["studio"];
         let temp = &s["temporary"][&k];
         let output_edit = current && p.enabled && !p.status.pending;
-        let ready = !self.syncing()
-            && output_edit
-            && p.managed.as_ref().is_some_and(|a| a.action.is_none());
+        let ready = output_edit && p.managed.as_ref().is_some_and(|a| a.action.is_none());
         let list = state
             .doc
             .chains
@@ -698,14 +689,20 @@ impl Panel {
             .as_ref()
             .is_some_and(|m| m.editor != Some(false))
         {
-            self.native.button(
+            let mut windows = std::mem::take(&mut p.native);
+            windows.button(
                 ui,
                 p,
                 state,
                 t,
-                ready && state.data["studio"]["temporary"][rack.to_string()].is_null(),
+                (rack, &self.slot),
+                (ready || (p.enabled && p.status.pending))
+                    && state.data["studio"]["temporary"][rack.to_string()].is_null(),
             );
+            p.native = windows;
         }
+        #[cfg(feature = "lv2")]
+        let ready = ready && !p.native.syncing(t.id);
         self.live.status(ui, p, rack, ready);
         ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
             let plugin = &t.plugin;

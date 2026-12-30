@@ -183,6 +183,10 @@ void lv_editor_event(Editor *e, unsigned index, float value) {
   e->desc->port_event(e->handle, index, 4, 0, &value);
   e->updating = false;
 }
+void lv_editor_raise(Editor *e) {
+  XMapRaised(e->display, e->parent);
+  XFlush(e->display);
+}
 int lv_editor_idle(Editor *e) {
   e->updating = false;
   Display *d = e->display;

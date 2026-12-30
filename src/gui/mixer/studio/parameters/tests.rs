@@ -315,7 +315,7 @@ fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
             out.textures_delta.clear();
             assert_eq!(panel.draft.as_ref().unwrap().target(), Some(value));
             assert_eq!(
-                panel.control_status(t, last, &key, false).0,
+                panel.control_status(&p, t, last, &key, false).0,
                 Some("Saving…")
             );
             assert!(panel.adjusting_parameter());
@@ -510,7 +510,7 @@ fn scrolling_and_idle_frames_only_draw_the_viewport() {
                 let scroll = ScrollArea::vertical()
                     .max_height(300.)
                     .vertical_scroll_offset(offset);
-                panel.parameter_list(ui, &mut window, &b, t, scroll, false, false);
+                panel.parameter_list(ui, &mut window, &b, t, scroll, &p, false);
             });
             out.textures_delta.clear();
             let visible = out

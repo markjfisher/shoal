@@ -108,6 +108,9 @@ impl Studio {
         if let Some(h) = &self.handoff {
             v["waiting_graph"] = json!(h.base.rack);
         }
+        if let Some(c) = &self.capture {
+            v["preparing_rack"] = json!(c.rack);
+        }
         // Editors and precision helpers need only exact session bindings,
         // including when the browser has never been opened.
         for i in session.chains.iter().flatten().flat_map(|c| &c.processors) {
