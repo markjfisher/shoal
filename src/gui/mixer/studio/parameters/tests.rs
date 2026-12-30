@@ -259,6 +259,19 @@ fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
     if t.plugin.format == "VST3" {
         let pos = Pos2::from(p.buttons["plugin_slider"]);
         assert!(raw.screen_rect.unwrap().contains(pos));
+        if card::units(t, last).2 == "normalised" {
+            let layout = Context::default();
+            let mut next = None;
+            for shown in ["-12 dB", "0.5 norm.", "…", "-8 dB"] {
+                let mut out = layout.run_ui(raw.clone(), |ui| {
+                    ui.set_width(300.);
+                    panel.parameter(ui, &mut p, &s, t, last, None, shown);
+                    let y = ui.cursor().top();
+                    assert_eq!(*next.get_or_insert(y), y);
+                });
+                out.textures_delta.clear();
+            }
+        }
         for pressed in [true, false] {
             let mut input = raw.clone();
             input.events = vec![
@@ -305,7 +318,12 @@ fn render(plugin: Descriptor, width: f32) -> (usize, usize) {
                 panel.control_status(t, last, &key, false).0,
                 Some("Saving…")
             );
-            assert_ne!(panel.display_value(t, last), "Old value");
+            assert!(panel.adjusting_parameter());
+            let shown = panel.display_value(t, last);
+            assert_ne!(shown, "Old value");
+            if card::units(t, last).2 == "normalised" && !t.plugin.ports[last].toggle {
+                assert_eq!(shown, "…");
+            }
             assert!(p.managed.as_ref().unwrap().action.is_none());
         }
         p.status.failed = true;

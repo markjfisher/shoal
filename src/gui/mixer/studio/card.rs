@@ -357,7 +357,7 @@ impl Panel {
                         let tag =
                             n.map_or_else(|| "plugin_value".into(), |n| format!("inline{n}_{i}"));
                         p.clicked(field.on_hover_text("Enter to save · Esc to cancel"), &tag);
-                        if !modern {
+                        if !modern && !matches!(unit, "" | "normalised") {
                             ui.label(unit);
                         }
                     }

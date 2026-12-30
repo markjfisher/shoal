@@ -210,7 +210,13 @@ impl Navigation {
                 ui.label(format!("{listen}   ·   {send}   ·   {:+} st", m.transpose));
                 if ui
                     .add_enabled(
-                        current && patch.enabled && !patch.status.pending,
+                        current
+                            && patch.enabled
+                            && !patch.status.pending
+                            && !page
+                                .studio
+                                .as_ref()
+                                .is_some_and(studio::Panel::adjusting_parameter),
                         Button::new("MIDI settings…"),
                     )
                     .clicked()

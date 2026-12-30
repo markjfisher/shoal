@@ -174,6 +174,12 @@ fn stopped(state: &State, rack: KeyId) -> bool {
         })
 }
 impl Panel {
+    // A drag spans many transient preview requests. Keep unrelated controls
+    // stable until the final acknowledgement, with status on the edited row.
+    pub(super) fn adjusting_parameter(&self) -> bool {
+        self.draft.as_ref().and_then(card::Draft::target).is_some()
+    }
+
     fn syncing(&self) -> bool {
         #[cfg(feature = "lv2")]
         {

@@ -577,7 +577,7 @@ impl Editor {
                     view.align()
                 }
                 ui.colored_label(DIM, "Drag pins   ·   middle pan   ·   wheel zoom");
-                let pending = p.status.pending;
+                let pending = p.status.pending && !panel.adjusting_parameter();
                 #[cfg(feature = "lv2")]
                 let pending = pending && !panel.native.is_open();
                 ui.add_sized(
