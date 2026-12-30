@@ -65,8 +65,10 @@ extern "C" const char *fx_live_report(const char *id) try {
     auto [i, value] = *t.gestures.begin();
     t.gestures.erase(t.gestures.begin());
     auto &p = h->params[i];
-    if (value >= float(p.lo) && value <= float(p.hi) &&
-        (!p.integer || value == round(value)))
+    // liveOwner admits only VST3. Keep native switch gestures at the
+    // reported normalised value through both process() and update().
+    if (isfinite(value) && value >= float(p.lo) && value <= float(p.hi) &&
+        (!p.integer || p.steps == 1 || value == round(value)))
       t.enqueue(i, value);
     else
       t.failure = "Invalid native gesture";

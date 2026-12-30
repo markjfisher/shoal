@@ -160,10 +160,10 @@ impl Panel {
             .filter(|a| a.matches(id, &key))
             .and_then(super::card::Draft::target);
         let raw = target.unwrap_or_else(|| self.live.raw(t, &key));
-        let report = &self.shown["display"][id.to_string()][&key];
-        if t.plugin.ports[i].toggle {
+        if t.plugin.ports[i].toggle && t.plugin.format != "VST3" {
             return if raw == 0. { "Off".into() } else { "On".into() };
         }
+        let report = &self.shown["display"][id.to_string()][&key];
         if let Some(text) = report[1].as_str().filter(|s| !s.trim().is_empty())
             && let Some(x) = report[0].as_f64()
         {
@@ -177,6 +177,13 @@ impl Panel {
             && *x == raw
         {
             return text.clone();
+        }
+        if t.plugin.ports[i].toggle {
+            return if raw >= 0.5 {
+                "On".into()
+            } else {
+                "Off".into()
+            };
         }
         // Never switch from native units to a raw fraction between previews.
         if unit == "normalised" && (self.shown.is_null() || target.is_some()) {

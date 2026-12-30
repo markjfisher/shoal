@@ -191,6 +191,7 @@ struct Host {
     string text;
   };
   vector<DisplayValue> labels;
+  vector<size_t> switches;
   virtual double parseValue(size_t index, const char *text) = 0;
   virtual string formatValue(size_t index, double value) = 0;
   atomic<bool> dirty{false}, invalid{false};
@@ -303,6 +304,8 @@ struct Host {
     appliedInputs = make_unique<atomic<double>[]>(params.size());
     feedback = make_unique<atomic<double>[]>(params.size());
     for (size_t i = 0; i < params.size(); i++) {
+      if (module->vst && params[i].steps == 1 && !params[i].ro)
+        switches.push_back(i);
       pending.push_back(params[i].def);
       previous.push_back(NAN);
       appliedInputs[i] = NAN;
@@ -892,11 +895,8 @@ extern "C" const char *fx_display() {
   for (auto h : hosts) {
     auto row = json_object_new_object();
     put(root.get(), h->identity.substr(0, h->identity.find(':')).c_str(), row);
-    for (size_t i = 0; i < h->params.size() && budget > 0; i++) {
+    auto show = [&](size_t i, double x) {
       const auto &p = h->params[i];
-      double x = p.ro ? h->feedback[i].load() : h->appliedInputs[i].load();
-      if (!isfinite(x))
-        continue;
       budget--;
       auto &label = h->labels[i];
       if (x != label.raw) {
@@ -915,6 +915,21 @@ extern "C" const char *fx_display() {
       json_object_array_add(pair, json_object_new_double(x));
       json_object_array_add(pair, json_object_new_string(label.text.c_str()));
       put(row, ("param-" + to_string(p.id)).c_str(), pair);
+    };
+    // Reserve native labels for ambiguous switches even deep in a large
+    // instrument bank, within the existing control-thread display budget.
+    for (size_t i : h->switches) {
+      if (!budget)
+        break;
+      double x = h->appliedInputs[i].load();
+      if (x > 0 && x < 1)
+        show(i, x);
+    }
+    for (size_t i = 0; i < h->params.size() && budget > 0; i++) {
+      const auto &p = h->params[i];
+      double x = p.ro ? h->feedback[i].load() : h->appliedInputs[i].load();
+      if (isfinite(x) && !(h->module->vst && !p.ro && p.steps == 1 && x > 0 && x < 1))
+        show(i, x);
     }
   }
   result = encode(root.get());

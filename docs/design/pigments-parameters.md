@@ -1,8 +1,8 @@
 # Pigments VST3 · Discrete parameters and native state
 
-30 December 2026 · Investigation only · [Phase 2](native-patch-phase2.md) · [Roadmap](../roadmap.md)
+30 December 2026 · Investigation and compatibility fix · [Phase 2](native-patch-phase2.md) · [Roadmap](../roadmap.md)
 
-**The ten rejections have one explanation.** Each preset returns exactly 0.5 for one declared toggle. Pigments displays On and preserves the fraction when restored. Shoal treats each captured observation as a possible edit and requires 0 or 1. The conflict occurs before fresh verification. No change to validation, storage, startup or processing is included here.
+**The ten rejections have one explanation.** Each preset returns exactly 0.5 for one declared toggle. Pigments displays On and preserves the fraction when restored. Shoal previously rejected the value before fresh verification. The [compatibility fix](#compatibility-fix) preserves it in the existing control bank.
 
 ## Reproduction
 
@@ -48,7 +48,7 @@ The independent grid check compared each positive step count with its nearest k 
 - FX Delay Synced, IDs 250 + 78n across the same nine slots, declared 8 steps. Four to seven per preset returned 0.4285714328289032 (approximately 3/7), formatted as 1/4.
 - Harmonic 1 and 2 Spectrum B, IDs 1204 and 1256, declared 11 steps. Both returned 0.5 in all ten presets, formatted as Move.
 
-These multi-step readings pass today's checks. [VST3 discovery](../../src/ladspa/modern/vst.hpp#L546) marks one-step values as integer toggles. [Snapshot validation](../../src/plugins.rs#L213) requires a complete editable bank and returns the first invalid key. A stricter universal grid check would introduce further incompatibilities.
+These multi-step readings already passed the original checks. [VST3 discovery](../../src/ladspa/modern/vst.hpp#L546) marks one-step values as integer toggles. [Snapshot validation](../../src/plugins.rs#L213) requires a complete editable bank and returns the first invalid key. A stricter universal grid check would introduce further incompatibilities.
 
 ## Native restore and explicit application
 
@@ -87,11 +87,18 @@ For each preset, five independent instances received the same MIDI note (60, vel
 
 All renders produced finite audio. Hard Growler rose roughly 12.7 dB RMS when forced Off and peaked above unity. The test outputs never reached speakers. The 0.5 and 1 readings often gave similar levels. A single note and variable synth voices cannot prove waveform identity, equivalent behaviour in other contexts or safe rounding.
 
-## Recommended compatibility boundary
+## Compatibility fix
 
-1. **Separate observations from commands.** Keep existing edit validation for sliders, text, automation, imported scalar banks and explicit overrides. Permit a separately identified native observation only from a coherent supervised capture tied to the exact instance, program, descriptor, build and sealed streams. Initially consider only finite in-range VST3 one-step discrepancies. Require complete unique keys and retain all other validation and size limits. Report every mismatch with bounded diagnostics.
-2. **Make native state authoritative for those observations.** Preserve the raw number and display the plugin's formatted text with a native-state indicator. Initially keep an anomalous control read-only in Shoal and editable in the native editor. Never infer an override from a label, snap to an endpoint, substitute a default or replay the original bank. Other ordinary controls remain usable. Any future explicit switch edit must be a conscious valid endpoint change.
-3. **Require independent proof before promotion.** Restore both streams without parameter replay in a fresh helper. Verify all exceptional IDs and their exact values after processing and stable readback. Check the remaining editable bank against the captured baseline under existing precision rules. Then apply only validated, revision-bound user overrides through both DSP and controller, confirm the resulting values and render the rack. Reject changed evidence, unstable reads, missing streams, unexpected differences, non-finite audio and stale results. Preserve the running instrument, previous verified startup and a clear unsaved reason on failure.
-4. **Guarantee the same behaviour on reload.** Automatic startup, recovery, presets, duplication, exports and import must understand the state-first restore contract. Imported observations require independent re-verification. A marker supplied by a file must never exempt a scalar from validation. Keep legacy sessions on their existing path. If the current complete bank cannot encode this distinction safely, require a versioned representation and old-reader rejection before allowing durable saves. Until then retain the existing rejection. This is a design decision before Phase 3.
+Accept finite normalised values in [0, 1] for VST3 switches, including defaults, complete banks and native gestures. Preserve the existing f32 representation and native streams. Other formats retain their previous validation. No plugin names or parameter numbers participate in the rule.
 
-For implementation review require the ten factory cases, the nine-fraction fixture, both valid endpoints and a normal plugin regression. Include a lying setter, delayed reflection, a state-losing plugin, missing or tampered state, wrong identity, invalid scalar injection, a superseding program during verification, failure and restart. Verify unrelated edits, complete round trips and the last-known-good fallback. Use synthetic fixtures in the repository and keep commercial preset data local.
+Shoal keeps an ordinary checkbox. The midpoint determines the checkbox appearance only. A click sends 0 or 1. The value column prefers matching native text, and fractional switches take priority within the existing 128-value formatting budget. Viewing a switch or editing another control leaves its value untouched.
+
+The existing live handoff processes the scalar and reflects it to the controller. A headless volume edit exposed a delayed read on Gentle Bass. For a valid but mismatched VST3 reading, the offline helper now allows five 5 ms waits shared by the entire processor bank. It polls again without resending the control. Non-finite values still fail immediately. The existing comparison tolerance, fresh-instance checks, state integrity checks and verified startup remain in effect.
+
+Older builds with strict toggle validation can reject sessions containing fractional switches. Keep a pre-upgrade session copy if testing a downgrade.
+
+### Isolated verification
+
+Selected all ten named factory presets using the native editor in a private Phase 2 service and checked the saved program name and exact 0.5 value. After closing the editor, changing Hard Growler volume retained the fraction. Switching Off and On saved 0 and 1 respectively.
+
+The final kit verified each saved preset and the constructed nine-fraction fixture in a fresh process with editor probing disabled. Separate render runs checked controller readings and native On labels, changed volume, then switched one Auto parameter to 0 and 1 without opening the editor. All 44 checks across the 11 instances passed, including retention of the untouched switches. The graphical regression clicks switches starting at 0, 0.25, 0.5 and 1. The commercial preset captures were discarded after testing.

@@ -349,7 +349,7 @@ impl Panel {
             ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if b.toggle {
-                        let mut on = x != 0.;
+                        let mut on = x >= 0.5;
                         if ui.checkbox(&mut on, name).changed() {
                             x = u8::from(on) as f32;
                             finish = true;
@@ -630,7 +630,7 @@ fn preset_table(ui: &mut Ui, t: &Instance, snapshot: &shoal::plugins::Snapshot) 
                     let (name, scale, unit) = units(t, i);
                     let format = |x: f32| {
                         if t.plugin.ports[i].toggle {
-                            return if x == 0. { "Off".into() } else { "On".into() };
+                            return if x >= 0.5 { "On".into() } else { "Off".into() };
                         }
                         let unit = match unit {
                             "db" => "dB",

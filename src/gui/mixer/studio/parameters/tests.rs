@@ -384,15 +384,28 @@ fn owner_instruments() {
 
 #[test]
 fn view_can_pin_and_edit_uses_the_selected_key_only() {
+    for (initial, expected) in [(0., 1.), (0.25, 1.), (0.5, 0.), (1., 0.)] {
+        click_switch(initial, expected);
+    }
+}
+
+fn click_switch(initial: f32, expected: f32) {
     let tmp = Temp::new();
     let mut p = tmp.patch();
     let mut plugin = plugin(2442);
     plugin.ports[2441].name = "Last switch".into();
     plugin.ports[2441].toggle = true;
-    plugin.ports[2441].default = 0.;
+    plugin.format = "VST3".into();
+    plugin.ports[2441].integer = true;
+    plugin.ports[2441].default = initial;
     let (s, r) = fixture(plugin);
     let t = first(&s);
     let mut panel = Panel::default();
+    if initial == 0.25 {
+        panel.shown =
+            serde_json::json!({"display":{(t.id.to_string()):{"p2441":[initial,"Bypassed"]}}});
+        assert_eq!(panel.display_value(t, 2441), "Bypassed");
+    }
     let b = panel.parameters.bank(&mut p, &s, t);
     let mut w = Browser::new(t, &b);
     w.query = "Last switch".into();
@@ -476,7 +489,7 @@ fn view_can_pin_and_edit_uses_the_selected_key_only() {
     let (op, body, _) = p.managed.as_mut().unwrap().action.take().expect("edit");
     assert_eq!(op, "rack-plugin");
     assert!(
-        matches!(serde_json::from_str::<Edit>(&body).unwrap(),Edit::Set{id,key,value:1.,temporary:false,..} if id==t.id && key=="p2441")
+        matches!(serde_json::from_str::<Edit>(&body).unwrap(),Edit::Set{id,key,value,temporary:false,..} if id==t.id && key=="p2441" && value==expected)
     );
 }
 

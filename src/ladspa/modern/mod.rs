@@ -303,22 +303,34 @@ impl Unit {
     pub fn readings(&self, p: &Instance) -> Result<Controls> {
         let mut values = Controls::new();
         let mut k = 0;
+        // A bridged VST3 controller can still report its previous value
+        // immediately after process and setParamNormalized. Share one short
+        // retry budget across the offline bank. Never replay the edit.
+        let mut retries = if p.plugin.format == "VST3" { 5 } else { 0 };
         for (i, b) in p.plugin.ports.iter().enumerate() {
             if !b.audio {
-                let v = unsafe { fx_get(self.handle.0, k) } as f32;
-                if !v.is_finite() {
-                    return Err("Invalid parameter".into());
-                }
                 let key = p.plugin.key(i);
-                if let Some(&want) = p.controls.get(&key)
-                    && (want - v).abs() > 1e-4 * want.abs().max(1.)
-                {
-                    return Err(format!(
-                        "{} refused {} · requested {want}, got {v}",
-                        p.plugin.name, b.name
-                    ));
-                }
-                values.insert(key, v);
+                let value = loop {
+                    let v = unsafe { fx_get(self.handle.0, k) } as f32;
+                    if !v.is_finite() {
+                        return Err("Invalid parameter".into());
+                    }
+                    let Some(&want) = p.controls.get(&key) else {
+                        break v;
+                    };
+                    if (want - v).abs() <= 1e-4 * want.abs().max(1.) {
+                        break v;
+                    }
+                    if retries == 0 || !p.plugin.valid(i, v) {
+                        return Err(format!(
+                            "{} refused {} · requested {want}, got {v}",
+                            p.plugin.name, b.name
+                        ));
+                    }
+                    retries -= 1;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                };
+                values.insert(key, value);
                 k += 1;
             }
         }
@@ -465,21 +477,51 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_rejects_fractions_and_missing_keys_without_disclosing_values() {
-        let d = descriptor();
-        let check =
-            |key: &str, value| d.check_snapshot(&[(key.to_owned(), value)].into(), &State::new());
-        assert_eq!(
-            check("param-1", 0.375).unwrap_err(),
-            "Invalid parameter param-1 · expected Off or On"
-        );
-        assert_eq!(
-            check("other", 0.0).unwrap_err(),
-            "Missing parameter · param-1"
-        );
-        assert!(check("param-1", f32::NAN).is_err());
-        for value in [0.0, 1.0] {
-            check("param-1", value).unwrap();
+    fn vst3_switches_preserve_native_fractions_and_reject_invalid_banks() {
+        let mut d = descriptor();
+        let pin = d.metadata.as_ref().unwrap().pins[0].clone();
+        d.ports.resize(9, d.ports[0].clone());
+        d.metadata.as_mut().unwrap().pins = (0..9)
+            .map(|i| {
+                let mut p = pin.clone();
+                p.key = format!("param-{i}");
+                p
+            })
+            .collect();
+        let mut bank = Instance::defaults(&d);
+        for (i, x) in bank.values_mut().enumerate() {
+            *x = (i + 1) as f32 / 10.;
+        }
+        let mut state: State = serde_json::from_value(json!({
+            "component":{"kind":"bytes-v1","value":"abcd"}
+        }))
+        .unwrap();
+        seal_streams(&mut state);
+        let check = |controls: &Controls| d.check_snapshot(controls, &state);
+        check(&bank).unwrap();
+        let mut restored: Controls =
+            serde_json::from_slice(&serde_json::to_vec(&bank).unwrap()).unwrap();
+        assert_eq!(restored, bank);
+        for value in [0., 1.] {
+            restored.insert("param-0".into(), value);
+            check(&restored).unwrap();
+            assert_eq!(restored["param-1"], bank["param-1"]);
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+            restored.insert("param-0".into(), value);
+            assert!(check(&restored).is_err());
+        }
+        restored.remove("param-0");
+        restored.insert("other".into(), 0.);
+        assert_eq!(check(&restored).unwrap_err(), "Missing parameter · param-0");
+        state.get_mut("component").unwrap().value = json!("abce");
+        assert!(d.check_snapshot(&bank, &state).is_err());
+        d.ports[0].toggle = false;
+        assert!(!d.valid(0, 0.5));
+        for format in ["CLAP", "LV2", "LADSPA"] {
+            d.format = format.into();
+            assert!(!d.valid(1, 0.5));
+            assert!(d.valid(1, 0.) && d.valid(1, 1.));
         }
     }
 }

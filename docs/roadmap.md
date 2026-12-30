@@ -4,11 +4,10 @@
 
 ## Current priority · Native patch synchronisation
 
-[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2](design/native-patch-phase2.md) accepted after desktop testing. Review the [Pigments compatibility findings](design/pigments-parameters.md) before Phase 3. Supervised VST3 live editing is opt-in and pending changes are volatile. [Phase 3 recovery](design/native-patch-sync.md#phased-acceptance) remains deferred. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
+[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2](design/native-patch-phase2.md) accepted after desktop testing. The [VST3 switch fix](design/pigments-parameters.md#compatibility-fix) is ready for desktop review. Supervised VST3 live editing is opt-in and pending changes are volatile. [Phase 3 recovery](design/native-patch-sync.md#phased-acceptance) remains deferred. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
 
-### Plugin compatibility follow-ups
+### Plugin compatibility follow-up
 
-- **Pigments** — [Native state and discrete parameters](design/pigments-parameters.md) investigated. Review how to preserve verified native observations separately from explicit edits. Keep current validation pending approval.
 - **Surge XT** — Investigate patches exceeding the 384 KiB component stream limit, independently of aggregate session and IPC sizing. Establish safe bounds and restore behaviour before considering changes.
 
 See the [capture trials](design/native-patch-phase1.md#capture-reliability).

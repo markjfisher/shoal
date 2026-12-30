@@ -58,6 +58,14 @@ impl Port {
     pub fn editable(&self) -> bool {
         self.input && !self.audio && self.name != "Placeholder"
     }
+    fn valid_for(&self, x: f32, format: &str) -> bool {
+        // A VST3 step count describes the switch UI. Some controllers
+        // retain fractional normalised values in their native state.
+        if format == "VST3" && self.toggle && self.min == Some(0.) && self.max == Some(1.) {
+            return (0.0..=1.0).contains(&x);
+        }
+        self.valid(x)
+    }
     pub fn valid(&self, x: f32) -> bool {
         x.is_finite()
             && self.min.is_none_or(|m| x >= m)
@@ -204,7 +212,7 @@ impl Descriptor {
                 _ => (),
             }
         }
-        self.ports[i].valid(x)
+        self.ports[i].valid_for(x, &self.format)
             && self.metadata.as_ref().is_none_or(|l| {
                 l.pins[i].choices.is_empty() || l.pins[i].choices.iter().any(|(v, _)| *v == x)
             })
@@ -327,7 +335,7 @@ impl Descriptor {
             || self
                 .ports
                 .iter()
-                .any(|p| !text(&p.name) || p.editable() && !p.valid(p.default))
+                .any(|p| !text(&p.name) || p.editable() && !p.valid_for(p.default, &self.format))
         {
             return Err("Unsupported descriptor or control bounds".into());
         }
