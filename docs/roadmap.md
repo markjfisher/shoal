@@ -4,12 +4,11 @@
 
 ## High priority · Session and IPC capacity investigation
 
-[Measurements and proposal](design/session-capacity.md) ready for review following [delivery 013](delivered/013-native-patch-sync.md). No change to limits, formats or defaults.
+[Studio workload measurements and proposed sequence](design/studio-capacity.md) ready for review. [Original investigation](design/session-capacity.md) · [Surge restoration fix](design/surge-restore.md). No change to limits, formats or defaults.
 
-- **Immediate concern before installing more Arturia products.** Compact discovery results already consume 850,190 bytes (81% of 1 MiB) before paths. Another Pigments-sized descriptor would exhaust the catalogue. Review discovery headroom and scan diagnostics independently of session capacity.
-- Assess oversized streams separately following the [Surge XT restoration fix and isolated 446,100-byte check](design/surge-restore.md). The production guard remains 384 KiB.
-- Review bounded support for two Pigments racks and additional presets. Keep the wider storage redesign conditional on measured need.
-- Review default enablement after the restore checks. Retain the capability gate, synchronous fallback and explicit opt-out.
+- **Discovery first.** The desktop already uses 81% of the catalogue budget before paths. Separate the browser from routine IPC before expanding headroom for additional Arturia instruments and 500+ plugins.
+- Bound GUI and worker transfers, then trial four Pigments, two Surge XT, ten modern effects and ten presets per instrument, including the 446,100-byte Surge component. Verify responsiveness, compatibility and recovery separately from DSP capacity.
+- Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.
 
 ## Agreed order
 

@@ -2,6 +2,8 @@
 
 30 December 2026 · Investigation for review · [Roadmap](../roadmap.md) · [Accepted patch recovery](../delivered/013-native-patch-sync.md)
 
+**Updated target.** The [studio workload study](studio-capacity.md) supersedes the two-instance trial below.
+
 **Follow-up.** [Surge XT restoration resolved for new captures](surge-restore.md). The original failure measurements below describe the pre-fix build. Discovery already uses at least 81% of its budget, an immediate concern for additional Arturia installs. Capacity and default changes remain separate.
 
 **Original recommendation.** Investigate Surge XT sound restoration first. For capacity, target two independent Pigments racks or several saved patches on one instrument using the existing JSON format. Trial a **3 MiB aggregate** with actual message preflight for the first acceptance target below. Keep the other limits initially. No code, format, installation or default changes in this review.
