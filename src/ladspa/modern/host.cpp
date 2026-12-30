@@ -175,7 +175,9 @@ struct Host;
 // Main-loop registry only. Never traverse this list on the audio thread.
 static vector<Host *> hosts;
 static_assert(atomic<double>::is_always_lock_free);
+#include "live.hpp"
 struct Host {
+  LivePatch trial;
   shared_ptr<Module> module;
   string name, maker, label, identity;
   vector<Bus> buses[2];
@@ -244,12 +246,21 @@ struct Host {
       for (size_t i = 0; i < params.size(); i++)
         if (!params[i].ro) {
           double x = current(i);
+          if (trial.active()) appliedInputs[i] = x;
           check(isfinite(x), "Cannot read plugin parameter");
           put(values, ("param-" + to_string(params[i].id)).c_str(),
               json_object_new_double(x));
         }
       auto text = string("@") +
                   json_object_to_json_string_ext(msg, JSON_C_TO_STRING_PLAIN);
+      if (trial.active()) {
+        check(!dirty && trial.program == trial.epoch,
+              "Program changed during capture");
+        check(text.size() <= editorBytes, "Patch exceeds transfer limit");
+        trial.capture = text.substr(1);
+        json_object_put(msg);
+        return;
+      }
       check(text.size() <= editorBytes &&
                 send(client, text.data(), text.size(),
                      MSG_NOSIGNAL | MSG_DONTWAIT) == ssize_t(text.size()),
@@ -357,6 +368,12 @@ struct Host {
   void emit(int i, double v) {
     if (client < 0 || params[i].ro || !isfinite(v))
       return;
+    if (trial.active()) {
+      if (!trial.collecting && !trial.reflecting && !dirty &&
+          trial.epoch == trial.program)
+        trial.gestures[i] = v;
+      return;
+    }
     char msg[96];
     int n = snprintf(msg, sizeof msg, "[%d,%.17g]", offset() + i, v);
     if (send(client, msg, n, MSG_NOSIGNAL | MSG_DONTWAIT) != n)
@@ -393,7 +410,8 @@ struct Host {
     // Initial controller synchronisation can announce an entire program.
     // Drain it before accepting GUI edits so opening a view never saves it.
     idle();
-    dirty = false;
+    if (!trial.active())
+      dirty = false;
     XMapRaised(display, window);
     XFlush(display);
     disconnected = false;
@@ -620,10 +638,10 @@ void Host::tick() {
     }
   }
   idle();
-  if (client < 0)
+  if (client < 0 && !trial.active())
     return;
   bool done = disconnected;
-  for (int j = 0; j < 64; j++) {
+  for (int j = 0; client >= 0 && j < 64; j++) {
     char buf[256];
     int n = recv(client, buf, sizeof(buf) - 1, MSG_DONTWAIT);
     if (n < 0 && errno == EAGAIN)
@@ -647,10 +665,10 @@ void Host::tick() {
     check(i >= 0 && i < int(params.size()) && !params[i].ro && isfinite(x) &&
               x >= float(params[i].lo) && x <= float(params[i].hi),
           "Invalid editor control");
-    if (!dirty.load())
+    if (!trial.active() && !dirty.load())
       update(i, x);
   }
-  for (int j = 0; j < 128 && XPending(display); j++) {
+  for (int j = 0; display && j < 128 && XPending(display); j++) {
     XEvent e;
     XNextEvent(display, &e);
     if (e.type == ConfigureNotify && e.xconfigure.window == window)
@@ -658,15 +676,36 @@ void Host::tick() {
     if (e.type == ClientMessage && Atom(e.xclient.data.l[0]) == wmDelete)
       done = true;
   }
-  if (dirty.exchange(false)) {
+  bool changed = dirty.exchange(false);
+  // Give the PipeWire loop a heartbeat between dispatching editor events
+  // and enumerating a bridged controller. Further changes supersede this
+  // capture before we ask the controller for any opaque state.
+  if (changed && trial.enabled) {
+    trial.owned = true;
+    trial.program = ++trial.epoch;
+    trial.revision = 0;
+    trial.capture.clear();
+    trial.failure.clear();
+    trial.gestures.clear();
+    trial.collecting = true;
+    message(client, "syncing");
+  } else if (changed || trial.collecting) {
+    trial.collecting = false;
     try {
-      message(client, "syncing");
+      if (!trial.active())
+        message(client, "syncing");
       notifyState();
+      if (trial.active())
+        message(client, "live:" + to_string(trial.program));
     } catch (const exception &e) {
       // A failed program capture does not invalidate the editor or DSP.
+      if (trial.active())
+        trial.failure = e.what();
       message(client, string("#Patch not saved · ") + e.what());
     }
   }
+  if (client < 0)
+    return;
   if (done) {
     message(client, "closed");
     detach();
@@ -735,6 +774,7 @@ extern "C" bool fx_offline_tick(Host *h) {
     return false;
   }
 }
+#include "live_control.hpp"
 extern "C" void fx_tick() {
   if (hosts.empty())
     return;

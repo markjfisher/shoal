@@ -110,6 +110,8 @@ pub(super) struct Supervisor {
     last_stall: Option<(Id, Instant)>,
     next: u64,
     workers: HashMap<Id, Worker>,
+    #[cfg(feature = "production")]
+    check: Option<diagnostic::patch::Check>,
     failures: HashMap<Id, String>,
     reviewed: Option<String>,
     pub(super) map_review: Option<(String, session::racks::MapEdit)>,
@@ -353,6 +355,8 @@ impl Supervisor {
             last_stall: None,
             next: 0,
             workers: HashMap::new(),
+            #[cfg(feature = "production")]
+            check: None,
             failures: HashMap::new(),
             reviewed: None,
             map_review: None,
@@ -408,6 +412,13 @@ impl Supervisor {
                 let id = serde_json::from_value::<Id>(row["id"].clone()).unwrap();
                 if let Some(link) = self.workers.get(&id).and_then(|w| w.native.as_ref()) {
                     row["native"] = link.feedback.clone();
+                    #[cfg(feature = "production")]
+                    {
+                        let p = link.patch_report();
+                        if !p.is_null() {
+                            v["patches"][id.to_string()] = p;
+                        }
+                    }
                     let allowed = link.sent != 0;
                     #[cfg(feature = "production")]
                     let allowed = allowed
@@ -430,6 +441,14 @@ impl Supervisor {
     }
     pub fn poll(&mut self, view: &View, peer: i32, s: &Session) -> bool {
         let mut changed = false;
+        #[cfg(feature = "production")]
+        let mut remaining = diagnostic::patch::BUDGET
+            - self
+                .workers
+                .values()
+                .filter_map(|w| w.native.as_ref())
+                .map(diagnostic::Link::retained_bytes)
+                .sum::<usize>();
         self.workers.retain(|id, w| {
             let old = w.binding.is_some();
             let lost = peer != self.pid
@@ -442,7 +461,16 @@ impl Supervisor {
                 w.poll(view, d).and_then(|()| {
                     #[cfg(feature = "private-d5")]
                     if let Some(native) = &mut w.native {
-                        changed |= native.pump(w.generation)?;
+                        #[cfg(feature = "production")]
+                        let prior = native.retained_bytes();
+                        if native.pump(w.generation)? {
+                            changed = true;
+                            #[cfg(feature = "production")]
+                            {
+                                remaining += prior;
+                                native.reserve_patch(&mut remaining);
+                            }
+                        }
                     }
                     Ok(())
                 })
@@ -571,6 +599,9 @@ impl Worker {
         if m.muted.as_ref().is_some_and(|s| s.live_gate.is_some()) {
             shoal::plugins::plugin_audio_env(&mut cmd);
             cmd.env("SHOAL_LIVE_WORKER", "1");
+            if diagnostic::patch::enabled() {
+                cmd.env("SHOAL_LIVE_PATCH", "1");
+            }
             // The yabridge chainloader requires PATH even when installed in
             // XDG_DATA_HOME. Keep the worker's private HOME and clean environment.
             cmd.env("PATH", "/usr/bin:/bin");

@@ -7,6 +7,8 @@ use shoal::plugins::{
     diagnostic::{Channel, Request},
 };
 
+#[cfg(feature = "production")]
+pub(super) mod patch;
 impl Supervisor {
     pub(in crate::service::manager) fn authorize(
         &mut self,
@@ -78,6 +80,8 @@ impl Supervisor {
     }
 }
 pub(super) struct Link {
+    #[cfg(feature = "production")]
+    patch: patch::Patch,
     io: Channel,
     plan: Option<Job>,
     pub(super) sent: u64,
@@ -99,6 +103,8 @@ impl Link {
             plan: None,
             sent: 0,
             feedback: Value::Null,
+            #[cfg(feature = "production")]
+            patch: Default::default(),
             last: None,
             progress: Instant::now(),
             last_block: Instant::now(),
@@ -123,11 +129,14 @@ impl Link {
     }
     pub(super) fn pump(&mut self, generation: u64) -> Result<bool> {
         let old = self.ready();
+        #[allow(unused_mut)]
+        let mut changed = false;
         if !self.io.flush()? && self.progress.elapsed() > CONTROL {
             return Err("Diagnostic channel backpressure".into());
         }
         for _ in 0..8 {
-            let Some(msg) = self.io.receive::<Value>()? else {
+            #[allow(unused_mut)]
+            let Some(mut msg) = self.io.receive::<Value>()? else {
                 break;
             };
             let monotone = |key: &str| {
@@ -180,13 +189,17 @@ impl Link {
             } else if msg["received"] == self.sent && (!self.retiring || self.deferred_retirement) {
                 self.loading_until = None;
             }
+            #[cfg(feature = "production")]
+            {
+                changed |= self.read_patch(&mut msg);
+            }
             self.feedback = msg;
             self.progress = Instant::now();
         }
         if self.sent > 0 && self.progress.elapsed() > CONTROL && !self.loading() {
             return Err("Native telemetry watchdog".into());
         }
-        Ok(old != self.ready())
+        Ok(changed || old != self.ready())
     }
 }
 
@@ -336,6 +349,19 @@ impl Worker {
         }
         let previous = link.plan.as_ref();
         if let Some(old) = previous {
+            // A promoted program already runs on this owner. Never replay a
+            // complete bank into it while dispatching an unrelated mixer edit.
+            #[cfg(feature = "production")]
+            if link.patch.active()
+                && old.processors.len() == 1
+                && old.network == job.network
+                && old.paths == job.paths
+                && job.processors.len() == 1
+                && old.processors[0].id == job.processors[0].id
+                && old.processors[0].plugin == job.processors[0].plugin
+            {
+                job.processors.clone_from(&old.processors);
+            }
             let mixer = old.plan != job.plan;
             let graph = old.paths != job.paths
                 || old.network != job.network

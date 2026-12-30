@@ -1,5 +1,6 @@
 //! Supervised native processing. The PipeWire data thread has exclusive access to
 //! Audio from publication to filter destruction. Control owns all destructors.
+mod live;
 mod timing;
 use super::*;
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -131,6 +132,7 @@ struct Audio {
     stats: Arc<Stats>,
 }
 struct Owner {
+    trial: live::Trial,
     timing: alignment::Publisher,
     control: dsp::Control,
     request: Request,
@@ -178,6 +180,10 @@ impl Owner {
             stats: stats.clone(),
         };
         let o = Self {
+            trial: live::Trial {
+                enabled: std::env::var("SHOAL_LIVE_PATCH").as_deref() == Ok("1"),
+                ..Default::default()
+            },
             timing,
             control: e.control,
             target: r.sequence,
@@ -491,7 +497,19 @@ impl Handles {
         // SAFETY: only the main loop accesses this allocation.
         modern::tick();
         let c = unsafe { &mut *self.control };
-        if let Some(r) = c.channel.receive::<Request>()? {
+        let request = if c.owner.as_ref().is_some_and(|o| o.trial.enabled) {
+            match c.channel.receive::<Value>()? {
+                Some(v) if v["live_command"].is_object() => {
+                    c.owner.as_mut().unwrap().command(v["live_command"].clone());
+                    None
+                }
+                Some(v) => Some(serde_json::from_value(v).map_err(|e| e.to_string())?),
+                None => None,
+            }
+        } else {
+            c.channel.receive::<Request>()?
+        };
+        if let Some(r) = request {
             if r.job.plan.inputs.len() != ni as usize || r.job.plan.outputs.len() != no as usize {
                 return Err("Port mismatch".into());
             }
@@ -506,7 +524,11 @@ impl Handles {
         if let Some(o) = &mut c.owner
             && c.channel.flush()?
         {
-            c.channel.send(&o.feedback()?)?;
+            let mut frame = o.feedback()?;
+            if o.trial.enabled {
+                o.report(&mut frame);
+            }
+            c.channel.send(&frame)?;
         }
         Ok(())
     }

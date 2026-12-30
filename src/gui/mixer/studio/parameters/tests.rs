@@ -722,3 +722,30 @@ fn preset_preview_aligns_columns_and_limits_long_banks() {
         assert!(patch.managed.unwrap().action.is_none());
     }
 }
+
+#[test]
+fn live_overlay_does_not_mutate_the_verified_document() {
+    let (mut s, r) = fixture(plugin(2));
+    let id = first(&s).id;
+    let saved = first(&s).clone();
+    let k = r.id.to_string();
+    s.data = json!({"patches":{&k:{"id":id,"program":5,"generation":2,"edit":3,"valid":true,"saved":false}},"live_controls":{&k:[0.25,0.125]}});
+    let mut panel = Panel::default();
+    panel.live.refresh(&s, r.id);
+    let key = first(&s).plugin.key(0);
+    assert_eq!(panel.live.raw(first(&s), &key), 0.25);
+    assert_eq!(first(&s), &saved);
+    let tmp = Temp::new();
+    let mut patch = tmp.patch();
+    panel
+        .live
+        .send(&mut patch, r.id, json!({"key":key,"value":0.75}));
+    let (_, body, _) = patch.managed.unwrap().action.unwrap();
+    let command = serde_json::from_str::<Value>(&body).unwrap()["live_patch"].take();
+    assert_eq!(command["edit"], 3);
+    assert_eq!(command["program"], 5);
+    assert_eq!(command["generation"], 2);
+    s.data = Value::Null;
+    panel.live.refresh(&s, r.id);
+    assert_eq!(panel.live.raw(first(&s), &key), 0.5);
+}

@@ -1,6 +1,7 @@
 //! Editor for the wet lanes in front of the built-in mixer.
 use super::*;
 mod card;
+mod live;
 mod modular;
 #[cfg(feature = "lv2")]
 mod native_editor;
@@ -17,6 +18,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Panel {
     pub mixer: bool,
+    live: live::Live,
     parameters: parameters::Parameters,
     #[cfg(feature = "lv2")]
     native: native_editor::Windows,
@@ -200,7 +202,7 @@ impl Panel {
     ) -> (Option<&'static str>, Option<f32>) {
         let id = t.id;
         let owner = id.to_string();
-        let raw = t.controls[key];
+        let raw = self.live.raw(t, key);
         let report = &self.shown["display"][&owner][key];
         let actual = self.shown["readings"][&owner][key]
             .as_f64()
@@ -295,6 +297,7 @@ impl Panel {
         let rack = r.id;
         let k = rack.to_string();
         let s = &state.data["studio"];
+        self.live.refresh(state, rack);
         let native = state
             .diagnostic()
             .then(|| {
@@ -701,6 +704,7 @@ impl Panel {
                 ready && state.data["studio"]["temporary"][rack.to_string()].is_null(),
             );
         }
+        self.live.status(ui, p, rack, ready);
         ui.collapsing(format!("{} identity & state", t.plugin.format), |ui| {
             let plugin = &t.plugin;
             ui.spacing_mut().item_spacing = vec2(6., 3.);

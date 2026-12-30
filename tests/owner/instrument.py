@@ -6,7 +6,7 @@ from pathlib import Path
 
 # --editor runs the same live test on an isolated display using Pillow and libXtst.
 display = None
-if sys.argv[1:] == ["--editor"]:
+if sys.argv[1:] in (["--editor"], ["--live-patch"]):
     os.execvp(
         "bwrap",
         [
@@ -44,6 +44,7 @@ if sys.argv[1:] == ["--editor"]:
             __file__,
             "--private-display",
             str(os.stat("/proc/self/ns/net").st_ino),
+            sys.argv[1],
         ],
     )
 if sys.argv[1:2] == ["--private-display"]:
@@ -53,6 +54,8 @@ if sys.argv[1:2] == ["--private-display"]:
 
     display = {k: os.environ[k] for k in ("DISPLAY", "XAUTHORITY")}
     assert int(display["DISPLAY"].removeprefix(":")) >= 99
+    if sys.argv[3:] == ["--live-patch"]:
+        display["SHOAL_LIVE_PATCH"] = "1"
     # Provide the window manager atoms JUCE expects on a bare X server.
     x = ctypes.CDLL("libX11.so.6")
     x.XOpenDisplay.restype = ctypes.c_void_p
@@ -169,7 +172,7 @@ with ExitStack() as stack:
     )
 
     # Use the same framed edit as the GUI. Large descriptors exceed a shell argument.
-    def publish(argument):
+    def publish(argument, *, stale=False):
         req = dict(
             version=1,
             session="studio",
@@ -187,7 +190,10 @@ with ExitStack() as stack:
             )
             sock.sendall(json.dumps(req).encode() + b"\n")
             reply = json.loads(sock.makefile("rb").readline())
-            assert reply["code"] == 0, str(reply)[:500]
+            if stale:
+                assert reply["code"] != 0 and "Live patch changed" in reply["message"], reply.get("message")
+            else:
+                assert reply["code"] == 0, str(reply)[:500]
 
     publish(dict(modular=dict(chain=chain, unity=False)))
     saved_doc = json.loads(f.session.read_bytes())
@@ -385,10 +391,42 @@ with ExitStack() as stack:
                     xt.XTestFakeMotionEvent(connection, 0, w // 2, h // 2, 0)
                     x.XSync(connection, 0)
 
+                previous = None
                 # Patch forward, category forward, patch back. The last
                 # program on the studio install has 157,483 bytes of state.
                 for arrow in (0.294, 0.194, 0.28):
                     click(arrow, 0.085)
+                    if "SHOAL_LIVE_PATCH" in display:
+                        # Only a revision crosses the editor socket. The manager
+                        # gets the bank directly from the supervised worker.
+                        for _ in range(100):
+                            packet = a.recv(2 * 1024 * 1024 + 4096)
+                            if packet.startswith(b"live:"):
+                                program = int(packet[5:])
+                                break
+                            assert packet in (b"ready", b"syncing")
+                        else:
+                            raise AssertionError("Missing live revision")
+
+                        def current(s):
+                            return s.get("patches", {}).get(f.rack, {})
+
+                        s = f.wait(lambda s: current(s).get("program") == program
+                                   and current(s)["valid"])
+                        row = current(s)
+                        command = dict(rack=f.rack, id=proc["id"], key="param-1336600346",
+                                       value=0.25, generation=row["generation"],
+                                       program=program, edit=row["edit"])
+                        if previous:
+                            publish(dict(live_patch=previous), stale=True)
+                        publish(dict(live_patch=command))
+                        previous = command
+                        s = f.wait(lambda s: current(s)["saved"]
+                                   and current(s)["edit"] == command["edit"] + 1, timeout=5)
+                        assert s["muted_workers"][0]["pid"] == f.pid
+                        proc = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
+                        assert proc["controls"][command["key"]] == 0.25
+                        continue
                     for _ in range(100):
                         packet = a.recv(2 * 1024 * 1024 + 4096)
                         if packet.startswith((b"#", b"!")):

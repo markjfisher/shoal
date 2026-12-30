@@ -44,6 +44,10 @@ pub(in crate::gui::mixer) struct Draft {
     key: String,
     revision: u64,
     service: Value,
+    program: Value,
+    generation: Value,
+    edit: Value,
+    sent_value: Option<f32>,
     original: f32,
     text: String,
     units: String,
@@ -132,7 +136,7 @@ impl Panel {
         rack: KeyId,
         current: bool,
     ) {
-        let syncing = self.syncing();
+        let syncing = self.syncing() || self.live.row["valid"] == false;
         // Escape may race the first preview acknowledgement. Dropping its
         // socket releases the lease even if the reply arrived a frame later.
         if self.release_preview && !p.status.pending {
@@ -145,11 +149,14 @@ impl Panel {
             return;
         };
         let tmp = &s.data["studio"]["temporary"][rack.to_string()];
+        let live = &self.live.row;
         if syncing
+            || d.program != live["program"]
+            || d.generation != live["generation"]
             || !current
             || !p.enabled
             || d.service != s.data["instance"]
-            || d.revision != s.doc.revision
+            || d.program.is_null() && d.revision != s.doc.revision
             || !d.submitted && ui.input(|i| i.key_pressed(Key::Escape))
             || p.status.failed
             || p.status.unknown
@@ -164,6 +171,28 @@ impl Panel {
                 a.hold = None
             }
             return;
+        }
+        if !d.program.is_null() && live["edit"] != d.edit {
+            // Only rebase our own acknowledged, still-held gesture.
+            let accepted = d.sent_value.is_some_and(|v| {
+                live["edit"].as_u64() == d.edit.as_u64().map(|n| n + 1)
+                    && s.doc
+                        .chains
+                        .iter()
+                        .flatten()
+                        .flat_map(|c| &c.processors)
+                        .find(|t| t.id == d.id)
+                        .is_some_and(|t| self.live.raw(t, &d.key) == v)
+            });
+            if !accepted || d.submitted {
+                if !accepted {
+                    ui.ctx().stop_dragging();
+                }
+                self.draft = None;
+                return;
+            }
+            d.original = d.sent_value.take().unwrap();
+            d.edit = live["edit"].clone();
         }
         // Keep the submitted target on screen across both the command and
         // the gap before the next session snapshot. Never send it twice.
@@ -200,6 +229,30 @@ impl Panel {
         }
         ui.ctx().request_repaint_after(Duration::from_millis(33));
         if p.status.pending || p.managed.as_ref().is_none_or(|a| a.action.is_some()) {
+            return;
+        }
+        if !d.program.is_null() {
+            if d.sent_value.is_some() {
+                if d.sent.elapsed() > Duration::from_secs(3) {
+                    self.message = "Live edit unconfirmed. Check the current value.".into();
+                    self.draft = None;
+                }
+                return;
+            }
+            if live["busy"] == true || !d.finish && d.sent.elapsed() < Duration::from_millis(65) {
+                return;
+            }
+            if d.value == d.original {
+                if d.finish {
+                    self.draft = None;
+                }
+                return;
+            }
+            self.live
+                .send(p, rack, json!({"key":d.key,"value":d.value}));
+            d.sent_value = Some(d.value);
+            d.submitted = d.finish;
+            d.sent = Instant::now();
             return;
         }
         if let Some(ticket) = &d.ticket {
@@ -263,7 +316,7 @@ impl Panel {
         let b = &d.ports[i];
         let id = t.id;
         let key = d.key(i);
-        let saved = t.controls[&key];
+        let saved = self.live.raw(t, &key);
         let (name, scale, unit) = units(t, i);
         let name = self.parameters.name(t, i, name);
         let choices = d
@@ -287,6 +340,7 @@ impl Panel {
         let mut enter = false;
         let mut blur = false;
         let busy = self.syncing()
+            || self.live.row["valid"] == false
             || self.draft.as_ref().is_some_and(|a| {
                 a.converting.is_some() || a.finish || (a.dragging && active.is_none())
             });
@@ -409,6 +463,10 @@ impl Panel {
             key,
             revision: state.doc.revision,
             service: state.data["instance"].clone(),
+            program: self.live.row["program"].clone(),
+            generation: self.live.row["generation"].clone(),
+            edit: self.live.row["edit"].clone(),
+            sent_value: active.and_then(|a| a.sent_value),
             original: saved,
             text,
             units: units.into(),

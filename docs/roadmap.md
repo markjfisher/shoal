@@ -4,7 +4,14 @@
 
 ## Current priority · Native patch synchronisation
 
-[Phase 1 evidence](design/native-patch-phase1.md) awaits review. The [approved direction](design/native-patch-sync.md) separates live editing, pending recovery and verified startup. Target usable controls within one second while retaining independent fresh-instance verification before committing a patch. The [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) remains separate.
+[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2 results](design/native-patch-phase2.md) await review. Supervised VST3 live editing is opt-in and pending changes are volatile. [Phase 3 recovery](design/native-patch-sync.md#phased-acceptance) remains deferred. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
+
+### Plugin compatibility follow-ups
+
+- **Pigments** — Trace fractional `param-1728` values after reselection against its declared single-step toggle. Isolate plugin, controller and yabridge behaviour. Retain strict validation without rounding.
+- **Surge XT** — Investigate patches exceeding the 384 KiB component stream limit, independently of aggregate session and IPC sizing. Establish safe bounds and restore behaviour before considering changes.
+
+See the [capture trials](design/native-patch-phase1.md#capture-reliability).
 
 ## Agreed order
 

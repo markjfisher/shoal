@@ -7,7 +7,7 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
-pub(super) struct Runner {
+pub(in crate::service::manager) struct Runner {
     child: Child,
     pub(super) verification_start: Option<Instant>,
     tx: SyncSender<Job>,
@@ -91,12 +91,17 @@ impl Runner {
     }
 
     pub fn verify(&self, c: &Chain, catalog: &Catalog) -> Result<()> {
-        if self.paths.iter().zip(&c.processors).all(|(p, i)| {
-            catalog
-                .entries
-                .iter()
-                .any(|(path, d)| p == path && *d == i.plugin)
-        }) {
+        if stamps(&self.paths)? != self.stamps {
+            return Err("Changed bundle · rescan".into());
+        }
+        if self.paths.len() == c.processors.len()
+            && self.paths.iter().zip(&c.processors).all(|(p, i)| {
+                catalog
+                    .entries
+                    .iter()
+                    .any(|(path, d)| p == path && *d == i.plugin)
+            })
+        {
             Ok(())
         } else {
             Err("Missing or changed library · rescan".into())
@@ -204,7 +209,7 @@ impl Runner {
             startup_timeout: Duration::from_secs(2),
         })
     }
-    pub fn poll(
+    pub(super) fn poll(
         &mut self,
         plan: &shoal::dsp::Rack,
         chain: &Chain,

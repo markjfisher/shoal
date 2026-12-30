@@ -18,6 +18,7 @@ struct Editor {
     child: Child,
     worker: Option<u32>,
     capturing: Option<Instant>,
+    live_program: Option<u64>,
     snapshot: Option<shoal::plugins::Snapshot>,
     saving: Option<(shoal::plugins::Snapshot, Instant)>,
     buffer: Vec<u8>,
@@ -211,7 +212,8 @@ impl Panel {
 
 impl Editor {
     fn syncing(&self) -> bool {
-        self.capturing.is_some()
+        self.live_program.is_some()
+            || self.capturing.is_some()
             || self.snapshot.is_some()
             || self.saving.is_some()
             || self.unsaved.is_some()
@@ -269,6 +271,7 @@ impl Editor {
             child,
             worker,
             capturing: None,
+            live_program: None,
             snapshot: None,
             saving: None,
             buffer: vec![
@@ -334,6 +337,24 @@ impl Editor {
                 if msg == b"ready" {
                     self.ready = true;
                     self.heartbeat = Instant::now();
+                    continue;
+                }
+                if t.plugin.format == "VST3"
+                    && self.worker.is_some()
+                    && let Some(n) = msg.strip_prefix(b"live:")
+                {
+                    self.live_program = Some(
+                        std::str::from_utf8(n)
+                            .ok()
+                            .and_then(|s| s.parse().ok())
+                            .ok_or("Invalid live revision")?,
+                    );
+                    self.capturing = None;
+                    self.waiting = None;
+                    self.queued.clear();
+                    self.snapshot = None;
+                    self.saving = None;
+                    self.unsaved = None;
                     continue;
                 }
                 if let Some(text) = msg.strip_prefix(b"!") {
@@ -433,6 +454,13 @@ impl Editor {
             } else if self.heartbeat.elapsed() > Duration::from_secs(5) {
                 return Err("Window stopped responding".into());
             }
+        }
+        let live = &s.data["patches"][rack.to_string()];
+        if live["id"] == self.id.to_string() || self.live_program.is_some() {
+            if live["program"].as_u64() >= self.live_program {
+                self.live_program = None;
+            }
+            return Ok(!self.exited);
         }
         // Keep draining the socket while a program save is pending. Do not
         // replay the previous program's controls into the open editor.

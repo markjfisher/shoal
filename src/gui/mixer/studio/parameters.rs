@@ -381,7 +381,7 @@ impl Panel {
                                     card::display(t.controls[&key], scale)
                                 ));
                             } else {
-                                ui.label(format!("Saved   {shown}"));
+                                ui.label(format!("Current   {shown}"));
                             }
                             if let Some(v) = mismatch {
                                 ui.label(format!("Confirmed   {} {unit}", card::display(v, scale)));

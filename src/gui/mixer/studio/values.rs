@@ -159,7 +159,7 @@ impl Panel {
             .as_ref()
             .filter(|a| a.matches(id, &key))
             .and_then(super::card::Draft::target);
-        let raw = target.unwrap_or(t.controls[&key]);
+        let raw = target.unwrap_or_else(|| self.live.raw(t, &key));
         let report = &self.shown["display"][id.to_string()][&key];
         if t.plugin.ports[i].toggle {
             return if raw == 0. { "Off".into() } else { "On".into() };

@@ -9,7 +9,7 @@ use shoal::{
 use std::process::{Command, Stdio};
 mod discovery;
 mod runner;
-use runner::Runner;
+pub(super) use runner::Runner;
 fn helper() -> Result<Command> {
     let mut cmd = shoal::plugins::helper_command().map_err(|e| e.to_string())?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
@@ -47,6 +47,10 @@ pub(super) struct Studio {
     broadcast: Instant,
 }
 impl Studio {
+    #[cfg(feature = "production")]
+    pub(super) fn catalog(&self) -> &Catalog {
+        &self.scan.catalog
+    }
     pub fn new(path: &Path) -> Result<Self> {
         let holds = path.with_extension("failed");
         let faults = if holds.exists() {
@@ -226,6 +230,21 @@ impl Manager {
     }
     pub(super) fn plugin_edit(&mut self, msg: &Message, reply: &Reply) -> Result<String> {
         self.verify_fixture()?;
+        #[cfg(feature = "production")]
+        if msg.op == "rack-plugin" {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Live {
+                live_patch: Value,
+            }
+            if let Ok(arg) = serde_json::from_str::<Live>(msg.argument.as_deref().unwrap_or("")) {
+                return self
+                    .muted
+                    .as_mut()
+                    .ok_or("Missing owner")?
+                    .live_edit(arg.live_patch);
+            }
+        }
         let edit: Edit = serde_json::from_str(msg.argument.as_deref().unwrap_or(""))
             .map_err(|e| e.to_string())?;
         if matches!(
@@ -347,6 +366,10 @@ impl Manager {
             | Edit::Cancel { rack }
             | Edit::Recover { rack } => rack,
         };
+        #[cfg(feature = "production")]
+        if self.muted.as_ref().is_some_and(|sup| sup.patch_active(id)) {
+            return Err("Live patch owns controls · stop the rack before structural edits".into());
+        }
         let mut draft = self.editor.base.clone();
         let plan = &mut draft
             .racks
@@ -701,6 +724,14 @@ impl Manager {
         }
         let finish = Instant::now();
         let result = (|| {
+            #[cfg(feature = "production")]
+            if self
+                .muted
+                .as_ref()
+                .is_some_and(|sup| sup.patch_active(rack))
+            {
+                return Err("Live program changed".into());
+            }
             if reply.client.strong_count() == 0
                 || self.expect() != expected
                 || !self.live()

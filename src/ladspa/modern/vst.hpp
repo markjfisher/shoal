@@ -266,7 +266,7 @@ struct VstHost : Host,
     for (size_t i = 0; i < params.size(); i++)
       if (!params[i].ro) {
         auto x = applied[i].exchange(NAN);
-        if (isfinite(x))
+        if (isfinite(x) && !trial.owned)
           update(i, x);
       }
   }
@@ -306,8 +306,10 @@ struct VstHost : Host,
     return kResultOk;
   }
   tresult setDirty(TBool changed) override {
-    if (changed)
+    if (changed) {
+      ++trial.epoch;
       dirty = true;
+    }
     return kResultOk;
   }
   tresult requestOpenEditor(FIDString) override { return kResultFalse; }
@@ -323,8 +325,10 @@ struct VstHost : Host,
     return kResultFalse;
   }
   tresult restartComponent(int32 f) override {
-    if (f & kParamValuesChanged)
+    if (f & kParamValuesChanged) {
+      ++trial.epoch;
       dirty = true;
+    }
     if (active && (f & kLatencyChanged))
       restart = true;
     if (active && (f & (kReloadComponent | kIoChanged)))
@@ -632,21 +636,43 @@ struct VstHost : Host,
     p.outputParameterChanges = &outgoing;
     extra.used = 0;
     in.count = outgoing.count = 0;
-    for (size_t i = 0; i < params.size(); i++)
-      if (!params[i].ro && previous[i] != pending[i]) {
+    // Once the native instrument owns the bank, a queued pre-patch
+    // schedule must never replay an old scalar into the new program.
+    if (!trial.owned) {
+      for (size_t i = 0; i < params.size(); i++)
+        if (!params[i].ro && previous[i] != pending[i]) {
+          int index;
+          auto *q = in.addParameterData(params[i].id, index);
+          if (!q)
+            return false;
+          q->addPoint(0, pending[i], index);
+          appliedInputs[i] = applied[i] = previous[i] = pending[i];
+        }
+    }
+    bool changing = trial.slot == LivePatch::Ready;
+    if (changing) {
+      const auto &edit = trial.change;
+      if (edit.program != trial.epoch || dirty) {
+        changing = false;
+        trial.slot = LivePatch::Rejected;
+      } else {
         int index;
-        auto *q = in.addParameterData(params[i].id, index);
+        auto *q = in.addParameterData(params[edit.index].id, index);
         if (!q)
           return false;
-        q->addPoint(0, pending[i], index);
-        appliedInputs[i] = applied[i] = previous[i] = pending[i];
+        q->addPoint(0, edit.value, index);
       }
+    }
     if (midi) {
       receive();
       p.inputEvents = &notes;
     }
     if (dsp->process(p) != kResultOk)
       return false;
+    if (changing) {
+      appliedInputs[trial.change.index] = trial.change.value;
+      trial.slot = LivePatch::Applied;
+    }
     for (int j = 0; j < outgoing.count; j++) {
       auto &q = outgoing.points[j];
       if (q.count && isfinite(q.value))

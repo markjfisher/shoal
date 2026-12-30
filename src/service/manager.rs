@@ -247,6 +247,8 @@ pub fn run(
             m.studio_poll(before);
             m.finish_capture(sent);
             #[cfg(feature = "production")]
+            m.poll_live_patch();
+            #[cfg(feature = "production")]
             m.advance_switch(sent);
         }
         #[cfg(feature = "service-qa")]
@@ -1324,6 +1326,10 @@ impl Manager {
                 .collect::<Vec<_>>()
         );
         v["document"] = json!(self.editor.base);
+        #[cfg(feature = "production")]
+        if let Some(sup) = &self.muted {
+            sup.canvas_patches(&mut v);
+        }
         v["projection"] = self
             .view
             .graph
