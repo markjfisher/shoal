@@ -9,6 +9,7 @@ use std::{
 
 pub(super) struct Runner {
     child: Child,
+    pub(super) verification_start: Option<Instant>,
     tx: SyncSender<Job>,
     rx: Receiver<Result<Value>>,
     waiting: Option<(Instant, u64)>,
@@ -116,7 +117,9 @@ impl Runner {
         } else {
             "prepare"
         };
+        let verification_start = editor_snapshot.then(Instant::now);
         let mut r = Self::spawn(0, job.paths.clone(), vec![], operation)?;
+        r.verification_start = verification_start;
         if job.processors.iter().any(|p| p.plugin.large_bank()) {
             r.startup_timeout = Duration::from_secs(12);
         }
@@ -185,6 +188,7 @@ impl Runner {
         });
         Ok(Self {
             child,
+            verification_start: None,
             restart: vec![],
             tx,
             rx,

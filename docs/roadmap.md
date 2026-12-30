@@ -4,7 +4,7 @@
 
 ## Current priority · Native patch synchronisation
 
-[Measurements and proposal](design/native-patch-sync.md) for review after Phase 1 acceptance. Target usable controls within one second while retaining independent fresh-instance verification before committing a patch. The [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) remains separate.
+[Phase 1 evidence](design/native-patch-phase1.md) awaits review. The [approved direction](design/native-patch-sync.md) separates live editing, pending recovery and verified startup. Target usable controls within one second while retaining independent fresh-instance verification before committing a patch. The [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) remains separate.
 
 ## Agreed order
 
@@ -28,7 +28,7 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 
 Investigate capacity **before redesigning persistence**. The [measured Pigments instance](design/parameters.md#measurements) occupies 1,142,281 bytes. Two exceed the current 2 MiB aggregate modern-plugin limit. Multiple saved presets on one instance may also exhaust it. [Everyday controls](delivered/012-parameters.md) change presentation only.
 
-- Size realistic multi-instrument sessions with repeated and distinct builds, Pigments and Surge XT, effects, patches and growing preset banks. Measure session accounting, backups, exports, discovery, service snapshots, editor and worker IPC separately. Identify which limit fails first and what the user sees.
+- Size realistic multi-instrument sessions with repeated and distinct builds, Pigments and Surge XT, effects, patches and growing preset banks. Measure session accounting, backups, exports, discovery, service snapshots, editor and worker IPC separately. Identify which limit fails first and what the user sees. Include the [Surge XT component stream rejection](design/native-patch-phase1.md#capture-reliability) at the separate 384 KiB per-stream limit.
 - Quantify descriptor deduplication with exact build identity, binary state encoding versus hex, and byte equality of component and controller streams across patches and versions. Include unequal and absent streams. Preserve independent restore semantics and integrity checks.
 - Recommend bounded budgets, compatible migration and recovery checks for review. Keep this investigation separate from changing the format or raising limits.
 

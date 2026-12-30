@@ -190,7 +190,46 @@ with ExitStack() as stack:
             assert reply["code"] == 0, str(reply)[:500]
 
     publish(dict(modular=dict(chain=chain, unity=False)))
-    assert json.loads(f.session.read_bytes())["chains"][0]["processors"][0]["state"]
+    saved_doc = json.loads(f.session.read_bytes())
+    saved_chain = saved_doc["chains"][0]
+    assert saved_chain["processors"][0]["state"]
+    # Use separate disposable helpers. No private snapshot data in assertions.
+    job = dict(
+        plan=saved_doc["racks"][0]["plan"],
+        network=saved_chain["network"],
+        processors=saved_chain["processors"],
+        paths=[str(bundle)],
+        rate=48000,
+        generation=1,
+    )
+
+    def verify(candidate, full=False):
+        env = dict(f.env, SHOAL_PATCH_TIMINGS="1")
+        env.pop("SHOAL_FULL_VST3_PROBE", None)
+        if full:
+            env["SHOAL_FULL_VST3_PROBE"] = "1"
+        result = subprocess.run(
+            ["target/studio-kit/shoal-ladspa", "verify-editor"],
+            input=json.dumps(candidate).encode() + b"\n",
+            env=env,
+            capture_output=True,
+            timeout=6,
+        )
+        return json.loads(result.stdout), result.stderr
+
+    for full in (False, True):
+        reply, trace = verify(job, full)
+        assert reply == {"states": {}}
+        assert f"probe_view={int(full)} ".encode() in trace
+        assert b"shoal patch render " in trace
+    for field in ("sha256", "maker"):
+        changed = deepcopy(job)
+        changed["processors"][0]["plugin"][field] = "0" * 64
+        reply, trace = verify(changed)
+        assert "error" in reply and b"shoal patch render " not in trace
+    print(
+        "PASS fresh Surge verification, full probe fallback and changed build/signature rejection"
+    )
     path = f.root / "note.mid"
     path.write_bytes(
         bytes.fromhex(
@@ -351,11 +390,16 @@ with ExitStack() as stack:
                 for arrow in (0.294, 0.194, 0.28):
                     click(arrow, 0.085)
                     for _ in range(100):
-                        packet = a.recv(1024 * 1024 + 4096)
+                        packet = a.recv(2 * 1024 * 1024 + 4096)
+                        if packet.startswith((b"#", b"!")):
+                            raise AssertionError("Native editor rejected patch capture")
                         if packet.startswith(b"@"):
                             snapshot = json.loads(packet[1:])
                             break
-                        assert packet in (b"ready", b"syncing"), packet[:100]
+                        assert packet in (
+                            b"ready",
+                            b"syncing",
+                        ), "Unexpected editor event"
                     else:
                         raise AssertionError("No patch snapshot")
                     for prop in snapshot["state"].values():

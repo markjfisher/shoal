@@ -461,7 +461,7 @@ static string encode(Json j) {
 static thread_local string result, error;
 extern "C" const char *fx_error() { return error.c_str(); }
 extern "C" const char *fx_result() { return result.c_str(); }
-extern "C" Host *fx_open(const char *path, bool clap, int index, int frames) {
+extern "C" Host *fx_open(const char *path, bool clap, int index, int frames, bool probeView) {
   try {
     auto &m = modules[path];
     auto mod = m.lock();
@@ -491,7 +491,7 @@ extern "C" Host *fx_open(const char *path, bool clap, int index, int frames) {
             "Not a VST3 audio effect");
       auto x = make_unique<VstHost>();
       x->module = mod;
-      x->init(info);
+      x->init(info, probeView);
       h = move(x);
     }
     h->setup(frames);

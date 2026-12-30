@@ -433,7 +433,7 @@ struct VstHost : Host,
       c->release();
     }
   }
-  void init(PClassInfo &info) {
+  void init(PClassInfo &info, bool probeView) {
     PFactoryInfo f{};
     module->vst->getFactoryInfo(&f);
     maker = f.vendor;
@@ -472,11 +472,20 @@ struct VstHost : Host,
       s.pos = 0;
       ctl->setComponentState(&s);
     }
-    if (auto v = ctl->createView(ViewType::kEditor)) {
-      editor = v->isPlatformTypeSupported(kPlatformTypeX11EmbedWindowID) ==
-               kResultOk;
-      v->release();
+    const auto timing = getenv("SHOAL_PATCH_TIMINGS");
+    const bool trace = timing && !strcmp(timing, "1");
+    const auto start = trace ? steady_clock::now() : steady_clock::time_point{};
+    if (probeView) {
+      if (auto v = ctl->createView(ViewType::kEditor)) {
+        editor = v->isPlatformTypeSupported(kPlatformTypeX11EmbedWindowID) ==
+                 kResultOk;
+        v->release();
+      }
     }
+    if (trace)
+      fprintf(stderr, "shoal patch vst3 split=%d probe_view=%d elapsed_us=%lld\n",
+              int(separate), int(probeView),
+              (long long)duration_cast<microseconds>(steady_clock::now() - start).count());
     vector<SpeakerArrangement> arr[2];
     midi = c->getBusCount(kEvent, kInput) > 0;
     if (midi)
@@ -556,12 +565,12 @@ struct VstHost : Host,
     Stream s, t;
     if (stateful) {
       auto result = c->getState(&s);
-      check(!s.overflow, "VST3 state exceeds 384 KiB per stream");
+      check(!s.overflow, "VST3 component state exceeds 384 KiB");
       check(result == kResultOk, "VST3 state failed");
       s.save(o, "component");
     }
     auto r = ctl->getState(&t);
-    check(!s.overflow && !t.overflow, "Oversized VST3 state");
+    check(!t.overflow, "VST3 controller state exceeds 384 KiB");
     if (r == kResultOk && t.data.size())
       t.save(o, "controller");
   }

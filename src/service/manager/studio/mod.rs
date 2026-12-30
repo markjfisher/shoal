@@ -4,7 +4,7 @@ use super::muted::PathEdit;
 use super::*;
 use shoal::{
     dsp::Id,
-    plugins::{Catalog, Chain, Descriptor, Edit, RATE, fingerprint},
+    plugins::{Catalog, Chain, Descriptor, Edit, RATE, fingerprint, patch_timing},
 };
 use std::process::{Command, Stdio};
 mod discovery;
@@ -678,6 +678,7 @@ impl Manager {
         let Some(state) = s.capture.as_mut().and_then(|c| c.runner.capture()) else {
             return;
         };
+        let verification_start = s.capture.as_ref().and_then(|c| c.runner.verification_start);
         let Capture {
             mut draft,
             rack,
@@ -688,6 +689,17 @@ impl Manager {
             expected,
             ..
         } = s.capture.take().unwrap();
+        if let Some(at) = verification_start {
+            patch_timing(
+                if state.is_ok() {
+                    "verified"
+                } else {
+                    "verification-failed"
+                },
+                at,
+            );
+        }
+        let finish = Instant::now();
         let result = (|| {
             if reply.client.strong_count() == 0
                 || self.expect() != expected
@@ -714,6 +726,16 @@ impl Manager {
             self.validate_paths(&draft, rack, PathEdit::SavedProcessor)?;
             self.save_chain(draft, rack, structural)
         })();
+        if verification_start.is_some() {
+            patch_timing(
+                if result.is_ok() {
+                    "published"
+                } else {
+                    "unconfirmed"
+                },
+                finish,
+            );
+        }
         self.sequence = published + 1;
         self.refresh();
         let v = match result {

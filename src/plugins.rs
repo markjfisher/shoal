@@ -21,6 +21,16 @@ pub fn helper_command() -> std::io::Result<std::process::Command> {
     Ok(cmd)
 }
 
+/// Opt-in control-thread diagnostics. Never pass plugin strings, values or payloads.
+pub fn patch_timing(stage: &'static str, start: std::time::Instant) {
+    if std::env::var_os("SHOAL_PATCH_TIMINGS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        eprintln!(
+            "shoal patch {stage} elapsed_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+}
+
 /// Allow one full session's modern plugin budget plus protocol framing.
 pub const EFFECT_BYTES: usize = 2 * 1024 * 1024;
 pub const EDITOR_BYTES: usize = EFFECT_BYTES + 4096;
@@ -200,18 +210,39 @@ impl Descriptor {
             })
     }
     pub fn check_snapshot(&self, c: &Controls, s: &State) -> Result<()> {
-        if c.len() != (0..self.ports.len()).filter(|&i| self.editable(i)).count()
-            || self.ports.iter().enumerate().any(|(i, _)| {
-                self.editable(i) && !c.get(&self.key(i)).is_some_and(|v| self.valid(i, *v))
-            })
-            || !s.is_empty() && !self.metadata.as_ref().is_some_and(|l| l.stateful)
-        {
+        let expected = (0..self.ports.len()).filter(|&i| self.editable(i)).count();
+        if c.len() != expected {
             return Err(format!(
-                "Invalid processor snapshot · {} controls / {} properties · {}",
-                c.len(),
-                s.len(),
-                self.name
+                "Invalid processor snapshot · expected {expected} controls, received {}",
+                c.len()
             ));
+        }
+        for (i, port) in self.ports.iter().enumerate() {
+            if !self.editable(i) {
+                continue;
+            }
+            let key = self.key(i);
+            let Some(&x) = c.get(&key) else {
+                return Err(format!("Missing parameter · {key}"));
+            };
+            if !self.valid(i, x) {
+                let reason = if !x.is_finite() {
+                    "non-finite value"
+                } else if port.min.is_some_and(|min| x < min) || port.max.is_some_and(|max| x > max)
+                {
+                    "outside declared range"
+                } else if port.toggle {
+                    "expected Off or On"
+                } else if port.integer {
+                    "expected whole number"
+                } else {
+                    "unsupported choice or step"
+                };
+                return Err(format!("Invalid parameter {key} · {reason}"));
+            }
+        }
+        if !s.is_empty() && !self.metadata.as_ref().is_some_and(|l| l.stateful) {
+            return Err("Plugin does not advertise state support".into());
         }
         if self.modern() {
             for (key, prop) in s {

@@ -1,6 +1,6 @@
 //! One floating editor owned by the open rack. Edits use revision-checked studio transactions.
 use super::*;
-use shoal::plugins::{Descriptor, RN};
+use shoal::plugins::{Descriptor, RN, patch_timing};
 use std::{
     collections::BTreeMap,
     io::ErrorKind,
@@ -17,7 +17,7 @@ pub(super) struct Windows {
 struct Editor {
     child: Child,
     worker: Option<u32>,
-    capturing: bool,
+    capturing: Option<Instant>,
     snapshot: Option<shoal::plugins::Snapshot>,
     saving: Option<(shoal::plugins::Snapshot, Instant)>,
     buffer: Vec<u8>,
@@ -161,7 +161,7 @@ impl Panel {
             }
             match result {
                 Ok(true) => {
-                    if e.capturing
+                    if e.capturing.is_some()
                         || e.snapshot.is_some()
                         || e.saving.is_some()
                         || e.waiting.is_some()
@@ -192,7 +192,10 @@ impl Panel {
 
 impl Editor {
     fn syncing(&self) -> bool {
-        self.capturing || self.snapshot.is_some() || self.saving.is_some() || self.unsaved.is_some()
+        self.capturing.is_some()
+            || self.snapshot.is_some()
+            || self.saving.is_some()
+            || self.unsaved.is_some()
     }
 
     fn open(s: &State, t: &Instance, scale: f32) -> Result<Self, String> {
@@ -246,7 +249,7 @@ impl Editor {
         Self {
             child,
             worker,
-            capturing: false,
+            capturing: None,
             snapshot: None,
             saving: None,
             buffer: vec![
@@ -325,9 +328,19 @@ impl Editor {
                     self.waiting = None;
                     self.queued.clear();
                     self.snapshot = None;
-                    self.capturing = msg == b"syncing";
-                    if self.capturing {
+                    if msg == b"syncing" {
+                        self.capturing = Some(Instant::now());
                         continue;
+                    }
+                    if let Some(at) = self.capturing.take() {
+                        patch_timing(
+                            if msg.starts_with(b"#") {
+                                "capture-failed"
+                            } else {
+                                "capture-received"
+                            },
+                            at,
+                        );
                     }
                 }
                 if t.plugin.modern()
@@ -338,15 +351,18 @@ impl Editor {
                 }
                 if t.plugin.modern() && (msg == b"closed" || msg.starts_with(b"@")) {
                     if let Some(bytes) = msg.strip_prefix(b"@") {
+                        let received = Instant::now();
                         let mut snapshot: shoal::plugins::Snapshot =
                             serde_json::from_slice(bytes).map_err(|_| "Invalid plugin state")?;
                         shoal::plugins::seal_streams(&mut snapshot.state);
                         if let Err(reason) =
                             t.plugin.check_snapshot(&snapshot.controls, &snapshot.state)
                         {
+                            patch_timing("validation-rejected", received);
                             self.unsaved = Some(format!("Patch not saved · {reason}"));
                             continue;
                         }
+                        patch_timing("validated", received);
                         self.unsaved = None;
                         if p.status.pending
                             || self.saving.is_some()
@@ -363,7 +379,7 @@ impl Editor {
                 }
                 // A scalar from an unsaved program must not overwrite the
                 // previous saved program. Resume on the next full snapshot.
-                if self.capturing || self.unsaved.is_some() {
+                if self.capturing.is_some() || self.unsaved.is_some() {
                     continue;
                 }
                 let (i, x) = control(&self.plugin, msg)?;
@@ -403,6 +419,7 @@ impl Editor {
         // replay the previous program's controls into the open editor.
         if let Some((saved, at)) = &self.saving {
             if saved.state == t.state && saved.controls == t.controls {
+                patch_timing("confirmation-observed", *at);
                 for (i, value) in &mut self.seen {
                     *value = t.controls[&t.plugin.key(*i)];
                 }
@@ -418,7 +435,7 @@ impl Editor {
                 return Ok(true);
             }
         }
-        if self.capturing {
+        if self.capturing.is_some() {
             if self.exited {
                 return Err("Editor closed before patch capture completed".into());
             }
@@ -504,6 +521,7 @@ impl Editor {
                 if state == t.state && controls == t.controls {
                     return Ok(!self.exited);
                 }
+                patch_timing("debounce-and-wait", self.last_change);
                 self.saving = Some((
                     shoal::plugins::Snapshot {
                         state: state.clone(),
@@ -621,6 +639,27 @@ mod tests {
         remote.send(b"syncing").unwrap();
         e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
         assert!(e.syncing() && e.queued.is_empty() && e.waiting.is_none());
+        // A failed native stream must end capture, block stale scalar edits
+        // and leave the editor ready for a subsequent valid program.
+        remote
+            .send("#Patch not saved · stream overflow".as_bytes())
+            .unwrap();
+        remote.send(b"[0,0.4]").unwrap();
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(e.capturing.is_none() && e.syncing() && e.queued.is_empty());
+        assert!(e.unsaved.as_ref().unwrap().contains("overflow"));
+        remote.send(b"syncing").unwrap();
+        remote
+            .send(br#"@{"state":{},"controls":{"gain":1.25}}"#)
+            .unwrap();
+        e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
+        assert!(e.snapshot.is_none());
+        assert!(
+            e.unsaved
+                .as_ref()
+                .unwrap()
+                .contains("outside declared range")
+        );
         for value in [0.6, 0.8] {
             remote
                 .send(format!("@{}", json!({"state":{},"controls":{"gain":value}})).as_bytes())

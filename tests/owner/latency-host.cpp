@@ -5,7 +5,7 @@
 int main(int argc, char **argv) {
   assert(argc == 3);
   for (bool clap : {false, true}) {
-    auto h = fx_open(argv[1 + clap], clap, 0, 2048);
+    auto h = fx_open(argv[1 + clap], clap, 0, 2048, true);
     assert(h && fx_start(h, "latency-test", "{}", 48000, 2048, true));
     assert(fx_run(h, 256));
     const auto expected = fx_get(h, -1);

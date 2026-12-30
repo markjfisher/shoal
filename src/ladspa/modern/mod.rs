@@ -7,7 +7,13 @@ use std::{
 };
 type Handle = *mut c_void;
 unsafe extern "C" {
-    fn fx_open(path: *const c_char, clap: bool, index: i32, frames: i32) -> Handle;
+    fn fx_open(
+        path: *const c_char,
+        clap: bool,
+        index: i32,
+        frames: i32,
+        probe_view: bool,
+    ) -> Handle;
     fn fx_drop(h: Handle);
     fn fx_error() -> *const c_char;
     fn fx_result() -> *const c_char;
@@ -85,6 +91,7 @@ impl Drop for HandleOwner {
 fn walk(
     p: &Path,
     hash: &str,
+    probe_view: bool,
     mut visit: impl FnMut(Descriptor, HandleOwner) -> bool,
 ) -> Result<()> {
     if !path(p) || !p.is_absolute() || p.canonicalize().as_deref().ok() != Some(p) {
@@ -109,7 +116,7 @@ fn walk(
     for i in 0..128 {
         // SAFETY: result strings remain valid until the next helper call on this thread.
         unsafe {
-            let h = fx_open(path.as_ptr(), clap, i, MAX_FRAMES as _);
+            let h = fx_open(path.as_ptr(), clap, i, MAX_FRAMES as _, probe_view);
             if h.is_null() {
                 let e = error();
                 if e.is_empty() {
@@ -141,7 +148,7 @@ fn walk(
 }
 pub fn probe(p: &Path, hash: &str) -> Result<Vec<Descriptor>> {
     let mut v = vec![];
-    walk(p, hash, |d, _| {
+    walk(p, hash, true, |d, _| {
         v.push(d);
         v.len() >= 64
     })?;
@@ -153,6 +160,27 @@ pub struct Unit {
     outs: Vec<usize>,
     control_slots: Vec<i32>,
 }
+// The verifier never opens an editor. Only a positive discovery result for
+// this exact descriptor allows skipping the capability query. An unknown
+// or absent editor, other formats and all interactive loads use the full probe.
+fn needs_view(probe: Probe, d: &Descriptor) -> bool {
+    probe != Probe::VerifyEditor
+        || d.format != "VST3"
+        || d.metadata.as_ref().and_then(|m| m.editor) != Some(true)
+}
+
+fn matches_signature(expected: &Descriptor, mut actual: Descriptor, probe: Probe) -> bool {
+    // Never advertise a capability based on an offline load. For this local
+    // comparison only, retain the discovery bit. All other fields, including
+    // the freshly computed hash, class, buses and parameter bank must match.
+    if !needs_view(probe, expected)
+        && let Some(meta) = &mut actual.metadata
+    {
+        meta.editor = expected.metadata.as_ref().and_then(|m| m.editor);
+    }
+    &actual == expected
+}
+
 impl Unit {
     pub(super) fn offline_tick(&self) -> Result<()> {
         // SAFETY: called synchronously between offline blocks with no editor thread.
@@ -172,11 +200,12 @@ impl Unit {
         }
     }
 
-    fn load(path: &Path, p: &Instance, active: bool) -> Result<Self> {
+    fn load(path: &Path, p: &Instance, active: bool, probe: Probe) -> Result<Self> {
         p.validate_controls()?;
         let mut handle = None;
-        walk(path, &p.plugin.sha256, |d, h| {
-            if d == p.plugin {
+        let probe_view = needs_view(probe, &p.plugin);
+        walk(path, &p.plugin.sha256, probe_view, |d, h| {
+            if matches_signature(&p.plugin, d, probe) {
                 handle = Some(h);
                 true
             } else {
@@ -214,8 +243,8 @@ impl Unit {
         }
         Ok(u)
     }
-    pub fn new(path: &Path, p: &Instance, r: &dsp::Rack) -> Result<Self> {
-        let mut u = Self::load(path, p, true)?;
+    pub fn new(path: &Path, p: &Instance, r: &dsp::Rack, probe: Probe) -> Result<Self> {
+        let mut u = Self::load(path, p, true, probe)?;
         let index = |id| {
             r.inputs
                 .iter()
@@ -319,7 +348,7 @@ pub fn parse_value(path: &Path) -> Result<()> {
     let n = sock.recv(&mut buf).map_err(|e| e.to_string())?;
     let (p, index, text): (Instance, usize, String) =
         serde_json::from_slice(&buf[..n]).map_err(|e| e.to_string())?;
-    let unit = Unit::load(path, &p, false)?;
+    let unit = Unit::load(path, &p, false, Probe::Full)?;
     let reply = unit.parse(&p, index, &text).map(f32::to_le_bytes);
     sock.send(reply.as_ref().map_or(&[][..], |bytes| &bytes[..]))
         .map_err(|e| e.to_string())?;
@@ -361,7 +390,7 @@ pub fn editor(path: &Path, hash: &str, label: &str, scale: &str) -> Result<()> {
             return Err("Plugin identity changed".into());
         }
         let u = if pid.is_none() {
-            Some(Unit::load(path, &p, false)?)
+            Some(Unit::load(path, &p, false, Probe::Full)?)
         } else {
             None
         };
@@ -386,4 +415,71 @@ pub fn editor(path: &Path, hash: &str, label: &str, scale: &str) -> Result<()> {
         let _ = sock.send(format!("!{e}").as_bytes());
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn descriptor() -> Descriptor {
+        serde_json::from_value(json!({
+            "format":"VST3","name":"Test","label":"class","maker":"Shoal",
+            "uid":0,"sha256":"a".repeat(64),
+            "ports":[{"name":"Toggle","audio":false,"input":true,
+            "integer":true,"toggle":true,"logarithmic":false,"min":0.0,"max":1.0,"default":0.0}],
+            "lv2":{"factory":{},"stateful":true,"editor":true,
+            "pins":[{"key":"param-1","kind":"control","unit":""}]}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn headless_verification_only_reuses_positive_vst3_view_evidence() {
+        let d = descriptor();
+        let verify = Probe::VerifyEditor;
+        assert!(!needs_view(verify, &d));
+        assert!(needs_view(Probe::Full, &d));
+        let mut actual = d.clone();
+        actual.metadata.as_mut().unwrap().editor = Some(false);
+        assert!(needs_view(verify, &actual));
+        assert!(!matches_signature(&d, actual.clone(), Probe::Full));
+        assert!(matches_signature(&d, actual.clone(), verify));
+        actual.metadata.as_mut().unwrap().editor = None;
+        assert!(needs_view(verify, &actual));
+        let mut clap = d.clone();
+        clap.format = "CLAP".into();
+        assert!(needs_view(verify, &clap));
+        for change in [
+            (|p: &mut Descriptor| p.sha256 = "b".repeat(64)) as fn(&mut Descriptor),
+            |p| p.label.push('2'),
+            |p| p.metadata.as_mut().unwrap().midi = true,
+            |p| p.metadata.as_mut().unwrap().stateful = false,
+            |p| p.metadata.as_mut().unwrap().pins[0].key.push('2'),
+            |p| p.ports[0].max = Some(2.0),
+            |p| p.ports[0].audio = true,
+        ] {
+            let mut changed = actual.clone();
+            change(&mut changed);
+            assert!(!matches_signature(&d, changed, verify));
+        }
+    }
+
+    #[test]
+    fn snapshot_rejects_fractions_and_missing_keys_without_disclosing_values() {
+        let d = descriptor();
+        let check =
+            |key: &str, value| d.check_snapshot(&[(key.to_owned(), value)].into(), &State::new());
+        assert_eq!(
+            check("param-1", 0.375).unwrap_err(),
+            "Invalid parameter param-1 · expected Off or On"
+        );
+        assert_eq!(
+            check("other", 0.0).unwrap_err(),
+            "Missing parameter · param-1"
+        );
+        assert!(check("param-1", f32::NAN).is_err());
+        for value in [0.0, 1.0] {
+            check("param-1", value).unwrap();
+        }
+    }
 }

@@ -10,6 +10,12 @@ mod modern;
 mod native;
 const INVALID_AUDIO: &str = "Non-finite audio output";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    Full,
+    VerifyEditor,
+}
+
 enum Unit {
     Ladspa(abi::Unit),
     #[cfg(feature = "lv2")]
@@ -37,6 +43,10 @@ impl Unit {
     }
 
     fn new(path: &Path, p: &Instance, plan: &dsp::Rack) -> Result<Self> {
+        Self::load(path, p, plan, Probe::Full)
+    }
+
+    fn load(path: &Path, p: &Instance, plan: &dsp::Rack, _probe: Probe) -> Result<Self> {
         // A graph instance is connected to private ordinal scratch planes.
         // The descriptor order is fixed by its verified signature.
         let mut local;
@@ -59,7 +69,7 @@ impl Unit {
         };
         #[cfg(feature = "lv2")]
         if p.plugin.modern() {
-            return modern::Unit::new(path, p, plan).map(Self::Modern);
+            return modern::Unit::new(path, p, plan, _probe).map(Self::Modern);
         }
         if p.plugin.metadata.is_some() {
             #[cfg(feature = "lv2")]
@@ -134,6 +144,9 @@ fn dsp_result<T>(result: std::result::Result<T, dsp::Error>) -> Result<T> {
 }
 impl Engine {
     fn new(q: &Job) -> Result<Self> {
+        Self::load(q, Probe::Full)
+    }
+    fn load(q: &Job, probe: Probe) -> Result<Self> {
         if q.rate != RATE {
             return Err("Offline plugin studio requires 48 kHz".into());
         }
@@ -155,7 +168,7 @@ impl Engine {
             .processors
             .iter()
             .zip(&q.paths)
-            .map(|(p, path)| Unit::new(path, p, &q.plan))
+            .map(|(p, path)| Unit::load(path, p, &q.plan, probe))
             .collect::<Result<_>>()?;
         let latency = units.iter().map(Unit::initial_latency).collect::<Vec<_>>();
         let timing = Plan::build(&q.plan, q.network.as_ref(), &q.processors, &latency)?;
@@ -560,6 +573,22 @@ fn run() -> Result<()> {
                     return Err("Oversized request".into());
                 }
                 let job: Job = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
+                if op == "verify-editor" {
+                    // Restore the original editor bytes once in a fresh process.
+                    // Only prepare needs to capture and test a second representation.
+                    let probe = if std::env::var_os("SHOAL_FULL_VST3_PROBE").is_some() {
+                        Probe::Full
+                    } else {
+                        Probe::VerifyEditor
+                    };
+                    let start = Instant::now();
+                    let mut verifier = Engine::load(&job, probe)?;
+                    patch_timing("restore-and-prepare", start);
+                    let start = Instant::now();
+                    verifier.window(job)?;
+                    patch_timing("render", start);
+                    return send(&json!({"states":{}}));
+                }
                 if state.is_none() {
                     state = Some(Engine::new(&job)?);
                 }
@@ -576,12 +605,6 @@ fn run() -> Result<()> {
                     samples: None,
                 });
                 let frame = engine.window(job)?;
-                // Editor bytes are already the final snapshot. Restore and
-                // render those exact bytes once. Only prepare needs to
-                // capture new bytes and verify that second representation.
-                if op == "verify-editor" {
-                    return send(&json!({"states":{}}));
-                }
                 #[cfg(feature = "lv2")]
                 if let Some(mut verify) = restore {
                     let mut states = std::collections::BTreeMap::new();

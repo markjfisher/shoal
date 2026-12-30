@@ -1,10 +1,12 @@
 # Native patch synchronisation and fresh-instance verification
 
-29 December 2026 · Investigation and proposal for review · [Roadmap](../roadmap.md) · [Phase 1](../delivered/012-parameters.md)
+30 December 2026 · Direction approved · [Phase 1 review](native-patch-phase1.md) · [Roadmap](../roadmap.md) · [Everyday controls](../delivered/012-parameters.md)
 
 **Recommendation.** Let a running instrument confirm its current patch and accept edits independently of the check that proves Shoal can reload that patch. Give the service responsibility for retaining the latest candidate and verifying it in a disposable process. Only a verified commit changes what starts automatically. Keep the current whole-rack test initially.
 
 ## Why editing waits
+
+The following trace describes the baseline before Phase 1. The [verifier review](native-patch-phase1.md#verification-boundary) records the current view-probing policy.
 
 The [charter](../../PROJECT.md#3-product-requirements) requires responsive processing, GUI-independent service operation, applied feedback and recovery (R03–08, R11–14). The [original hosting design](vst3-clap.md#audio-and-persistence) explicitly requires a fresh restore before commit. [Delivery 006](../delivered/006-vst3-clap.md#persistence-and-limits) attaches supported editors to the running instance. By the time Shoal sees a native program change, the instrument has already changed sound.
 
@@ -13,7 +15,7 @@ The [charter](../../PROJECT.md#3-product-requirements) requires responsive proce
 3. The [VST3 host](../../src/ladspa/modern/vst.hpp) creates and releases an editor view to check X11 support even in the headless verifier. It restores component state, synchronises the controller and restores separate controller state where present. The host reads controls back and reconciles differences. A successful render demonstrates bounded restore and processing under test conditions. It cannot prove identical sound, correct vendor resources or equality of every opaque internal value.
 4. Completion rechecks client, expected state, fixture, service health and paths. [Publication](../../src/service/manager/parameters.rs) checks the draft and [session store](../../src/session/store.rs) checks the disk base, validates, writes, syncs, backs up and atomically replaces the session. The reply precedes GUI observation and may precede worker acknowledgement. The live worker can recognise its own streams in a four-entry, ten-second history. That history cannot establish freshness across arbitrary delays, repeated identical patches or multiple edits.
 
-## Measurements
+## Measurements before Phase 1
 
 The [owner baseline](../delivered/012-parameters.md#acceptance-corrections) was **5.11 s** (600 ms capture, 120 ms debounce, 4,390 ms verification and save). The following are fresh measurements of the same architecture. Differences from that run are variability. No optimisation was applied.
 
@@ -106,10 +108,16 @@ Closing the editor requests a final capture and service handoff. Acknowledge own
 | Reuse a warm helper or plugin | A reused instance can hide missing state. A loaded module can carry globals across attempts and changes crash containment. Keep fresh processes and instances. Reuse immutable catalogue inputs and existing bridge infrastructure where safe. Prestarting an empty helper saves only milliseconds. |
 | Save immediately as the startup session | Exposes unattended restart to untested state. A separate recovery checkpoint retains the latest work without displacing the last verified startup. It costs extra writes, lifecycle handling and bounded storage. |
 
-## Phased acceptance for review
+## Phased acceptance
 
 1. **Evidence and verifier cost.** Add opt-in monotonic stage timings and rejection diagnostics without logging patch contents. Reproduce the unsuccessful clicks above. Compare offline view probing separately with both instruments and a split-controller effect. Preserve changed-build rejection, descriptor checks, controller restoration, finite render, deadlines and helper crash isolation. Report savings independently of live responsiveness.
 2. **Live confirmation and background verification.** Trial supervised live VST3 changes behind an explicit capability gate. Before recovery checkpoints exist, label pending work volatile. For at least 20 changes per instrument report first and warm p50, p95 and failures. Target **under one second p95** from final selection to enabled controls that can change the running instrument. Verify a volume change with worker feedback and audio, record repaint, checkpoint and verified-save timestamps separately. Exercise fast browsing, repeated identical patches, a stale slider release, edits during verification, concurrent unrelated saves and a changed neighbour. Require bounded queue growth, eventual verification of the latest stable edit, no stale replay, unchanged worker and routes, and no new late blocks attributable to verification.
 3. **Durable recovery before general use.** Test editor and GUI closure, orderly restart and forced termination before and after each sync, rename and cleanup. Inject full disk, stale base, oversize state, corrupt streams, timeout and verifier crash. Confirm accurate status on reconnect, automatic startup from verified content, explicit recovery of the newest durable candidate and preservation of the previous save. Cover CLAP before enabling its live path. Regress stopped racks, small plugins, LADSPA and LV2. Keep the synchronous fallback for unsupported cases.
 
-The [session and IPC capacity investigation](../roadmap.md#high-priority--session-and-ipc-capacity-investigation) remains a separate prerequisite for wider persistence changes. Budget pending records and IPC independently. Do not duplicate whole banks in normal status frames, raise limits or assume equal controller and component streams. No implementation or installation is part of this review.
+### Additional gates for Phases 2 and 3
+
+- While a verifier is slow, failing or timed out, change mute and volume on an unrelated rack. Require prompt worker acknowledgement and audible effect where routed, without a busy refusal. Verify that completing the original job preserves those edits.
+- Sustain continuous parameter gestures and rapid browsing on one instrument while a second rack awaits verification. Track queue depth, retained bytes, helper count, CPU and maximum wait per rack. Require bounded resources, fair progress for the stable rack, and eventual verification of the final coherent revision after gestures stop. Exercise A → B → A and edits arriving between verification, publication and cleanup.
+- Reorder replies and interrupt each write, sync and rename boundary. No pending record may overwrite a newer edit or become automatic startup state without successful verification and durable commit of the exact current candidate.
+
+The [session and IPC capacity investigation](../roadmap.md#high-priority--session-and-ipc-capacity-investigation) remains a separate prerequisite for wider persistence changes. Budget pending records and IPC independently. Do not duplicate whole banks in normal status frames, raise limits or assume equal controller and component streams. Background verification and recovery storage require separate approval.
