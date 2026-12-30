@@ -303,8 +303,13 @@ impl Navigation {
                     st.modular.matrix = true
                 }
                 toolbar::divider(ui);
-                if state.diagnostic() && worker.fault.is_some() {
-                    ui.colored_label(Color32::LIGHT_RED, "Worker failed · restart required");
+                if state.diagnostic()
+                    && let Some(fault) = &worker.fault
+                {
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!("Worker failed · {fault} · restart required"),
+                    );
                 } else if state.data["live_studio"].is_object() && worker.state == "stopped" {
                     ui.colored_label(
                         GOLD,

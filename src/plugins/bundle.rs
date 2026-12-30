@@ -213,6 +213,27 @@ mod tests {
     }
 
     #[test]
+    fn small_bridged_vst3_gets_the_large_plugin_load_window() {
+        let f = Fixture::new();
+        let mut d = crate::plugins::Descriptor {
+            metadata: None,
+            format: "VST3".into(),
+            sha256: bundle_hash(&f.bundle).unwrap(),
+            uid: 0,
+            label: "Example".into(),
+            name: "Example".into(),
+            maker: "Test".into(),
+            ports: vec![],
+        };
+        assert!(d.slow_lifecycle(&f.bundle));
+        d.format = "LV2".into();
+        assert!(!d.slow_lifecycle(&f.bundle));
+        fs::remove_file(&f.link).unwrap();
+        d.format = "VST3".into();
+        assert!(!d.slow_lifecycle(&f.bundle));
+    }
+
+    #[test]
     fn yabridge_tracks_loader_link_and_windows_bytes() {
         let f = Fixture::new();
         let hash = bundle_hash(&f.bundle).unwrap();

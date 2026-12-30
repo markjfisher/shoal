@@ -125,7 +125,12 @@ impl Runner {
         let verification_start = editor_snapshot.then(Instant::now);
         let mut r = Self::spawn(0, job.paths.clone(), vec![], operation)?;
         r.verification_start = verification_start;
-        if job.processors.iter().any(|p| p.plugin.large_bank()) {
+        if job
+            .processors
+            .iter()
+            .zip(&job.paths)
+            .any(|(p, path)| p.plugin.slow_lifecycle(path))
+        {
             r.startup_timeout = Duration::from_secs(12);
         }
         r.tx.try_send(job).map_err(|_| "Preparation unavailable")?;
@@ -220,12 +225,17 @@ impl Runner {
             return Err(format!("Offline process {status}"));
         }
         if let Some((start, sent)) = self.waiting {
-            let timeout =
-                if self.frames == 0 && chain.processors.iter().any(|p| p.plugin.large_bank()) {
-                    8
-                } else {
-                    2
-                };
+            let timeout = if self.frames == 0
+                && chain
+                    .processors
+                    .iter()
+                    .zip(&self.paths)
+                    .any(|(p, path)| p.plugin.slow_lifecycle(path))
+            {
+                8
+            } else {
+                2
+            };
             if start.elapsed() > Duration::from_secs(timeout) {
                 return Err(format!("Processor timeout · {timeout} s"));
             }

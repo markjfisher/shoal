@@ -179,9 +179,16 @@ pub struct Metadata {
 }
 pub const RN: &str = "https://github.com/werman/noise-suppression-for-voice#mono";
 
+fn bridge_link(path: &std::path::Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| path.join("Contents/x86_64-win").join(name).is_symlink())
+}
+
 impl Descriptor {
-    pub fn large_bank(&self) -> bool {
-        self.format == "VST3" && self.ports.len() > 1024
+    /// Timing hint only, for a resolved plugin. Wine can block on startup and
+    /// teardown independently of bank size. Never use this to authorise a path.
+    pub fn slow_lifecycle(&self, path: &std::path::Path) -> bool {
+        self.format == "VST3" && (self.ports.len() > 1024 || bridge_link(path))
     }
     pub fn midi(&self) -> bool {
         self.modern() && self.metadata.as_ref().is_some_and(|m| m.midi)

@@ -83,7 +83,11 @@ fn parse(
     let path = catalog::path(state, t)?;
     let mut instance = t.clone();
     instance.presets.clear();
-    let timeout = if instance.plugin.large_bank() { 8 } else { 2 };
+    let timeout = if instance.plugin.slow_lifecycle(&path) {
+        8
+    } else {
+        2
+    };
     let data = serde_json::to_vec(&(instance, i, text)).map_err(|e| e.to_string())?;
     if data.len() > shoal::plugins::EDITOR_BYTES {
         return Err("Plugin state too large for precision entry".into());

@@ -382,25 +382,29 @@ impl Worker {
         // Both preparing and retiring a bridged controller can block the
         // worker main loop. Retirement happens after receipt, at the audio
         // swap. Keep the same bounded deadline through applied feedback.
-        let changed_large = |from: &Job, to: &Job| {
-            from.processors.iter().any(|p| {
-                p.plugin.large_bank()
-                    && !to.processors.iter().any(|o| {
-                        o.id == p.id
-                            && o.plugin == p.plugin
-                            && o.state == p.state
-                            && o.inputs == p.inputs
-                            && o.outputs == p.outputs
-                    })
+        let changed_slow = |from: &Job, to: &Job| {
+            from.processors.iter().zip(&from.paths).any(|(p, path)| {
+                !to.processors.iter().any(|o| {
+                    o.id == p.id
+                        && o.plugin == p.plugin
+                        && o.state == p.state
+                        && o.inputs == p.inputs
+                        && o.outputs == p.outputs
+                }) && p.plugin.slow_lifecycle(path)
             })
         };
-        let retiring = previous.is_some_and(|old| changed_large(old, &job));
+        let retiring = previous.is_some_and(|old| changed_slow(old, &job));
         link.retiring |= retiring;
         link.deferred_retirement |= retiring && !self.running;
         if retiring
             || previous.map_or_else(
-                || job.processors.iter().any(|p| p.plugin.large_bank()),
-                |old| changed_large(&job, old),
+                || {
+                    job.processors
+                        .iter()
+                        .zip(&job.paths)
+                        .any(|(p, path)| p.plugin.slow_lifecycle(path))
+                },
+                |old| changed_slow(&job, old),
             )
         {
             link.loading_until = Some(Instant::now() + Duration::from_secs(8));

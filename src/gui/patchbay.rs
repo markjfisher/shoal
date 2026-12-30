@@ -71,6 +71,7 @@ pub struct Patchbay {
     pub sequence: u64,
     outgoing: Option<Plan>,
     diagnostics: std::collections::VecDeque<Status>,
+    history_only: bool,
     details: bool,
     enable_prompt: bool,
     close: bool,
@@ -112,6 +113,7 @@ impl Patchbay {
             if self.status.id != 0 {
                 self.notice = None;
                 // Successful changes are visible on the canvas. Retain problems locally.
+                self.history_only = !self.status.failed && !self.status.unknown;
                 if self.status.failed || self.status.unknown {
                     if self.diagnostics.len() == 8 {
                         self.diagnostics.pop_back();
@@ -437,6 +439,8 @@ impl Patchbay {
             "Outcome unknown · details".into()
         } else if self.status.pending {
             "Pending · details".into()
+        } else if self.history_only && !self.diagnostics.is_empty() {
+            "Previous operation errors · history".into()
         } else if let Some(s) = self.diagnostics.front() {
             let outcome = if s.unknown {
                 "unknown outcome"
@@ -457,6 +461,12 @@ impl Patchbay {
             && !self.status.failed
         {
             MINT
+        } else if self.history_only
+            && self.invalid.is_none()
+            && self.notice.is_none()
+            && !self.status.unknown
+        {
+            crate::gui::canvas::DIM
         } else {
             Color32::LIGHT_RED
         };

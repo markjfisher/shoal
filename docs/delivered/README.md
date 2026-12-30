@@ -17,5 +17,6 @@
 | [011 · Instrument racks and MIDI processing](011-instruments.md) | MIDI inputs, hosted instruments, channel mapping and transposition. Desktop review pending. |
 | [012 · Everyday controls](012-parameters.md) | Searchable plugin parameters, ordered pins, aliases and read-only readings. Owner accepted Phase 1 and corrections. |
 | [013 · Native patch synchronisation and recovery](013-native-patch-sync.md) | Owner accepted all three phases including interrupted Pigments edits, verified startup, recovery and discard. |
+| [014 · Discovery headroom](014-discovery.md) | Desktop discovery accepted with seven additional Arturia plugins. |
 
 Append one record per delivery in completion order. Use the next free number and a short name, for example `010-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

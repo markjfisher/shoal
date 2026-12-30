@@ -1,6 +1,6 @@
 # Studio capacity · Stage 1 discovery
 
-30 December 2026 · Ready for desktop acceptance · [Approved sequence](studio-capacity.md) · [Roadmap](../roadmap.md)
+30 December 2026 · [Desktop acceptance passed](../delivered/014-discovery.md) · [Approved sequence](studio-capacity.md) · [Roadmap](../roadmap.md)
 
 ## What changes
 
@@ -39,6 +39,6 @@ Run `scripts/package-studio` then `python -Bu tests/owner/discovery.py` with the
 
 The fixture read the old index during a cold rescan, rejected both stale reads after publication, checked a changed fingerprint and kept the same bound worker through rescans and overflow. Adding 600 hard links pushed 171 libraries beyond the cap. The saved amplifier still resolved and bound on restart. One extra class forced a separate descriptor refusal at 2,049 requested, leaving 2,047 after excluding a two-class library. Unit tests cover exact admission, old cache reads and oversized cache rejection.
 
-The graphical workflow exercises search, insertion, recall and trust removal. LADSPA and LV2 failure tests cover ambiguity, quarantine, invalid bundles, changed builds and recovery. For desktop review, open an existing rack, browse during a rescan and inspect **Folders & scan notes** before and after adding instruments. Check existing editor access and sound after service restart.
+The graphical workflow exercises search, insertion, recall and trust removal. LADSPA and LV2 failure tests cover ambiguity, quarantine, invalid bundles, changed builds and recovery.
 
 Session storage, compression, worker transfers, the per-stream Surge limit and the live patching default remain separate work.
