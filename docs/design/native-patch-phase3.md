@@ -2,7 +2,9 @@
 
 30 December 2026 · [Design](native-patch-sync.md) · [Phase 2](native-patch-phase2.md) · [Roadmap](../roadmap.md)
 
-**Owner review kit `be817d736bbf532f`.** The service still requires
+**Accepted by the owner at `00a2e4c1` using kit `be817d736bbf532f`.** Desktop Pigments testing confirmed interrupted pending edits, automatic startup with verified settings, explicit recovery and explicit discard.
+
+The service still requires
 `SHOAL_LIVE_PATCH=1` for the supervised single-instrument VST3 path. Other
 configurations retain synchronous verification. Existing sessions need no
 conversion. The capacity and serialisation investigation remains separate.

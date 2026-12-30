@@ -2,15 +2,13 @@
 
 [Delivered](delivered/README.md) · [Charter](../PROJECT.md#3-product-requirements) · [Public qualification and PipeWire issues](qualification.md)
 
-## Current priority · Native patch synchronisation
+## High priority · Session and IPC capacity investigation
 
-[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2](design/native-patch-phase2.md) accepted after desktop testing. The [VST3 switch fix](design/pigments-parameters.md#compatibility-fix) was accepted and closed at `b0e4e770`. Supervised VST3 live editing remains opt-in. [Phase 3 recovery](design/native-patch-phase3.md) is in desktop review. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
+[Measurements and proposal](design/session-capacity.md) ready for review following [delivery 013](delivered/013-native-patch-sync.md). No change to limits, formats or defaults.
 
-### Plugin compatibility follow-up
-
-- **Surge XT** — Investigate patches exceeding the 384 KiB component stream limit, independently of aggregate session and IPC sizing. Establish safe bounds and restore behaviour before considering changes.
-
-See the [capture trials](design/native-patch-phase1.md#capture-reliability).
+- **Restore fidelity first.** Investigate Surge XT returning to the initial sound on restart with both live and synchronous edits. Recheck the oversized component separately before changing the stream limit.
+- Review bounded support for two Pigments racks and additional presets. Keep the wider storage redesign conditional on measured need.
+- Review default enablement after the restore checks. Retain the capability gate, synchronous fallback and explicit opt-out.
 
 ## Agreed order
 
@@ -30,15 +28,9 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 - Compare the measured delay with the plugin’s report. Show confidence and limitations. Inconclusive results stay **Unknown** and must never be treated as zero.
 - Let the user explicitly apply a reliable measurement as a latency override. Flag measurements that may need repeating after parameter, preset or sample-rate changes.
 
-## High priority · Session and IPC capacity investigation
-
-Investigate capacity **before redesigning persistence**. The [measured Pigments instance](design/parameters.md#measurements) occupies 1,142,281 bytes. Two exceed the current 2 MiB aggregate modern-plugin limit. Multiple saved presets on one instance may also exhaust it. [Everyday controls](delivered/012-parameters.md) change presentation only.
-
-- Size realistic multi-instrument sessions with repeated and distinct builds, Pigments and Surge XT, effects, patches and growing preset banks. Measure session accounting, backups, exports, discovery, service snapshots, editor and worker IPC separately. Identify which limit fails first and what the user sees. Include the [Surge XT component stream rejection](design/native-patch-phase1.md#capture-reliability) at the separate 384 KiB per-stream limit.
-- Quantify descriptor deduplication with exact build identity, binary state encoding versus hex, and byte equality of component and controller streams across patches and versions. Include unequal and absent streams. Preserve independent restore semantics and integrity checks.
-- Recommend bounded budgets, compatible migration and recovery checks for review. Keep this investigation separate from changing the format or raising limits.
-
 ## Alongside daily use
+
+- Explain disabled recovery actions in View mode with “Enable Managed Edit to recover or discard”. Show the current live or synchronous verification mode in the Inspector before the first native patch change, including after restart.
 
 - Track native editor compatibility, vendor presets, larger states and changed-build recovery.
 
