@@ -1,16 +1,18 @@
-//! Volatile by design. Ownership ends with the supervised Link. No draft or
+//! Live authority ends with the supervised Link. No recovery file, draft or
 //! client socket survives as a publication authority.
 use super::*;
 use crate::service::manager::studio::Runner;
 use shoal::plugins::{Snapshot, seal_streams};
 use std::sync::Arc;
+mod recovery;
+pub(in crate::service::manager::muted) use recovery::Recovery;
 
 pub(in crate::service::manager) fn enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("SHOAL_LIVE_PATCH").as_deref() == Ok("1"))
 }
 // Encoded payload budget across owners, plus at most one in-flight
-// candidate. No per-event queue, and no storage across worker lifetimes.
+// candidate. Recovery has a separate bounded sidecar.
 pub(in crate::service::manager::muted) const BUDGET: usize = 4 * shoal::plugins::EFFECT_BYTES;
 const QUIET: Duration = Duration::from_millis(120);
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -28,6 +30,9 @@ pub(super) struct Patch {
     awaiting: Option<u64>,
     eligible: Option<Instant>,
     saved: bool,
+    dirty: Option<Instant>,
+    checkpoint: bool,
+    write_error: Option<String>,
     failure: Option<String>,
     serial: u64,
     checked: Option<u64>,
@@ -49,6 +54,9 @@ impl Patch {
     }
     fn replace(&mut self, r: Revision) {
         self.rev = r;
+        self.dirty.get_or_insert_with(Instant::now);
+        self.checkpoint = false;
+        self.write_error = None;
         self.failure = None;
         self.saved = false;
         self.checked = None;
@@ -201,7 +209,7 @@ impl Link {
             return Value::Null;
         };
         json!({"id":job.processors[0].id,"generation":job.generation,"program":p.rev.program,"edit":p.rev.edit,
-            "capturing":p.collecting,"valid":p.snapshot.is_some(),"busy":!p.ready(),"saved":p.saved,"error":p.failure})
+            "checkpoint":p.checkpoint,"write_error":p.write_error,"capturing":p.collecting,"valid":p.snapshot.is_some(),"busy":!p.ready(),"saved":p.saved,"error":p.failure})
     }
     fn command(&mut self, mut v: Value) -> Result<u64> {
         let p = &mut self.patch;
@@ -287,6 +295,7 @@ impl Supervisor {
         }
         if v["retry"] == true && p.failure.is_some() {
             p.failure = None;
+            p.write_error = None;
             p.eligible = Some(Instant::now());
             return Ok("Retrying live patch verification".into());
         }
@@ -314,6 +323,7 @@ impl Manager {
         if !sup.production() || self.stopping || !enabled() {
             return;
         }
+        self.checkpoint_changed |= sup.checkpoint(&self.editor, false);
         // Keep enforcing helper deadlines during other service operations.
         let occupied = self.pending.is_some() || self.moving.is_some();
         if let Some(mut check) = sup.check.take() {
@@ -371,21 +381,20 @@ impl Manager {
             }
             let at = Instant::now();
             let result = result.and_then(|()| self.promote(&check));
-            let l = self
-                .muted
-                .as_mut()
-                .unwrap()
-                .workers
-                .get_mut(&id)
-                .unwrap()
-                .native
-                .as_mut()
-                .unwrap();
+            let sup = self.muted.as_mut().unwrap();
+            let l = sup.workers.get_mut(&id).unwrap().native.as_mut().unwrap();
             l.patch.saved = result.is_ok();
             l.patch.failure = result
                 .err()
                 .map(|e| format!("Not saved · {}", e.chars().take(240).collect::<String>()));
             l.patch.eligible = None;
+            if l.patch.saved {
+                l.patch.checkpoint = false;
+                l.patch.dirty = None;
+                // An identical program can complete without incrementing
+                // the session revision. Reconcile its checkpoint as well.
+                sup.recovery.scan(&self.editor);
+            }
             self.sequence += 1;
             self.refresh();
             shoal::plugins::patch_timing("live-publication", at);
@@ -472,6 +481,9 @@ impl Manager {
             Err(e) => {
                 l.patch.failure = Some(e);
                 l.patch.eligible = None;
+                if l.patch.saved {
+                    self.muted.as_mut().unwrap().recovery.scan(&self.editor);
+                }
                 self.sequence += 1
             }
         }
@@ -503,7 +515,7 @@ impl Manager {
 mod tests {
     use super::*;
 
-    fn job() -> Job {
+    pub(super) fn job() -> Job {
         let id = Id(1);
         let mut plan = serde_json::from_str::<Value>(include_str!(
             "../../../../../tests/m3/sessions/studio.json"

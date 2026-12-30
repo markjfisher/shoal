@@ -191,7 +191,8 @@ with ExitStack() as stack:
             sock.sendall(json.dumps(req).encode() + b"\n")
             reply = json.loads(sock.makefile("rb").readline())
             if stale:
-                assert reply["code"] != 0 and "Live patch changed" in reply["message"], reply.get("message")
+                reason = "Live patch changed" if "live_patch" in argument else "Recovery selection changed"
+                assert reply["code"] != 0 and reason in reply["message"], reply.get("message")
             else:
                 assert reply["code"] == 0, str(reply)[:500]
 
@@ -477,6 +478,101 @@ with ExitStack() as stack:
                 if editor.poll() is None:
                     editor.kill()
                     editor.wait()
+        if "SHOAL_LIVE_PATCH" in display:
+            # Stop a real fresh-instance verifier before it can publish. Only
+            # signal direct children of the private service launched above.
+            import signal
+
+            def hold():
+                for _ in range(500):
+                    for pid in Path(f"/proc/{f.p.pid}/task/{f.p.pid}/children").read_text().split():
+                        try:
+                            if b"verify-editor" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
+                                os.kill(int(pid), signal.SIGSTOP)
+                                return int(pid)
+                        except (FileNotFoundError, ProcessLookupError):
+                            pass
+                    time.sleep(0.005)
+                raise AssertionError("Missing verifier")
+
+            def restart():
+                f.p = f.start(*f.base, "serve-live", str(f.server.pid),
+                              hashlib.sha256(f.session.read_bytes()).hexdigest())
+                f.wait(lambda s: not s["studio"]["scanning"], timeout=15)
+                f.edit("activate")
+                f.pid = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound")["muted_workers"][0]["pid"]
+
+            def pending(s):
+                return s.get("patch_recovery", {}).get(f.rack, {})
+
+            def change(value):
+                row = current(f.wait())
+                publish(dict(live_patch=dict(command, program=row["program"], edit=row["edit"],
+                                             generation=row["generation"], value=value)))
+                f.wait(lambda s: current(s)["edit"] > row["edit"])
+
+            original = f.session.read_bytes()
+            backup = f.session.with_suffix(".previous.json")
+            last = backup.read_bytes()
+            change(0.33)
+            pid = hold()
+            assert current(f.wait())["checkpoint"]
+            os.kill(pid, signal.SIGKILL)
+            f.wait(lambda s: current(s)["error"])
+            assert f.session.read_bytes() == original and backup.read_bytes() == last
+            copy = f.session.with_suffix(".pending-patches")
+            superseded = copy.read_bytes()
+            change(0.42)
+            pid = hold()
+            change(0.55)
+            f.stop()
+            restart()
+            s = f.wait(lambda s: pending(s).get("available"))
+            assert not current(s) and f.session.read_bytes() == original
+            assert backup.read_bytes() == last
+            data = copy.read_bytes()
+            assert copy.stat().st_mode & 0o777 == 0o600
+            assert json.loads(data[32:])[f.rack]["snapshot"]["controls"][command["key"]] == 0.55
+            print("PASS failed verifier, shutdown flush, verified restart")
+            f.p.kill()
+            f.p.wait(3)
+            restart()
+            assert f.session.read_bytes() == original and pending(f.wait()) == pending(s)
+            os.kill(f.pid, signal.SIGKILL)
+            f.wait(lambda s: s["muted_workers"][0]["state"] == "quarantined", timeout=6)
+            f.edit("rack-restart", f.rack)
+            f.wait(lambda s: (s["muted_workers"][0].get("native") or {}).get("received"), timeout=8)
+            assert f.session.read_bytes() == original and pending(f.wait()) == pending(s)
+            action = dict(rack=f.rack, token=pending(s)["token"], discard=False)
+            old = json.loads(superseded[32:])[f.rack]
+            publish(dict(patch_recovery=dict(action, token=old["token"])), stale=True)
+            publish(dict(patch_recovery=action))
+            f.wait(lambda s: not pending(s))
+            proc = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
+            assert proc["controls"][command["key"]] == 0.55
+            assert backup.read_bytes() == original
+            print("PASS forced termination, worker loss and explicit recovery")
+            f.stop()
+            copy.write_bytes(data)
+            restart()
+            assert not pending(f.wait())
+            f.stop()
+            copy.write_bytes(superseded)
+            restart()
+            status = f.wait(lambda s: (s["muted_workers"][0].get("native") or {}).get("received"))
+            assert pending(status)["available"] is False
+            publish(dict(patch_recovery=dict(action, token=old["token"], discard=True)))
+            assert not pending(f.wait())
+            f.stop()
+            print("PASS superseded token rejected, stale base blocked and discarded")
+            copy.write_bytes(data[:-1])
+            restart()
+            status = f.wait(lambda s: (s["muted_workers"][0].get("native") or {}).get("received"))
+            assert status["patch_recovery_error"] and not pending(status)
+            publish(dict(patch_recovery=dict(rack=f.rack, token=status["damaged_checkpoint"], discard=True)))
+            assert not f.wait().get("patch_recovery_error")
+            assert backup.read_bytes() == original
+            print("PASS committed copy ignored and damaged checkpoint isolated")
         # A stopped editor loads the saved state into a fresh instance.
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with a, b:

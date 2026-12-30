@@ -102,3 +102,7 @@ Older builds with strict toggle validation can reject sessions containing fracti
 Selected all ten named factory presets using the native editor in a private Phase 2 service and checked the saved program name and exact 0.5 value. After closing the editor, changing Hard Growler volume retained the fraction. Switching Off and On saved 0 and 1 respectively.
 
 The final kit verified each saved preset and the constructed nine-fraction fixture in a fresh process with editor probing disabled. Separate render runs checked controller readings and native On labels, changed volume, then switched one Auto parameter to 0 and 1 without opening the editor. All 44 checks across the 11 instances passed, including retention of the untouched switches. The graphical regression clicks switches starting at 0, 0.25, 0.5 and 1. The commercial preset captures were discarded after testing.
+
+Owner acceptance passed at `b0e4e770`. Previously failing presets loaded, and
+Granular’s FX A3 Distortion Auto (1719) supported bidirectional native and Shoal
+editing with restoration after service restart. This compatibility issue is closed.

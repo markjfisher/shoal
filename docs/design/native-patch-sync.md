@@ -1,6 +1,6 @@
 # Native patch synchronisation and fresh-instance verification
 
-30 December 2026 · Direction approved · [Phase 1 accepted](native-patch-phase1.md) · [Phase 2 trial results](native-patch-phase2.md) · [Roadmap](../roadmap.md) · [Everyday controls](../delivered/012-parameters.md)
+30 December 2026 · Direction approved · [Phase 1 accepted](native-patch-phase1.md) · [Phase 2 accepted](native-patch-phase2.md) · [Phase 3 recovery](native-patch-phase3.md) · [Roadmap](../roadmap.md) · [Everyday controls](../delivered/012-parameters.md)
 
 **Recommendation.** Let a running instrument confirm its current patch and accept edits independently of the check that proves Shoal can reload that patch. Give the service responsibility for retaining the latest candidate and verifying it in a disposable process. Only a verified commit changes what starts automatically. Keep the current whole-rack test initially.
 

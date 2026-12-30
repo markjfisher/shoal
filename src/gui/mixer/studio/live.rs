@@ -5,12 +5,18 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Live {
     pub(super) row: Value,
+    recovery: Value,
+    recovery_error: Value,
+    damaged: Value,
     values: std::collections::BTreeMap<String, f32>,
 }
 
 impl Live {
     pub(super) fn refresh(&mut self, s: &State, rack: KeyId) {
         let k = rack.to_string();
+        self.recovery = s.data["patch_recovery"][&k].clone();
+        self.damaged = s.data["damaged_checkpoint"].clone();
+        self.recovery_error = s.data["patch_recovery_error"].clone();
         let row = &s.data["patches"][&k];
         if row == &self.row {
             return;
@@ -44,23 +50,70 @@ impl Live {
         t.controls[key]
     }
     pub(super) fn status(&self, ui: &mut Ui, p: &mut Patchbay, rack: KeyId, ready: bool) {
+        let mut request = |token: &str, discard: bool| {
+            let arg = json!({"patch_recovery":{"rack":rack,"token":token,"discard":discard}});
+            p.managed.as_mut().unwrap().action = Some(("rack-plugin", arg.to_string(), false));
+        };
         let row = &self.row;
+        if let Some(error) = self.recovery_error.as_str() {
+            ui.colored_label(GOLD, format!("Patch recovery · {error}"));
+            if let Some(token) = self.damaged.as_str()
+                && ui
+                    .add_enabled(ready, Button::new("Discard damaged recovery file"))
+                    .clicked()
+            {
+                request(token, true);
+            }
+        }
         if row.is_null() {
+            if let Some(token) = self.recovery["token"].as_str() {
+                let available = self.recovery["available"] == true;
+                ui.colored_label(
+                    GOLD,
+                    if available {
+                        "Unverified patch available · using verified session"
+                    } else {
+                        "Recovery copy is outdated or invalid"
+                    },
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if available
+                        && ui
+                            .add_enabled(ready, Button::new("Verify and recover"))
+                            .clicked()
+                    {
+                        request(token, false);
+                    }
+                    if ui.add_enabled(ready, Button::new("Discard copy")).clicked() {
+                        request(token, true);
+                    }
+                });
+            }
             return;
         }
+        if row["saved"] == true {
+            ui.label("Live · verified and saved");
+            return;
+        }
+        if let Some(error) = row["write_error"].as_str() {
+            ui.colored_label(GOLD, format!("Checkpoint failed · {error}"));
+        }
+        let copy = if row["checkpoint"] == true {
+            "Recovery copy synced"
+        } else {
+            "Latest changes unsynced"
+        };
         if let Some(reason) = row["error"].as_str() {
-            ui.colored_label(GOLD, format!("Volatile · {reason}"));
+            ui.colored_label(GOLD, format!("{copy} · {reason}"));
             if ready && row["valid"] == true && ui.button("Retry verification").clicked() {
                 self.send(p, rack, json!({"retry":true}));
             }
         } else if row["capturing"] == true {
-            ui.colored_label(GOLD, "Capturing patch · volatile");
+            ui.colored_label(GOLD, "Capturing patch · unsynced");
         } else if row["busy"] == true {
             ui.colored_label(GOLD, "Live · awaiting confirmation");
-        } else if row["saved"] == true {
-            ui.label("Live · verified and saved");
         } else {
-            ui.colored_label(GOLD, "Live · volatile until verified and saved");
+            ui.colored_label(GOLD, format!("Live · {copy} · verification pending"));
         }
     }
     pub(super) fn send(&self, p: &mut Patchbay, rack: KeyId, mut args: Value) {

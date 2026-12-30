@@ -112,6 +112,8 @@ pub(super) struct Supervisor {
     workers: HashMap<Id, Worker>,
     #[cfg(feature = "production")]
     check: Option<diagnostic::patch::Check>,
+    #[cfg(feature = "production")]
+    recovery: diagnostic::patch::Recovery,
     failures: HashMap<Id, String>,
     reviewed: Option<String>,
     pub(super) map_review: Option<(String, session::racks::MapEdit)>,
@@ -150,6 +152,10 @@ impl Supervisor {
         Ok(stream)
     }
     pub fn recover(&mut self, editor: &Editor, unclean: bool) -> Result<()> {
+        #[cfg(feature = "production")]
+        if self.production() && diagnostic::patch::enabled() {
+            self.recovery.scan(editor);
+        }
         if self.routing {
             self.held = editor.holds()?;
             if unclean {
@@ -357,12 +363,16 @@ impl Supervisor {
             workers: HashMap::new(),
             #[cfg(feature = "production")]
             check: None,
+            #[cfg(feature = "production")]
+            recovery: Default::default(),
             failures: HashMap::new(),
             reviewed: None,
             map_review: None,
         })
     }
     pub fn report(&self, s: &Session, v: &mut Value) {
+        #[cfg(feature = "production")]
+        self.recovery.report(v);
         let mut rows = vec![];
         for d in s.racks.iter().flatten() {
             let id = d.plan.id;

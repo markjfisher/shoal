@@ -10,6 +10,20 @@ use std::process::{Command, Stdio};
 mod discovery;
 mod runner;
 pub(super) use runner::Runner;
+#[cfg(feature = "production")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryRequest {
+    patch_recovery: RecoveryAction,
+}
+#[cfg(feature = "production")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RecoveryAction {
+    pub rack: Id,
+    pub token: String,
+    pub discard: bool,
+}
 fn helper() -> Result<Command> {
     let mut cmd = shoal::plugins::helper_command().map_err(|e| e.to_string())?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
@@ -245,8 +259,21 @@ impl Manager {
                     .live_edit(arg.live_patch);
             }
         }
-        let edit: Edit = serde_json::from_str(msg.argument.as_deref().unwrap_or(""))
-            .map_err(|e| e.to_string())?;
+        let argument = msg.argument.as_deref().unwrap_or("");
+        let edit = serde_json::from_str::<Edit>(argument);
+        #[cfg(feature = "production")]
+        let edit = if edit.is_err()
+            && msg.op == "rack-plugin"
+            && let Ok(request) = serde_json::from_str::<RecoveryRequest>(argument)
+        {
+            let Some(edit) = self.recover_patch(request.patch_recovery)? else {
+                return Ok("Recovery copy discarded".into());
+            };
+            Ok(edit)
+        } else {
+            edit
+        };
+        let edit = edit.map_err(|e| e.to_string())?;
         if matches!(
             edit,
             Edit::Set {

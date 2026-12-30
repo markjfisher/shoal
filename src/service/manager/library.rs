@@ -161,6 +161,7 @@ impl Manager {
             }
             n.verify_fixture()?;
             n.preflight(&n.editor.base)?;
+            self.flush_patches()?;
             self.muted.as_ref().unwrap().save_holds(&self.editor)?;
             self.editor.running(false)?;
             if let Err(e) = running_path(&self.instance, n.editor.path()) {

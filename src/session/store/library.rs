@@ -6,6 +6,7 @@ const PARTS: &[&str] = &[
     "json",
     "previous.json",
     "holds",
+    "pending-patches",
     "running",
     "failed",
     "ladspa-cache",

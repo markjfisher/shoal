@@ -4,7 +4,7 @@
 
 ## Current priority · Native patch synchronisation
 
-[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2](design/native-patch-phase2.md) accepted after desktop testing. The [VST3 switch fix](design/pigments-parameters.md#compatibility-fix) is ready for desktop review. Supervised VST3 live editing is opt-in and pending changes are volatile. [Phase 3 recovery](design/native-patch-sync.md#phased-acceptance) remains deferred. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
+[Phase 1](design/native-patch-phase1.md) accepted at `0efcd680`. [Phase 2](design/native-patch-phase2.md) accepted after desktop testing. The [VST3 switch fix](design/pigments-parameters.md#compatibility-fix) was accepted and closed at `b0e4e770`. Supervised VST3 live editing remains opt-in. [Phase 3 recovery](design/native-patch-phase3.md) is in desktop review. Keep the [capacity investigation](#high-priority--session-and-ipc-capacity-investigation) separate.
 
 ### Plugin compatibility follow-up
 

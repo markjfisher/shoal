@@ -78,6 +78,14 @@ fn directory(path: &Path) -> Result<()> {
         .create(path)
         .map_err(|e| e.to_string())
 }
+#[cfg(feature = "production")]
+pub(crate) fn checkpoint(path: &Path, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > BYTES {
+        return Err("Patch recovery budget full".into());
+    }
+    publish(path, bytes, false, false, |_| Ok(())).map_err(String::from)
+}
+
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     if !fs::metadata(path)
@@ -480,6 +488,36 @@ mod tests {
         assert_eq!(fs::read(p).unwrap(), b"broken");
         assert!(load(&previous(p)).is_ok());
         assert!(export(&initial, p).is_err());
+    }
+
+    #[cfg(feature = "production")]
+    #[test]
+    fn recovery_checkpoint_failures_never_rotate_verified_saves() {
+        let tmp = Temp::path();
+        let editor = Editor::create(tmp.0.clone(), session()).unwrap();
+        let side = tmp.0.with_extension("pending-patches");
+        let backup = previous(&tmp.0);
+        fs::write(&backup, b"previous").unwrap();
+        checkpoint(&side, b"old").unwrap();
+        assert!(checkpoint(&side, &vec![0; BYTES + 1]).is_err());
+        for failure in [Stage::Write, Stage::Sync, Stage::Publish, Stage::Directory] {
+            let result = publish(&side, b"new", false, false, |at| {
+                if at == failure {
+                    Err(std::io::Error::from_raw_os_error(28))
+                } else {
+                    Ok(())
+                }
+            });
+            if failure == Stage::Directory {
+                assert!(matches!(result, Err(WriteError::Uncertain(_))));
+                assert_eq!(read(&side).unwrap(), b"new");
+            } else {
+                assert!(matches!(result, Err(WriteError::Unchanged(_))));
+                assert_eq!(read(&side).unwrap(), b"old");
+            }
+            assert_eq!(load(&tmp.0).unwrap(), editor.base);
+            assert_eq!(read(&backup).unwrap(), b"previous");
+        }
     }
 
     #[test]

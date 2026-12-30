@@ -43,6 +43,8 @@ struct Job {
 }
 struct Manager {
     #[cfg(feature = "production")]
+    checkpoint_changed: bool,
+    #[cfg(feature = "production")]
     switching: Option<library::Transition>,
     #[cfg(feature = "production")]
     retiring: HashSet<u64>,
@@ -163,6 +165,8 @@ fn prepare(
     }
     let (feed, view, peer) = connect(&remote, generation);
     Ok(Manager {
+        #[cfg(feature = "production")]
+        checkpoint_changed: false,
         #[cfg(feature = "production")]
         switching: None,
         #[cfg(feature = "production")]
@@ -328,6 +332,10 @@ impl Manager {
             self.dirty = true;
         }
         let levels_changed = std::mem::take(&mut self.feed.1.volume.lock().unwrap().changed);
+        // Checkpoint progress updates the inspector without invalidating
+        // an edit ticket for the same live program and verified session.
+        #[cfg(feature = "production")]
+        let levels_changed = std::mem::take(&mut self.checkpoint_changed) || levels_changed;
         if (self.sequence != *sent || levels_changed) && !self.watchers.is_empty() {
             let status = self.snapshot(None);
             let bytes = ipc::frame(&status);
@@ -1766,6 +1774,10 @@ impl Manager {
                     2,
                     "Stopping will remove rack ports and any external links · review and pass --release",
                 );
+            }
+            #[cfg(feature = "production")]
+            if let Err(e) = self.flush_patches() {
+                return error(4, &e);
             }
             if let Some(s) = &self.muted
                 && let Err(e) = s.save_holds(&self.editor)
