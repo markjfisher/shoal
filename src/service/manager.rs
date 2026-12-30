@@ -42,6 +42,8 @@ struct Job {
     ticket: String,
 }
 struct Manager {
+    #[cfg(feature = "studio")]
+    canvas_view: std::cell::RefCell<Option<(u64, Value)>>,
     #[cfg(feature = "production")]
     checkpoint_changed: bool,
     #[cfg(feature = "production")]
@@ -165,6 +167,8 @@ fn prepare(
     }
     let (feed, view, peer) = connect(&remote, generation);
     Ok(Manager {
+        #[cfg(feature = "studio")]
+        canvas_view: Default::default(),
         #[cfg(feature = "production")]
         checkpoint_changed: false,
         #[cfg(feature = "production")]
@@ -347,7 +351,7 @@ impl Manager {
                 .watchers
                 .iter()
                 .any(|w| w.canvas)
-                .then(|| ipc::frame(&self.canvas(status)));
+                .then(|| ipc::frame(&self.canvas(status, &self.editor.base)));
             self.watchers.retain(|w| {
                 if !w.canvas && self.sequence == *sent {
                     return true;
@@ -1319,7 +1323,7 @@ impl Manager {
         }
         self.remember(ticket, batch.lines.join(" / "), kind);
     }
-    fn canvas(&self, mut v: Value) -> Value {
+    fn canvas(&self, mut v: Value, doc: &Session) -> Value {
         #[cfg(feature = "service-qa")]
         if let Some(lab) = &self.lab {
             v["offline_rack"] = json!(lab.id);
@@ -1337,7 +1341,27 @@ impl Manager {
                 .values()
                 .collect::<Vec<_>>()
         );
-        v["document"] = json!(self.editor.base);
+        #[cfg(feature = "studio")]
+        if doc.chains.is_some() {
+            v["canvas_version"] = json!(2);
+            // The manager owns one session. Only committed revisions may be
+            // cached. Preflight often has a draft at the very same revision.
+            v["session_view"] = if std::ptr::eq(doc, &self.editor.base) {
+                let mut cache = self.canvas_view.borrow_mut();
+                if cache.as_ref().is_none_or(|(rev, _)| *rev != doc.revision) {
+                    *cache = Some((doc.revision, transfer::view(doc)));
+                }
+                cache.as_ref().unwrap().1.clone()
+            } else {
+                transfer::view(doc)
+            };
+        } else {
+            v["document"] = json!(doc);
+        }
+        #[cfg(not(feature = "studio"))]
+        {
+            v["document"] = json!(doc);
+        }
         #[cfg(feature = "production")]
         if let Some(sup) = &self.muted {
             sup.canvas_patches(&mut v);
@@ -1473,8 +1497,7 @@ impl Manager {
         s.validate()?;
         let g = self.view.graph.as_deref().ok_or("No topology")?;
         let rows = self.planned(s, g);
-        let mut canvas = self.canvas(self.snapshot_for(None, s, &rows));
-        canvas["document"] = json!(s);
+        let mut canvas = self.canvas(self.snapshot_for(None, s, &rows), s);
         // Allow any stopped model to start without growing beyond the
         // budget, including a new target larger than the previous ack.
         if let Some(racks) = canvas["racks"].as_array_mut() {
@@ -1498,6 +1521,14 @@ impl Manager {
         Ok(())
     }
     fn command(&mut self, msg: Message, reply: &Reply) -> Value {
+        #[cfg(feature = "studio")]
+        if msg.remote == self.remote && msg.op == "canvas-details" {
+            if msg.session != self.name {
+                return error(3, "Session changed");
+            }
+            return transfer::details(&self.editor.base, &self.instance, &msg)
+                .unwrap_or_else(|e| error(2, &e));
+        }
         if msg.remote != self.remote || msg.session != self.name {
             return error(2, "Wrong remote or session");
         }
@@ -1701,7 +1732,7 @@ impl Manager {
             return v;
         }
         match (msg.op.as_str(), arg) {
-            ("canvas", None) => return self.canvas(self.snapshot(None)),
+            ("canvas", None) => return self.canvas(self.snapshot(None), &self.editor.base),
             ("status" | "watch", None) => return self.snapshot(None),
             ("explain", Some(key)) if self.editor.base.routes.iter().any(|r| r.key == key) => {
                 return self.snapshot(Some(key));
@@ -1901,6 +1932,9 @@ impl Manager {
         let arg = msg.argument.as_ref().unwrap();
         let g = self.view.graph.as_deref().unwrap();
         if msg.op == "layout" {
+            #[cfg(feature = "studio")]
+            let draft = transfer::decode_layout(arg, &s)?;
+            #[cfg(not(feature = "studio"))]
             let draft = Session::decode(arg.as_bytes())?;
             if !s.layout_only(&draft) || draft.revision != s.revision {
                 return Err("Stale layout · review changes".into());

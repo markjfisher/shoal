@@ -4,6 +4,8 @@ pub mod canvas;
 pub(crate) mod ipc;
 mod manager;
 mod plan;
+#[cfg(feature = "studio")]
+pub(crate) mod transfer;
 use crate::{
     feed::{Feed, Phase, View},
     graph::Graph,

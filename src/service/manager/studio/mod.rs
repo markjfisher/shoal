@@ -26,6 +26,12 @@ pub(super) struct RecoveryAction {
     pub token: String,
     pub discard: bool,
 }
+fn processing(instances: &[shoal::plugins::Instance]) -> Vec<shoal::plugins::Instance> {
+    instances
+        .iter()
+        .map(shoal::plugins::Instance::processing_copy)
+        .collect()
+}
 fn helper() -> Result<Command> {
     let mut cmd = shoal::plugins::helper_command().map_err(|e| e.to_string())?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::null());
@@ -130,11 +136,40 @@ impl Studio {
         v
     }
     #[cfg(feature = "private-d5")]
-    pub(in crate::service::manager) fn validate_native(&self, c: &Chain) -> Result<()> {
+    pub(in crate::service::manager) fn validate_native(
+        &self,
+        c: &Chain,
+        plan: &shoal::dsp::Rack,
+    ) -> Result<()> {
         if self.faults.contains_key(&c.rack) {
             return Err("Plugin unavailable".into());
         }
-        self.paths(c).map(drop)
+        // A compact edit still has to fit a complete publication after
+        // worker replacement. Check maximum-width counters before commit.
+        let request = shoal::plugins::diagnostic::Request {
+            idle: false,
+            inputs: u64::MAX,
+            outputs: u64::MAX,
+            sequence: u64::MAX,
+            job: shoal::plugins::Job {
+                generation: u64::MAX,
+                plan: plan.clone(),
+                network: c.network.clone(),
+                paths: self.paths(c)?,
+                processors: processing(&c.processors),
+                rate: RATE,
+                samples: None,
+                restart: vec![],
+            },
+        };
+        if serde_json::to_vec(&request)
+            .map_err(|e| e.to_string())?
+            .len()
+            >= ipc::FRAME
+        {
+            return Err("Rack processing request exceeds 4 MiB · split the rack".into());
+        }
+        Ok(())
     }
     fn paths(&self, c: &Chain) -> Result<Vec<PathBuf>> {
         c.processors
@@ -149,7 +184,7 @@ impl Studio {
         }
         job.paths = self.paths(c)?;
         job.network = c.network.clone();
-        job.processors = c.processors.clone();
+        job.processors = processing(&c.processors);
         if let Some(a) = self.temporary.get(&c.rack) {
             job.processors
                 .iter_mut()
@@ -285,7 +320,7 @@ impl Manager {
             }
         }
         let argument = msg.argument.as_deref().unwrap_or("");
-        let edit = serde_json::from_str::<Edit>(argument);
+        let edit = transfer::decode_edit(argument, &self.editor.base);
         #[cfg(feature = "production")]
         let edit = if edit.is_err()
             && msg.op == "rack-plugin"
@@ -298,7 +333,7 @@ impl Manager {
         } else {
             edit
         };
-        let edit = edit.map_err(|e| e.to_string())?;
+        let edit = edit?;
         if matches!(
             edit,
             Edit::Set {
@@ -335,7 +370,7 @@ impl Manager {
                     restart: vec![],
                     network: c.network.clone(),
                     plan: draft.racks.as_ref().unwrap().last().unwrap().plan.clone(),
-                    processors: c.processors.clone(),
+                    processors: processing(&c.processors),
                     paths: st.paths(c)?,
                     generation: 1,
                     rate: RATE,
@@ -540,7 +575,7 @@ impl Manager {
                     restart: vec![],
                     network: c.network.clone(),
                     plan: plan.clone(),
-                    processors: c.processors.clone(),
+                    processors: processing(&c.processors),
                     paths: st.paths(c)?,
                     generation: 1,
                     rate: RATE,
@@ -745,9 +780,9 @@ impl Manager {
                     network: c.network.clone(),
                     plan: plan.clone(),
                     processors: if c.network.is_some() {
-                        list.clone()
+                        processing(list)
                     } else {
-                        vec![p.clone()]
+                        vec![p.processing_copy()]
                     },
                     paths: if c.network.is_some() {
                         list.iter()

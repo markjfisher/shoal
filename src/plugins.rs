@@ -364,6 +364,18 @@ pub struct Instance {
     pub controls: BTreeMap<String, f32>,
 }
 impl Instance {
+    /// Processing and editor helpers never own the session's preset library.
+    pub fn processing_copy(&self) -> Self {
+        Self {
+            id: self.id,
+            inputs: self.inputs.clone(),
+            outputs: self.outputs.clone(),
+            plugin: self.plugin.clone(),
+            controls: self.controls.clone(),
+            state: self.state.clone(),
+            presets: Default::default(),
+        }
+    }
     pub fn defaults(d: &Descriptor) -> BTreeMap<String, f32> {
         d.ports
             .iter()
@@ -571,7 +583,7 @@ pub fn fingerprint(file: &mut std::fs::File) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Job {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart: Vec<Id>,
@@ -610,6 +622,81 @@ pub mod diagnostic {
         pub sequence: u64,
         pub inputs: u64,
         pub outputs: u64,
+    }
+    // Only between consecutive publications on the same private worker
+    // channel. The receiver reconstructs the ordinary request on its control
+    // thread, so validation, scheduling and applied acknowledgements stay put.
+    #[derive(Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Scalar {
+        generation: u64,
+        rack: Id,
+        sequence: u64,
+        idle: bool,
+        inputs: u64,
+        outputs: u64,
+        processor: Id,
+        key: String,
+        before: f32,
+        value: f32,
+    }
+    impl Scalar {
+        pub fn between(old: &Job, next: &Request) -> Option<Self> {
+            let job = &next.job;
+            let (i, (a, b)) = old
+                .processors
+                .iter()
+                .zip(&job.processors)
+                .enumerate()
+                .find(|(_, (a, b))| a.controls != b.controls)?;
+            let (key, &value) = b
+                .controls
+                .iter()
+                .find(|(k, v)| a.controls.get(*k) != Some(*v))?;
+            let mut expected = old.clone();
+            expected.processors[i].set(key, value).ok()?;
+            if expected != *job {
+                return None;
+            }
+            Some(Self {
+                generation: job.generation,
+                rack: job.plan.id,
+                sequence: next.sequence,
+                idle: next.idle,
+                inputs: next.inputs,
+                outputs: next.outputs,
+                processor: a.id,
+                key: key.clone(),
+                before: a.controls[key],
+                value,
+            })
+        }
+
+        pub fn expand(self, base: &Request) -> Result<Request> {
+            if base.sequence.checked_add(1) != Some(self.sequence)
+                || base.job.generation != self.generation
+                || base.job.plan.id != self.rack
+            {
+                return Err("Stale worker control revision".into());
+            }
+            let mut job = base.job.clone();
+            let p = job
+                .processors
+                .iter_mut()
+                .find(|p| p.id == self.processor)
+                .ok_or("Unknown worker processor")?;
+            if p.controls.get(&self.key) != Some(&self.before) {
+                return Err("Worker control changed".into());
+            }
+            p.set(&self.key, self.value)?;
+            Ok(Request {
+                idle: self.idle,
+                job,
+                sequence: self.sequence,
+                inputs: self.inputs,
+                outputs: self.outputs,
+            })
+        }
     }
     // Independent of the supervisor's fixed-size heartbeat. One outbound
     // message at a time and bounded work even for a stalled peer.

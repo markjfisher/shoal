@@ -89,6 +89,13 @@ impl Authority {
         rx
     }
     pub fn save(&self, draft: &Session, token: String, rack_edit: bool) -> Result<u64> {
+        #[cfg(feature = "studio")]
+        let data = if draft.chains.is_some() {
+            crate::service::transfer::encode_layout(draft)?
+        } else {
+            serde_json::to_string(draft).map_err(|e| e.to_string())?
+        };
+        #[cfg(not(feature = "studio"))]
         let data = serde_json::to_string(draft).map_err(|e| e.to_string())?;
         let mut msg = self.message("layout", Some(data), Some(token), false);
         msg.edit = rack_edit;
@@ -124,6 +131,9 @@ impl State {
         self.data["service"] == "active" && self.data["fault"].is_null()
     }
     fn decode(mut v: Value) -> Result<Update> {
+        Self::read(&mut v, None)
+    }
+    fn read(v: &mut Value, hydrated: Option<Session>) -> Result<Update> {
         if !v["expect"].is_string() || v["code"].as_u64().unwrap_or(4) > 1 {
             return Err(v["message"]
                 .as_str()
@@ -135,12 +145,15 @@ impl State {
         if !matches!(phase, Phase::Live) {
             return Err("Incomplete service snapshot · reconnect".into());
         }
-        let doc: Session =
-            serde_json::from_value(v["document"].take()).map_err(|e| e.to_string())?;
+        let doc = match hydrated {
+            Some(s) => s,
+            None => serde_json::from_value(v["document"].take())
+                .map_err(|e| format!("Invalid session · check service and GUI versions · {e}"))?,
+        };
         doc.validate()?;
         let mut graph = protocol::decode(v["projection"].take())?;
         super::navigation::device_labels(&mut graph, &v["virtual_devices"]);
-        let racks = super::racks::Racks::decode(&v, &doc, &graph)?;
+        let racks = super::racks::Racks::decode(v, &doc, &graph)?;
         let view = View {
             generation: v["generation"].as_u64().ok_or("Missing generation")?,
             revision: v["sequence"].as_u64().ok_or("Missing sequence")?,
@@ -161,7 +174,7 @@ impl State {
             state: Arc::new(State {
                 doc,
                 volumes,
-                data: v,
+                data: v.take(),
                 racks,
             }),
         })
@@ -197,16 +210,52 @@ impl Attachment {
         let msg = authority.message("canvas", None, None, false);
         let slot: Slot = Arc::default();
         let weak = Arc::downgrade(&slot);
+        #[cfg(feature = "studio")]
+        let mut source = authority.clone();
         thread::spawn(move || {
             let mut instance = None;
+            #[cfg(feature = "studio")]
+            let mut cache = crate::service::transfer::Cache::default();
             let result = ipc::exchange(msg, |v| {
                 if let Some(id) = v["instance"].as_str()
                     && instance.get_or_insert_with(|| id.to_owned()) != id
                 {
                     return Err("Manager identity changed · reconnect".into());
                 }
+                #[cfg(feature = "studio")]
+                if v["document"]["chains"].is_array()
+                    || (v.get("session_view").is_some() && v["canvas_version"] != 2)
+                {
+                    return Err("Incompatible canvas · update both GUI and service".into());
+                }
                 let update = match ipc::incomplete_rack_view(&v) {
                     Some(reason) => FrameUpdate::Incomplete(reason.into()),
+                    #[cfg(feature = "studio")]
+                    None if v.get("session_view").is_some() => {
+                        let mut v = v;
+                        source.name = v["session"]
+                            .as_str()
+                            .ok_or("Missing canvas session")?
+                            .into();
+                        let Some(doc) = cache.resolve(
+                            v["session_view"].take(),
+                            v["instance"].as_str().ok_or("Missing service identity")?,
+                            |query| {
+                                let msg =
+                                    source.message("canvas-details", Some(query), None, false);
+                                let mut reply = Value::Null;
+                                ipc::exchange(msg, |v| {
+                                    reply = v;
+                                    Ok(())
+                                })?;
+                                Ok(reply)
+                            },
+                        )?
+                        else {
+                            return Ok(());
+                        }; // A newer revision is already on the subscription.
+                        FrameUpdate::Snapshot(State::read(&mut v, Some(doc))?)
+                    }
                     None => FrameUpdate::Snapshot(State::decode(v)?),
                 };
                 let slot = weak.upgrade().ok_or("Window closed")?;

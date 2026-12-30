@@ -325,7 +325,7 @@ impl Session {
         racks::validate(self)?;
         let mut racks_seen = HashSet::new();
         let mut processors = HashSet::new();
-        // Leave room for the catalog and graph in the 4 MiB service frame.
+        // Keep the existing aggregate admission limit independent of canvas size.
         let mut effect_bytes = 0;
         for chain in self.chains.iter().flatten() {
             let plan = &self

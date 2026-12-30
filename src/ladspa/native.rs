@@ -4,7 +4,7 @@ mod live;
 mod timing;
 use super::*;
 use rtrb::{Consumer, Producer, RingBuffer};
-use shoal::plugins::diagnostic::{Channel, Request};
+use shoal::plugins::diagnostic::{Channel, Request, Scalar};
 use std::{
     ffi::{CString, c_char},
     os::unix::net::UnixStream,
@@ -520,17 +520,27 @@ impl Handles {
         // SAFETY: only the main loop accesses this allocation.
         modern::tick();
         let c = unsafe { &mut *self.control };
-        let request = if c.owner.as_ref().is_some_and(|o| o.trial.enabled) {
-            match c.channel.receive::<Value>()? {
-                Some(v) if v["live_command"].is_object() => {
-                    c.owner.as_mut().unwrap().command(v["live_command"].clone());
-                    None
-                }
-                Some(v) => Some(serde_json::from_value(v).map_err(|e| e.to_string())?),
-                None => None,
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Publication {
+            Scalar(Scalar),
+            Live { live_command: Value },
+            Full(Box<Request>),
+        }
+        let request = match c.channel.receive::<Publication>()? {
+            Some(Publication::Scalar(delta)) => {
+                Some(delta.expand(&c.owner.as_ref().ok_or("Missing control base")?.request)?)
             }
-        } else {
-            c.channel.receive::<Request>()?
+            Some(Publication::Live { live_command }) => {
+                c.owner
+                    .as_mut()
+                    .filter(|o| o.trial.enabled)
+                    .ok_or("Live control unavailable")?
+                    .command(live_command);
+                None
+            }
+            Some(Publication::Full(r)) => Some(*r),
+            None => None,
         };
         if let Some(r) = request {
             if r.job.plan.inputs.len() != ni as usize || r.job.plan.outputs.len() != no as usize {

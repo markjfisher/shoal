@@ -268,7 +268,7 @@ impl Runner {
             if stamps(&self.paths)? != self.stamps {
                 return Err("Changed library · rescan".into());
             }
-            let mut processors = chain.processors.clone();
+            let mut processors = processing(&chain.processors);
             if let Some(a) = temp {
                 processors
                     .iter_mut()

@@ -325,10 +325,11 @@ impl Supervisor {
             }
             return if p.released == Some(n)
                 && !p.active()
-                && l.plan
-                    .as_ref()
-                    .is_some_and(|j| j.processors == chain.processors)
-            {
+                && l.plan.as_ref().is_some_and(|j| {
+                    j.processors.len() == 1
+                        && chain.processors.len() == 1
+                        && j.processors[0] == chain.processors[0].processing_copy()
+                }) {
                 Ok(true)
             } else {
                 Err("Live controls changed during graph edit · retry".into())

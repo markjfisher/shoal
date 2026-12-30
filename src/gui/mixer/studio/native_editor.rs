@@ -324,8 +324,7 @@ impl Editor {
         socket.set_nonblocking(true).map_err(|e| e.to_string())?;
         let worker = worker(s, t);
         let initial = if t.plugin.modern() {
-            let mut copy = t.clone();
-            copy.presets.clear();
+            let copy = t.processing_copy();
             serde_json::to_vec(&(copy, worker))
         } else {
             serde_json::to_vec(&t.controls)

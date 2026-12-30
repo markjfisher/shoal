@@ -81,8 +81,7 @@ fn parse(
     use std::os::{fd::OwnedFd, unix::net::UnixDatagram};
     use std::process::Stdio;
     let path = catalog::path(state, t)?;
-    let mut instance = t.clone();
-    instance.presets.clear();
+    let instance = t.processing_copy();
     let timeout = if instance.plugin.slow_lifecycle(&path) {
         8
     } else {

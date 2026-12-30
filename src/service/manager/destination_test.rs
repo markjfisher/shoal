@@ -31,6 +31,8 @@ fn native_destination() {
     let editor = Editor::open(path, doc).unwrap();
     let (feed, view, peer) = connect(&remote, 1);
     let mut m = Manager {
+        #[cfg(feature = "studio")]
+        canvas_view: Default::default(),
         #[cfg(feature = "production")]
         checkpoint_changed: false,
         #[cfg(feature = "production")]

@@ -29,6 +29,8 @@ An isolated service restart with a copy of the saved Jun-6 V processor reached b
 
 ## Structural edits after native patch changes
 
+**Owner accepted live structural editing after desktop testing.**
+
 A verified program can be newer than the worker’s graph description. While live patching owns the instrument, ordinary control updates are suppressed to protect that program. Sending a new graph without reconciling both copies could recreate the instrument or replay old controls.
 
 Shoal holds one graph request for up to 15 seconds while normal verification runs. The rack header shows the wait. A failed verification, different program, replaced worker or expired request cancels the graph edit. Pending patch recovery remains independent. Acknowledged scalar changes to the same program follow verification into the retained processor.
@@ -42,6 +44,8 @@ Using a private PipeWire server, isolated Xvfb and a disposable Wine overlay, se
 Both runs passed with the same worker PID through all five swaps and both external links present afterwards. Chorus insertion returned in 1.97 s with verification pending and 1.45 s after verification, excluding worker application. The volume value of 0.63 and saved instrument streams survived every swap. With one sustained note and no retrigger, sampled peaks were 0.155 before insertion and 0.218, 0.242, 0.211, 0.245 and 0.155 after successive swaps. These samples check continuity of the voice but cannot exclude short glitches. The invalid cable left the document and worker intact. Both private restarts reached bound in about 0.97 s. Existing worker crash and quarantine policies still apply.
 
 ## Concurrent native editors
+
+**Owner accepted multiple native editors after desktop testing.**
 
 Open an editor from each processor’s inspector. **Show** asks the window manager to raise an existing window. **Close native editor** affects just that processor. Editors remain active on the system graph and while visiting other racks. Close them before switching to View mode. Closing Shoal requests editor closure and drains queued changes while the service keeps running.
 

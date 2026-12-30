@@ -2,6 +2,8 @@
 
 30 December 2026 · Approved working direction · [Stage 1 measurements](discovery-headroom.md) · [Roadmap](../roadmap.md) · [Original measurements](session-capacity.md) · [Surge fidelity](surge-restore.md)
 
+**Progress.** [Stage 1 accepted](../delivered/014-discovery.md) · [Stage 2 implementation, measurements and desktop checks](../delivered/015-studio-ipc.md). The figures below are the original proposal. Stage 2 fetches missing details on subscription and revision changes so existing editing and undo always receive complete sessions. Revisit the subscription budget and separate shared file limits before any larger storage trial.
+
 **Discovery first.** Take the full catalogue out of routine service replies before increasing scan limits. Then remove preset libraries from processing requests and make the canvas independent of the saved document. Keep self-contained JSON, hex streams and the existing atomic publication protocol for the first capacity trial. No change to DSP admission or the live-patch default.
 
 The [4d64fdb4 investigation](session-capacity.md) correctly identified the first refusal. Its proposed 3 MiB trial fits two initial Pigments instances. The new workload needs **34,575,947 bytes of modern instances**, over eleven times that proposal. Even without any presets it exceeds 4 MiB. Increasing a shared constant would leave other independent failures.

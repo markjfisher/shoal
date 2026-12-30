@@ -59,7 +59,14 @@ fn send(p: &mut Patchbay, edit: Edit) {
     } else {
         "rack-plugin"
     };
-    p.managed.as_mut().unwrap().action = Some((op, serde_json::to_string(&edit).unwrap(), false));
+    let a = p.managed.as_mut().unwrap();
+    let body = match &a.state {
+        Some(s) if s.data["canvas_version"] == 2 => {
+            crate::service::transfer::encode_edit(&edit, &s.doc)
+        }
+        _ => serde_json::to_string(&edit).unwrap(),
+    };
+    a.action = Some((op, body, false));
 }
 fn lane(r: &Rack, id: Option<KeyId>) -> &str {
     r.inputs

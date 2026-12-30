@@ -4,7 +4,7 @@ use super::super::studio::Studio;
 use super::*;
 use shoal::plugins::{
     Job, RATE,
-    diagnostic::{Channel, Request},
+    diagnostic::{Channel, Request, Scalar},
 };
 
 #[cfg(feature = "production")]
@@ -223,7 +223,16 @@ impl Manager {
                 .find(|c| c.rack == chain.rack)
                 != Some(chain)
             {
-                self.studio.as_ref().unwrap().validate_native(chain)?;
+                let rack = draft
+                    .racks
+                    .iter()
+                    .flatten()
+                    .find(|r| r.plan.id == chain.rack)
+                    .ok_or("Missing processor rack")?;
+                self.studio
+                    .as_ref()
+                    .unwrap()
+                    .validate_native(chain, &rack.plan)?;
             }
         }
         Ok(())
@@ -409,15 +418,20 @@ impl Worker {
         {
             link.loading_until = Some(Instant::now() + Duration::from_secs(8));
         }
-        link.plan = Some(job.clone());
-        link.sent += 1;
-        link.io.send(&Request {
+        let request = Request {
             idle: !self.running,
             job,
-            sequence: link.sent,
+            sequence: link.sent + 1,
             inputs,
             outputs,
-        })?;
+        };
+        if let Some(change) = previous.and_then(|old| Scalar::between(old, &request)) {
+            link.io.send(&change)?;
+        } else {
+            link.io.send(&request)?;
+        }
+        link.plan = Some(request.job);
+        link.sent = request.sequence;
         link.last = Some(key);
         link.progress = Instant::now();
         Ok(())
