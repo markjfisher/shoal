@@ -57,19 +57,31 @@ impl Drop for Editor {
 }
 
 // Keep the action in one Inspector row through opening, saves and closure.
-fn editor_action(ui: &mut Ui, open: bool, enabled: bool, status: &str, color: Color32) -> Response {
+fn editor_action(
+    ui: &mut Ui,
+    show: Option<bool>,
+    enabled: bool,
+    status: &str,
+    color: Color32,
+) -> (Option<Response>, Response) {
     ui.horizontal(|ui| {
-        let label = if open {
+        let show = show.map(|ready| {
+            ui.add_enabled(ready, Button::new("Show"))
+                .on_hover_text("Raise native editor")
+        });
+        let label = if show.is_some() && ui.available_width() < 160. {
+            "Close"
+        } else if show.is_some() {
             "Close native editor"
         } else {
             "Open native editor…"
         };
-        let button = ui.add_enabled(enabled, Button::new(label));
+        let button = ui.add_enabled(enabled, Button::new(label).truncate());
         if !status.is_empty() {
             ui.add(Label::new(RichText::new(status).color(color)).truncate())
                 .on_hover_text(status);
         }
-        button
+        (show, button)
     })
     .inner
 }
@@ -172,25 +184,21 @@ impl Windows {
             } else {
                 "Changes save after each adjustment."
             };
-            ui.horizontal(|ui| {
-                if p.clicked(
-                    ui.add_enabled(e.ready && !e.exited, Button::new("Show"))
-                        .on_hover_text("Raise native editor"),
-                    "show_native",
-                ) {
-                    let _ = e.socket.send(b"raise");
-                }
-                if p.clicked(
-                    editor_action(ui, true, !e.exited, text, color).on_hover_text(help),
-                    "close_native",
-                ) {
-                    e.close();
-                }
-            });
+            let (show, close) =
+                editor_action(ui, Some(e.ready && !e.exited), !e.exited, text, color);
+            if let Some(show) = show
+                && p.clicked(show, "show_native")
+            {
+                let _ = e.socket.send(b"raise");
+            }
+            if p.clicked(close.on_hover_text(help), "close_native") {
+                e.close();
+            }
             return;
         }
         if p.clicked(
-            editor_action(ui, false, ready && !self.closing, "", DIM)
+            editor_action(ui, None, ready && !self.closing, "", DIM)
+                .1
                 .on_hover_text("Changes save after each adjustment."),
             "open_native",
         ) {
@@ -784,9 +792,16 @@ mod tests {
                     ui.set_width(width);
                     ui.style_mut().override_font_id = Some(FontId::proportional(16.));
                     ui.spacing_mut().button_padding = vec2(10., 7.);
-                    let action = editor_action(ui, open, true, status, GOLD);
+                    let (show, action) =
+                        editor_action(ui, open.then_some(true), true, status, GOLD);
+                    let first = if let Some(show) = show {
+                        assert_eq!(show.rect.y_range(), action.rect.y_range());
+                        show.rect.min
+                    } else {
+                        action.rect.min
+                    };
                     let next = ui.label("Identity & state");
-                    let layout = (action.rect.min, next.rect.min);
+                    let layout = (first, next.rect.min);
                     assert_eq!(*position.get_or_insert(layout), layout);
                     assert!(ui.min_rect().width() <= width + 1.);
                 });
