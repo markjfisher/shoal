@@ -6,7 +6,8 @@
 
 [Measurements and proposal](design/session-capacity.md) ready for review following [delivery 013](delivered/013-native-patch-sync.md). No change to limits, formats or defaults.
 
-- **Restore fidelity first.** Investigate Surge XT returning to the initial sound on restart with both live and synchronous edits. Recheck the oversized component separately before changing the stream limit.
+- **Immediate concern before installing more Arturia products.** Compact discovery results already consume 850,190 bytes (81% of 1 MiB) before paths. Another Pigments-sized descriptor would exhaust the catalogue. Review discovery headroom and scan diagnostics independently of session capacity.
+- Assess oversized streams separately following the [Surge XT restoration fix and isolated 446,100-byte check](design/surge-restore.md). The production guard remains 384 KiB.
 - Review bounded support for two Pigments racks and additional presets. Keep the wider storage redesign conditional on measured need.
 - Review default enablement after the restore checks. Retain the capability gate, synchronous fallback and explicit opt-out.
 

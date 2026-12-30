@@ -221,7 +221,7 @@ struct Host {
       XCloseDisplay(display);
   }
   virtual void restore(Json) = 0;
-  virtual void save(Json) = 0;
+  virtual void save(Json, bool program = false) = 0;
   virtual double current(int i) = 0;
   // A live editor can publish a second program while the first save is
   // pending. Keep bounded evidence of what this instance already loaded.
@@ -243,7 +243,7 @@ struct Host {
     put(msg, "controls", values);
     put(msg, "state", state);
     try {
-      save(state);
+      save(state, true);
       for (size_t i = 0; i < params.size(); i++)
         if (!params[i].ro) {
           double x = current(i);

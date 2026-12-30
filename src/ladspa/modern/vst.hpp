@@ -324,8 +324,11 @@ struct VstHost : Host,
     }
     return kResultFalse;
   }
+  // Ignore only the synchronous value notification from our own refresh.
+  // A program change arriving on another thread must still supersede capture.
+  inline static thread_local VstHost *refreshing = nullptr;
   tresult restartComponent(int32 f) override {
-    if (f & kParamValuesChanged) {
+    if ((f & kParamValuesChanged) && refreshing != this) {
       ++trial.epoch;
       dirty = true;
     }
@@ -564,7 +567,7 @@ struct VstHost : Host,
     if (t.load(o, "controller"))
       check(ctl->setState(&t) == kResultOk, "VST3 controller restore failed");
   }
-  void save(Json o) override {
+  void save(Json o, bool program) override {
     sync();
     Stream s, t;
     if (stateful) {
@@ -577,6 +580,21 @@ struct VstHost : Host,
     check(!t.overflow, "VST3 controller state exceeds 384 KiB");
     if (r == kResultOk && t.data.size())
       t.save(o, "controller");
+    else if (program && midi && separate && !s.data.empty() &&
+             (r == kNotImplemented || r == kResultOk)) {
+      // A split instrument with no controller stream can still expose the
+      // previous program's cached scalars. Refresh from the captured component
+      // before enumerating them, as on restore. JUCE can refresh and then
+      // return kNotImplemented. Never reload the running component.
+      struct Scope {
+        VstHost *previous;
+        ~Scope() { refreshing = previous; }
+      } scope{exchange(refreshing, this)};
+      s.pos = 0;
+      auto result = ctl->setComponentState(&s);
+      check(result == kResultOk || result == kNotImplemented,
+            "VST3 program controller sync failed");
+    }
   }
   void activate(double rate, int frames) override {
     ProcessSetup setup{kRealtime, kSample32, frames, rate};

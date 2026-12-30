@@ -224,7 +224,7 @@ struct ClapHost : Host {
       check(state && state->load(p, &s), "CLAP restore failed");
     }
   }
-  void save(Json o) override {
+  void save(Json o, bool) override {
     if (state) {
       Blob b;
       clap_ostream_t s{&b, [](auto s, const void *p, uint64_t n) -> int64_t {

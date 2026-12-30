@@ -310,6 +310,66 @@ with ExitStack() as stack:
         # The transient MIDI player disconnects after note release. Wait for
         # that topology change before requesting a revision-checked save.
         player.wait(timeout=8)
+        def restart():
+            f.p = f.start(*f.base, "serve-live", str(f.server.pid),
+                          hashlib.sha256(f.session.read_bytes()).hexdigest())
+            f.wait(lambda s: not s["studio"]["scanning"], timeout=15)
+            f.edit("activate")
+            f.pid = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound")["muted_workers"][0]["pid"]
+        # Optional deterministic audio check on the stock XT 1.3.4 Templates
+        # bank. The rack transposes MIDI 48 up one octave to middle C.
+        wave = os.getenv("SHOAL_TEST_WAVE")
+        if wave:
+            assert wave in ("saw", "sine", "square")
+            notes = bytes.fromhex("00903060 40803000") * 300 + bytes.fromhex("00ff2f00")
+            path.write_bytes(bytes.fromhex("4d546864 00000006 0000 0001 0060 4d54726b")
+                             + len(notes).to_bytes(4, "big") + notes)
+            f.start(*player.args)
+
+        def spectrum(name, expected):
+            import cmath, math, statistics, struct
+
+            if name != "receiver":
+                f.start(probe, str(f.server.pid), "0", "1024", "1", "500", "0", name)
+                for _ in range(100):
+                    if name + ":lane-0" in f.run("pw-link", "-r", REMOTE, "-i"):
+                        break
+                    time.sleep(0.05)
+                output = next(line.strip() for line in f.run("pw-link", "-r", REMOTE, "-o").splitlines()
+                              if f.rack in line)
+                f.run("pw-link", "-r", REMOTE, output, name + ":lane-0")
+
+            # Collect fresh blocks only. Allow time for the managed MIDI
+            # route and note onset, then score ten Hann-windowed segments.
+            with (Path(f.env["XDG_RUNTIME_DIR"]) / name).open("rb", buffering=0) as pcm:
+                start = struct.unpack("I", pcm.read(4))[0]
+                for _ in range(120):
+                    pcm.seek(0)
+                    count, error = struct.unpack("II", pcm.read(8))
+                    if count >= start + 96:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError((name, start, count, error))
+                pcm.seek(32 + (count - 40) * 4096)
+                samples = struct.unpack("40960f", pcm.read(40960 * 4))
+            ratios = []
+            for off in range(0, len(samples), 4096):
+                window = [v * (1 - math.cos(2 * math.pi * i / 4096))
+                          for i, v in enumerate(samples[off:off + 4096])]
+                amps = [abs(sum(v * cmath.exp(-2j * math.pi * 261.625565 * k * i / 48000)
+                                for i, v in enumerate(window))) for k in (1, 2, 3)]
+                if amps[0] > 0.1:
+                    ratios.append((amps[1] / amps[0], amps[2] / amps[0]))
+            assert len(ratios) >= 6, (name, "insufficient signal")
+            actual = tuple(map(statistics.median, zip(*ratios)))
+            target = {"saw": (0.5, 1/3), "sine": (0, 0), "square": (0, 1/3)}[expected]
+            assert all(abs(a - b) < 0.04 for a, b in zip(actual, target)), (name, expected, actual)
+            print("PASS", name, expected, "H2/H1, H3/H1", actual)
+
+        if wave:
+            spectrum("receiver", "saw")
+
         for _ in range(60):
             if f"@shoal.fx.{f.pid}@" in Path("/proc/net/unix").read_text():
                 break
@@ -395,7 +455,10 @@ with ExitStack() as stack:
                 previous = None
                 # Patch forward, category forward, patch back. The last
                 # program on the studio install has 157,483 bytes of state.
-                for arrow in (0.294, 0.194, 0.28):
+                arrows = (0.294, 0.194, 0.28)
+                if wave:
+                    arrows = {"saw": (0.294, 0.28), "sine": (0.294,), "square": (0.294, 0.294)}[wave]
+                for arrow in arrows:
                     click(arrow, 0.085)
                     if "SHOAL_LIVE_PATCH" in display:
                         # Only a revision crosses the editor socket. The manager
@@ -472,12 +535,14 @@ with ExitStack() as stack:
                 a.send(b"close")
                 assert editor.wait(timeout=4) == 0
                 print(
-                    "PASS Surge XT full editor, repaint, three patch saves, Scene B click and close"
+                    "PASS Surge XT full editor, repaint, patch saves, Scene B click and close"
                 )
             finally:
                 if editor.poll() is None:
                     editor.kill()
                     editor.wait()
+        if wave:
+            spectrum("receiver", wave)
         if "SHOAL_LIVE_PATCH" in display:
             # Stop a real fresh-instance verifier before it can publish. Only
             # signal direct children of the private service launched above.
@@ -494,13 +559,6 @@ with ExitStack() as stack:
                             pass
                     time.sleep(0.005)
                 raise AssertionError("Missing verifier")
-
-            def restart():
-                f.p = f.start(*f.base, "serve-live", str(f.server.pid),
-                              hashlib.sha256(f.session.read_bytes()).hexdigest())
-                f.wait(lambda s: not s["studio"]["scanning"], timeout=15)
-                f.edit("activate")
-                f.pid = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound")["muted_workers"][0]["pid"]
 
             def pending(s):
                 return s.get("patch_recovery", {}).get(f.rack, {})
@@ -533,6 +591,8 @@ with ExitStack() as stack:
             data = copy.read_bytes()
             assert copy.stat().st_mode & 0o777 == 0o600
             assert json.loads(data[32:])[f.rack]["snapshot"]["controls"][command["key"]] == 0.55
+            if wave:
+                spectrum("verified", wave)
             print("PASS failed verifier, shutdown flush, verified restart")
             f.p.kill()
             f.p.wait(3)
@@ -551,6 +611,8 @@ with ExitStack() as stack:
             proc = json.loads(f.session.read_bytes())["chains"][0]["processors"][0]
             assert proc["controls"][command["key"]] == 0.55
             assert backup.read_bytes() == original
+            if wave:
+                spectrum("recovered", wave)
             print("PASS forced termination, worker loss and explicit recovery")
             f.stop()
             copy.write_bytes(data)
@@ -573,6 +635,10 @@ with ExitStack() as stack:
             assert not f.wait().get("patch_recovery_error")
             assert backup.read_bytes() == original
             print("PASS committed copy ignored and damaged checkpoint isolated")
+        if wave:
+            f.stop()
+            restart()
+            spectrum("cold", wave)
         # A stopped editor loads the saved state into a fresh instance.
         a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
         with a, b:
