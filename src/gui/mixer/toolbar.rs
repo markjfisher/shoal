@@ -105,12 +105,15 @@ pub(super) fn midi(
 ) -> bool {
     let mut clicked = false;
     strip(ui, Strip::Midi, |ui| {
-        let route = if thru {
-            "MIDI In → MIDI Out"
-        } else {
-            "MIDI In → plugins"
-        };
-        ui.add(Label::new(RichText::new(route).color(VIOLET)).extend());
+        ui.add(Label::new(RichText::new("MIDI In").color(VIOLET)).extend());
+        let (arrow, _) = ui.allocate_exact_size(vec2(14., 12.), Sense::hover());
+        ui.painter().arrow(
+            arrow.left_center(),
+            vec2(arrow.width(), 0.),
+            Stroke::new(1.5, VIOLET),
+        );
+        let destination = if thru { "MIDI Out" } else { "plugins" };
+        ui.add(Label::new(RichText::new(destination).color(VIOLET)).extend());
         divider(ui);
         ui.add(Label::new(listen).extend());
         ui.add(Label::new(RichText::new(format!("·  {send}")).color(DIM)).extend());
@@ -131,32 +134,39 @@ mod tests {
     fn midi_text_aligns_with_settings_and_wraps_inside_the_pane() {
         let ctx = Context::default();
         for width in [1080., 360., 240.] {
-            for enabled in [true, false] {
-                let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                    ui.set_width(width);
-                    midi(ui, false, "All channels", "Keep channel", 0, enabled);
-                    assert!(ui.min_rect().width() <= width + 1.);
-                });
-                output.textures_delta.clear();
-                let labels: Vec<_> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| {
-                        if let Shape::Text(t) = &shape.shape {
-                            Some((t.galley.text(), t.pos.y + t.galley.size().y / 2.))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                assert_eq!(labels.len(), 5, "{labels:?}");
-                if width > 900. {
-                    assert!(
-                        labels.iter().all(|(_, y)| (y - labels[0].1).abs() <= 1.),
-                        "{labels:?}"
+            for thru in [false, true] {
+                for enabled in [true, false] {
+                    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                        ui.set_width(width);
+                        midi(ui, thru, "All channels", "Keep channel", 0, enabled);
+                        assert!(ui.min_rect().width() <= width + 1.);
+                    });
+                    output.textures_delta.clear();
+                    let labels: Vec<_> = output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| {
+                            if let Shape::Text(t) = &shape.shape {
+                                Some((t.galley.text(), t.pos.y + t.galley.size().y / 2.))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    assert_eq!(labels.len(), 6, "{labels:?}");
+                    assert_eq!(labels[0].0, "MIDI In");
+                    assert_eq!(
+                        labels[1],
+                        (if thru { "MIDI Out" } else { "plugins" }, labels[0].1)
                     );
-                } else {
-                    assert!(labels[4].1 > labels[0].1, "{labels:?}");
+                    if width > 900. {
+                        assert!(
+                            labels.iter().all(|(_, y)| (y - labels[0].1).abs() <= 1.),
+                            "{labels:?}"
+                        );
+                    } else {
+                        assert!(labels[5].1 > labels[0].1, "{labels:?}");
+                    }
                 }
             }
         }
