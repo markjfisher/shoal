@@ -36,13 +36,28 @@ pub(super) struct Patch {
     failure: Option<String>,
     serial: u64,
     checked: Option<u64>,
+    releasing: Option<(u64, Arc<Snapshot>)>,
+    released: Option<u64>,
 }
 impl Patch {
     pub(super) fn active(&self) -> bool {
         self.rev.program != 0
     }
     fn ready(&self) -> bool {
-        self.snapshot.is_some() && !self.busy && self.awaiting.is_none()
+        self.snapshot.is_some() && !self.busy && self.awaiting.is_none() && self.releasing.is_none()
+    }
+    fn verified_for_graph(&self, program: u64) -> Result<Option<Arc<Snapshot>>> {
+        if self.rev.program != program {
+            return Err("Native program changed · review graph and retry".into());
+        }
+        if let Some(e) = &self.failure {
+            return Err(format!("Graph unchanged · {e}"));
+        }
+        Ok(if self.saved && self.ready() {
+            self.snapshot.clone()
+        } else {
+            None
+        })
     }
     fn matches(&self, rev: Revision, candidate: &Arc<Snapshot>) -> bool {
         self.ready()
@@ -185,6 +200,26 @@ impl Link {
             return false;
         };
         let answer = row.remove("answer").unwrap_or_default();
+        if let Some((n, _)) = &self.patch.releasing
+            && answer[0] == *n
+        {
+            let p = &mut self.patch;
+            let (n, s) = p.releasing.take().unwrap();
+            p.awaiting = None;
+            if answer[1] == true {
+                // The worker adopted this exact verified bank as its schedule
+                // baseline. Mirror that acknowledgement even if the client left.
+                let proc = &mut self.plan.as_mut().unwrap().processors[0];
+                proc.controls.clone_from(&s.controls);
+                proc.state.clone_from(&s.state);
+                *p = Patch {
+                    serial: n,
+                    released: Some(n),
+                    ..Patch::default()
+                };
+                return true;
+            }
+        }
         let Some(v) = row.remove("live_patch") else {
             return false;
         };
@@ -258,6 +293,64 @@ impl Supervisor {
             .get(&id)
             .and_then(|w| w.native.as_ref())
             .is_some_and(|l| l.patch.active())
+    }
+    pub(in crate::service::manager) fn patch_owner(&self, id: Id) -> Option<(u64, u64)> {
+        let w = self.workers.get(&id)?;
+        let p = &w.native.as_ref()?.patch;
+        p.active().then_some((w.generation, p.rev.program))
+    }
+
+    pub(in crate::service::manager) fn handoff(
+        &mut self,
+        chain: &shoal::plugins::Chain,
+        (generation, program): (u64, u64),
+        sent: &mut Option<u64>,
+    ) -> Result<bool> {
+        let id = chain.rack;
+        let w = self
+            .workers
+            .get_mut(&id)
+            .filter(|w| {
+                w.generation == generation
+                    && w.binding.is_some()
+                    && self.live_gate.as_ref().and_then(|g| g.generations.get(&id))
+                        == Some(&generation)
+            })
+            .ok_or("Live worker changed")?;
+        let l = w.native.as_mut().ok_or("Missing live worker")?;
+        let p = &l.patch;
+        if let Some(n) = *sent {
+            if p.releasing.as_ref().is_some_and(|r| r.0 == n) {
+                return Ok(false);
+            }
+            return if p.released == Some(n)
+                && !p.active()
+                && l.plan
+                    .as_ref()
+                    .is_some_and(|j| j.processors == chain.processors)
+            {
+                Ok(true)
+            } else {
+                Err("Live controls changed during graph edit · retry".into())
+            };
+        }
+        let Some(s) = p.verified_for_graph(program)? else {
+            return Ok(false);
+        };
+        if l.feedback["applied"] != l.sent {
+            return Ok(false);
+        }
+        let [proc] = chain.processors.as_slice() else {
+            return Err("Instrument changed".into());
+        };
+        if proc.controls != s.controls || proc.state != s.state {
+            return Err("Verified patch changed".into());
+        }
+        let n = l.command(json!({"release":&*s,"program":program,"edit":p.rev.edit}))?;
+        l.patch.releasing = Some((n, s));
+        l.patch.awaiting = Some(n);
+        *sent = Some(n);
+        Ok(false)
     }
     pub(in crate::service::manager) fn canvas_patches(&self, v: &mut Value) {
         for (rack, w) in &self.workers {
@@ -538,6 +631,60 @@ mod tests {
         v["snapshot"] = json!({"controls":{"param-7":x}});
         v
     }
+    #[test]
+    fn graph_waits_for_latest_verified_bank_and_refuses_supersession() {
+        let j = job();
+        let mut p = Patch::default();
+        p.observe(&j, capture(1, 0.75), Value::Null).unwrap();
+        assert!(p.verified_for_graph(1).unwrap().is_none());
+        p.saved = true;
+        p.awaiting = Some(2);
+        assert!(p.verified_for_graph(1).unwrap().is_none());
+        let mut edit = frame(1, 1);
+        edit["port"] = json!(0);
+        edit["value"] = json!(0.25);
+        p.observe(&j, edit, Value::Null).unwrap();
+        assert!(p.verified_for_graph(1).unwrap().is_none());
+        p.saved = true;
+        assert_eq!(
+            p.verified_for_graph(1).unwrap().unwrap().controls["param-7"],
+            0.25
+        );
+        p.observe(&j, capture(2, 0.25), Value::Null).unwrap();
+        assert!(p.verified_for_graph(1).is_err());
+        p.failure = Some("Restore failed".into());
+        assert!(p.verified_for_graph(2).is_err());
+        assert!(p.active());
+    }
+    #[test]
+    fn only_matching_worker_release_adopts_bank_without_replay() {
+        let mut link = Link::setup(&mut std::process::Command::new("unused")).unwrap();
+        let j = job();
+        link.patch
+            .observe(&j, capture(1, 0.75), Value::Null)
+            .unwrap();
+        link.plan = Some(j);
+        link.patch.saved = true;
+        for n in [2, 3] {
+            link.patch.serial = n;
+            link.patch.releasing = Some((n, link.patch.snapshot.clone().unwrap()));
+            link.patch.awaiting = Some(n);
+            assert!(!link.read_patch(&mut json!({"answer":[n-1,true]})));
+            assert!(link.patch.active());
+            assert_eq!(
+                link.plan.as_ref().unwrap().processors[0].controls["param-7"],
+                0.5
+            );
+            link.read_patch(&mut json!({"answer":[n,n==3]}));
+        }
+        assert!(!link.patch.active());
+        assert_eq!(link.patch.released, Some(3));
+        assert_eq!(
+            link.plan.as_ref().unwrap().processors[0].controls["param-7"],
+            0.75
+        );
+    }
+
     #[test]
     fn verification_is_bound_to_the_exact_program_and_acknowledged_edits() {
         let j = job();

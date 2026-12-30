@@ -310,6 +310,8 @@ impl Navigation {
                         Color32::LIGHT_RED,
                         format!("Worker failed · {fault} · restart required"),
                     );
+                } else if state.data["studio"]["waiting_graph"] == id.to_string() {
+                    ui.colored_label(GOLD, "Waiting for verified patch before graph edit…");
                 } else if state.data["live_studio"].is_object() && worker.state == "stopped" {
                     ui.colored_label(
                         GOLD,

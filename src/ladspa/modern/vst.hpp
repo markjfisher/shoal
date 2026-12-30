@@ -656,6 +656,7 @@ struct VstHost : Host,
     in.count = outgoing.count = 0;
     // Once the native instrument owns the bank, a queued pre-patch
     // schedule must never replay an old scalar into the new program.
+    resumeControls();
     if (!trial.owned) {
       for (size_t i = 0; i < params.size(); i++)
         if (!params[i].ro && previous[i] != pending[i]) {

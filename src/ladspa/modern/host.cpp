@@ -186,6 +186,17 @@ struct Host {
   vector<vector<float>> buffers[2];
   vector<double> pending, previous;
   unique_ptr<atomic<double>[]> feedback, appliedInputs;
+  // Audio thread only. Adopt what is already sounding before comparing
+  // ordinary graph controls. Replaying an entire bank can reset a preset.
+  void resumeControls() {
+    if (trial.owned != LivePatch::Released)
+      return;
+    for (size_t i = 0; i < params.size(); ++i)
+      if (!params[i].ro)
+        previous[i] = pending[i] = float(appliedInputs[i].load());
+    auto expected = LivePatch::Released;
+    trial.owned.compare_exchange_strong(expected, LivePatch::Ordinary);
+  }
   struct DisplayValue {
     double raw = NAN;
     string text;
@@ -590,7 +601,10 @@ extern "C" const char *fx_capture(Host *h) {
     return nullptr;
   }
 }
-extern "C" void fx_set(Host *h, int i, float x) { h->pending[i] = x; }
+extern "C" void fx_set(Host *h, int i, float x) {
+  h->resumeControls();
+  h->pending[i] = x;
+}
 extern "C" float *fx_plane(Host *h, int side, int i) {
   return h->buffers[side][i].data();
 }
@@ -684,7 +698,7 @@ void Host::tick() {
   // and enumerating a bridged controller. Further changes supersede this
   // capture before we ask the controller for any opaque state.
   if (changed && trial.enabled) {
-    trial.owned = true;
+    trial.owned = LivePatch::Live;
     trial.program = ++trial.epoch;
     trial.revision = 0;
     trial.capture.clear();

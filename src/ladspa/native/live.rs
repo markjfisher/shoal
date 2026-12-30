@@ -4,6 +4,7 @@ use super::*;
 use std::ffi::CStr;
 
 unsafe extern "C" {
+    fn fx_live_release(id: *const c_char, program: u64, edit: u64) -> bool;
     fn fx_live_report(id: *const c_char) -> *const c_char;
     fn fx_live_set(id: *const c_char, program: u64, edit: u64, port: i32, value: f32) -> bool;
 }
@@ -34,6 +35,23 @@ impl Owner {
             let id = self.identity()?;
             if v["generation"] != self.request.job.generation {
                 return None;
+            }
+            if let Some(snapshot) = v.get("release") {
+                if self.applied != self.request.sequence || !self.next.is_empty() {
+                    return None;
+                }
+                let s: shoal::plugins::Snapshot = serde_json::from_value(snapshot.clone()).ok()?;
+                let p = &mut self.request.job.processors[0];
+                p.plugin.check_snapshot(&s.controls, &s.state).ok()?;
+                // SAFETY: same checked owner and control thread as fx_live_set.
+                if !unsafe {
+                    fx_live_release(id.as_ptr(), v["program"].as_u64()?, v["edit"].as_u64()?)
+                } {
+                    return None;
+                }
+                p.controls = s.controls;
+                p.state = s.state;
+                return Some(true);
             }
             if v["check"] == true {
                 return Some(true);

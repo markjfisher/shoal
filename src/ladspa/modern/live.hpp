@@ -2,7 +2,8 @@
 // invalidates any unconsumed scalar before the next process call.
 struct LivePatch {
   bool enabled = false, reflecting = false;
-  atomic<bool> owned{false};
+  enum Ownership { Ordinary, Live, Released };
+  atomic<Ownership> owned{Ordinary};
   atomic<uint64_t> epoch{0};
   uint64_t program = 0, revision = 0;
   bool collecting = false;

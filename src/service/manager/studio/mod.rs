@@ -8,6 +8,8 @@ use shoal::{
 };
 use std::process::{Command, Stdio};
 mod discovery;
+#[cfg(feature = "production")]
+mod handoff;
 mod runner;
 pub(super) use runner::Runner;
 #[cfg(feature = "production")]
@@ -51,6 +53,8 @@ pub(super) struct Capture {
 }
 pub(super) struct Studio {
     pub(super) capture: Option<Capture>,
+    #[cfg(feature = "production")]
+    handoff: Option<handoff::Pending>,
     scan: discovery::Scan,
     generation: u64,
     jobs: HashMap<Id, Runner>,
@@ -74,6 +78,8 @@ impl Studio {
         };
         Ok(Self {
             capture: None,
+            #[cfg(feature = "production")]
+            handoff: None,
             scan: discovery::Scan::new(path, session)?,
             jobs: HashMap::new(),
             temporary: HashMap::new(),
@@ -98,6 +104,10 @@ impl Studio {
     }
     pub fn report(&self, session: &Session) -> Value {
         let mut v = json!({"lv2":cfg!(feature="lv2"),"catalog":self.scan.summary(),"scanning":self.scan.busy(),"runners":{},"temporary":{},"faults":self.faults});
+        #[cfg(feature = "production")]
+        if let Some(h) = &self.handoff {
+            v["waiting_graph"] = json!(h.base.rack);
+        }
         // Editors and precision helpers need only exact session bindings,
         // including when the browser has never been opened.
         for i in session.chains.iter().flatten().flat_map(|c| &c.processors) {
@@ -296,6 +306,9 @@ impl Manager {
         {
             return Err("Wrong adjustment lifetime".into());
         }
+        self.apply_plugin_edit(edit, msg.expect.as_deref().unwrap(), reply)
+    }
+    fn apply_plugin_edit(&mut self, edit: Edit, ticket: &str, reply: &Reply) -> Result<String> {
         let expected = self.expect();
         let st = self.studio.as_mut().unwrap();
         if matches!(
@@ -333,7 +346,7 @@ impl Manager {
                     keys: vec![],
                     structural: true,
                     expected,
-                    ticket: msg.expect.clone().unwrap(),
+                    ticket: ticket.to_owned(),
                     reply: Reply {
                         client: reply.client.clone(),
                         queue: reply.queue.clone(),
@@ -415,8 +428,10 @@ impl Manager {
             | Edit::Recover { rack } => rack,
         };
         #[cfg(feature = "production")]
-        if self.muted.as_ref().is_some_and(|sup| sup.patch_active(id)) {
-            return Err("Live patch owns controls · stop the rack before structural edits".into());
+        if !matches!(edit, Edit::Modular { .. })
+            && self.muted.as_ref().is_some_and(|sup| sup.patch_active(id))
+        {
+            return Err("Use live controls for this program".into());
         }
         let mut draft = self.editor.base.clone();
         let plan = &mut draft
@@ -465,8 +480,9 @@ impl Manager {
                 }
                 return self.save_chain(draft, id, true);
             }
-            if unity && !plan.connect_returns() {
-                return Err("Review mixer assignment".into());
+            #[cfg(feature = "production")]
+            if st.handoff.as_ref().is_some_and(|h| h.base.rack == id) {
+                return Err("Graph edit already pending".into());
             }
             for new in &chain.processors {
                 if let Some(old) = c.processors.iter().find(|p| p.id == new.id)
@@ -474,6 +490,32 @@ impl Manager {
                 {
                     return Err("Use the parameter editor for existing processors".into());
                 }
+            }
+            #[cfg(feature = "production")]
+            if let Some(owner) = self.muted.as_ref().and_then(|sup| sup.patch_owner(id)) {
+                if st.handoff.is_some() {
+                    return Err("Another graph edit is pending".into());
+                }
+                st.handoff = Some(handoff::Pending {
+                    owner,
+                    sent: None,
+                    started: Instant::now(),
+                    base: c.clone(),
+                    session: draft.uuid.clone(),
+                    plan: plan.clone(),
+                    chain,
+                    unity,
+                    ticket: ticket.to_owned(),
+                    reply: Reply {
+                        client: reply.client.clone(),
+                        queue: reply.queue.clone(),
+                        canvas: false,
+                    },
+                });
+                return Ok(String::new());
+            }
+            if unity && !plan.connect_returns() {
+                return Err("Review mixer assignment".into());
             }
             let structural = c.processors != chain.processors;
             let keys = chain
@@ -513,7 +555,7 @@ impl Manager {
                     keys,
                     structural,
                     expected,
-                    ticket: msg.expect.clone().unwrap(),
+                    ticket: ticket.to_owned(),
                     reply: Reply {
                         client: reply.client.clone(),
                         queue: reply.queue.clone(),
@@ -673,7 +715,7 @@ impl Manager {
                             key: port,
                             value,
                             started: Instant::now(),
-                            ticket: msg.expect.clone().unwrap(),
+                            ticket: ticket.to_owned(),
                             reply: Reply {
                                 client: reply.client.clone(),
                                 queue: reply.queue.clone(),
@@ -731,7 +773,7 @@ impl Manager {
                 keys: key.into_iter().filter(|_| !editor_snapshot).collect(),
                 structural,
                 expected,
-                ticket: msg.expect.clone().unwrap(),
+                ticket: ticket.to_owned(),
                 reply: Reply {
                     client: reply.client.clone(),
                     queue: reply.queue.clone(),
@@ -817,6 +859,9 @@ impl Manager {
         }
         self.sequence = published + 1;
         self.refresh();
+        self.graph_reply(result, ticket, reply);
+    }
+    fn graph_reply(&mut self, result: Result<String>, ticket: String, reply: Reply) {
         let v = match result {
             Ok(text) => {
                 self.remember(ticket.clone(), text.clone(), Outcome::Complete);

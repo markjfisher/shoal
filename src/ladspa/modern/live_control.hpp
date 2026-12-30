@@ -7,6 +7,36 @@ static Host *liveOwner(const char *identity) {
   return h->midi && h->module->vst && h->editor ? h : nullptr;
 }
 
+extern "C" bool fx_live_release(const char *id, uint64_t program,
+                                uint64_t revision) try {
+  auto h = liveOwner(id);
+  if (!h)
+    return false;
+  auto &t = h->trial;
+  auto current = [&] {
+    return t.active() && t.program == program && t.epoch == program &&
+           t.revision == revision && !h->dirty && !t.collecting &&
+           t.slot == LivePatch::Free && t.gestures.empty() &&
+           t.failure.empty() && t.capture.empty();
+  };
+  if (!current())
+    return false;
+  // End the editor protocol before changing its mode. Closing the view
+  // can itself deliver a final gesture or program notification.
+  if (h->client >= 0) {
+    message(h->client, "closed");
+    h->detach();
+    if (!current())
+      return false;
+  }
+  t.enabled = false;
+  t.program = t.revision = 0;
+  t.owned = LivePatch::Released;
+  return true;
+} catch (...) {
+  return false;
+}
+
 extern "C" bool fx_live_set(const char *id, uint64_t program, uint64_t revision,
                             int port, float value) {
   auto h = liveOwner(id);

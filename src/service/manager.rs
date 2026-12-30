@@ -255,6 +255,8 @@ pub fn run(
             #[cfg(feature = "production")]
             m.poll_live_patch();
             #[cfg(feature = "production")]
+            m.poll_handoff();
+            #[cfg(feature = "production")]
             m.advance_switch(sent);
         }
         #[cfg(feature = "service-qa")]
@@ -1834,6 +1836,11 @@ impl Manager {
         } else {
             self.edit(&msg, &ticket)
         };
+        #[cfg(feature = "production")]
+        if plugin && result.is_ok() && self.studio.as_ref().is_some_and(|s| s.waiting(&msg)) {
+            self.refresh();
+            return Value::Null;
+        }
         #[cfg(feature = "studio")]
         if plugin && self.studio.as_ref().is_some_and(|s| s.capture.is_some()) {
             return Value::Null;
