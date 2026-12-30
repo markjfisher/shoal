@@ -4,6 +4,8 @@
 
 **Review build `ab3513a0e0305be8` met the one-second target on both tested patch pairs.** The trial stays off by default. Only a service explicitly started with `SHOAL_LIVE_PATCH=1` can authorise it. No installation or startup configuration change was made.
 
+Owner accepted after desktop testing of live volume and macro edits, rapid browsing, unrelated rack edits, editor closure during verification and verified restart. See the [subsequent compatibility investigation](pigments-parameters.md).
+
 ## Boundary and safety
 
 - A bound, supervised modular instrument rack must have one VST3 processor with MIDI and editor evidence and one matching native host. The service admits a specific worker generation. Stopped racks, other formats, ambiguous ownership and multi-processor racks retain synchronous verification.
