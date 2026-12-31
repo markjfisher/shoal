@@ -18,6 +18,14 @@ pub(super) fn home() -> PathBuf {
 
 pub(in crate::gui) struct Browser(Option<Child>);
 impl Browser {
+    pub(super) fn performance() -> Result<Self> {
+        Self::open(
+            &home().join("shoal-performance.csv").to_string_lossy(),
+            true,
+            "CSV | *.csv",
+            "Export Performance history",
+        )
+    }
     pub(super) fn session(file: &str, export: bool) -> Result<Self> {
         Self::open(
             file,

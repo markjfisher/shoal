@@ -62,11 +62,21 @@ pub struct Navigation {
 }
 
 impl Navigation {
+    pub(super) fn reset_navigation(&mut self) {
+        let performance = std::mem::take(&mut self.performance);
+        *self = Self {
+            performance,
+            ..Default::default()
+        };
+    }
     pub(super) fn inventory(&mut self) {
         self.mixer = None;
         self.devices.open = true;
     }
-    pub(super) fn performance_panel(&mut self) {
+    pub(super) fn performance_panel(&mut self, ctx: &Context) {
+        if self.performance.open {
+            ctx.send_viewport_cmd_to(performance::id(), ViewportCommand::Focus);
+        }
         self.performance.open = true;
     }
     pub fn idle(&self) -> bool {
@@ -83,7 +93,6 @@ impl Navigation {
         self.patch.stereo = false;
         self.defs = Default::default();
         self.devices = Default::default();
-        self.performance = Default::default();
         if restore {
             self.revision = None;
         } else {

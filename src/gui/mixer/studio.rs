@@ -38,7 +38,7 @@ pub(crate) struct Panel {
     unity: bool,
     selected: Option<KeyId>,
     field: Option<(KeyId, String)>,
-    slot: Levels,
+    pub(in crate::gui) slot: Levels,
     pub shown: Value,
     remove: Option<KeyId>,
     message: String,

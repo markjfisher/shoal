@@ -1539,6 +1539,16 @@ impl Manager {
         if msg.remote != self.remote || msg.session != self.name {
             return error(2, "Wrong remote or session");
         }
+        #[cfg(feature = "private-d5")]
+        if msg.op == "performance"
+            && !msg.edit
+            && let Some(s) = &self.muted
+            && s.diagnostic
+        {
+            let mut v = json!({"version":1,"code":0,"instance":self.instance,"racks":{}});
+            s.reports(&mut v, self.sequence, true);
+            return v;
+        }
         #[cfg(feature = "studio")]
         if matches!(msg.op.as_str(), "catalog-index" | "catalog-descriptor") {
             return match &self.studio {

@@ -882,10 +882,7 @@ fn over_floating_window(ui: &Ui, nav: &Navigation) -> bool {
         .is_some_and(|panel| panel.browsing_parameters());
     #[cfg(not(feature = "studio"))]
     let parameters = false;
-    (parameters
-        || nav.devices_open()
-        || nav.performance_open()
-        || nav.patch.managed.as_ref().is_some_and(|a| a.open))
+    (parameters || nav.devices_open() || nav.patch.managed.as_ref().is_some_and(|a| a.open))
         && ui
             .ctx()
             .pointer_latest_pos()

@@ -232,7 +232,7 @@ impl Library {
                     ui.close();
                 }
                 if ui.button("Performance…").clicked() {
-                    nav.performance_panel();
+                    nav.performance_panel(ui.ctx());
                     ui.close();
                 }
             });

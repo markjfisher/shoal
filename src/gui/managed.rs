@@ -573,7 +573,7 @@ impl App {
                 if switched {
                     let attachment = self.nav.patch.managed.take();
                     self.nav.stop_meters();
-                    self.nav = Navigation::default();
+                    self.nav.reset_navigation();
                     self.nav.patch.managed = attachment;
                 }
                 let a = self.nav.patch.managed.as_mut().unwrap();

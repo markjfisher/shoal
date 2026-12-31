@@ -8,6 +8,7 @@
 
 [Discovery, live structural edits and concurrent editors accepted](delivered/014-discovery.md) · [Stage 2 IPC accepted](delivered/015-studio-ipc.md) · [Stage 3 session capacity awaiting desktop acceptance](delivered/016-session-capacity.md)
 
+- **Now · [Performance monitoring](delivered/017-performance.md)** · ready for desktop review after Stage 3 and before Stage 4. Keep an independent Performance window across navigation, with 15 minutes of in-memory samples, pause and inspection, markers and CSV export. Repeat the isolated overhead comparison on the studio desktop before qualification.
 - Stage 4 after review. Qualify responsiveness with the six-instrument workload. Measure synchronous publication, memory including undo history, slow subscribers and unrelated mute/volume latency during browsing and recovery. Follow with the Stage 5 failure and compatibility checks.
 - Retain Zstandard-compressed JSON as a future storage option for its size savings, even without faster saves. Bound decompression and preserve recovery.
 - Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.

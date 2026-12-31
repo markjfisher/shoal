@@ -59,6 +59,14 @@ impl Supervisor {
         Ok(())
     }
     pub(in crate::service::manager) fn levels(&self, v: &mut Value, stamp: u64) {
+        self.reports(v, stamp, false);
+    }
+    pub(in crate::service::manager) fn reports(
+        &self,
+        v: &mut Value,
+        stamp: u64,
+        timing_only: bool,
+    ) {
         for (id, w) in &self.workers {
             let Some(l) = &w.native else { continue };
             if l.last.is_none_or(|(s, _, _)| s != stamp)
@@ -68,6 +76,15 @@ impl Supervisor {
                 || l.feedback["metadata_lost"] != l.feedback["progress"]["drops"]
                 || !w.running
             {
+                continue;
+            }
+            if timing_only {
+                let r = &l.feedback;
+                v["racks"][id.to_string()] = json!({"stamp":stamp,"report":{
+                    "source":r["source"], "generation":r["generation"], "rate":r["rate"],
+                    "peak_render_ns":r["peak_render_ns"], "late":r["late"],
+                    "progress":{"xruns":r["progress"]["xruns"],"last":{"duration":r["progress"]["last"]["duration"]}}
+                }});
                 continue;
             }
             let mut frame = l.feedback.clone();

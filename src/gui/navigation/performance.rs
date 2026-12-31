@@ -1,5 +1,11 @@
-//! One-second, window-local samples. No recorder or polling in the service.
+//! GUI-session sampler and independent native viewport. Only the sampler
+//! reads process counters. The renderer consumes bounded immutable samples.
+mod csv;
+mod history;
 use super::*;
+use crate::gui::managed::Authority;
+use history::{History, Stamp};
+use std::sync::{Arc, Mutex};
 #[cfg(feature = "production")]
 mod measure;
 use crate::gui::{
@@ -12,29 +18,61 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn id() -> ViewportId {
+    ViewportId::from_hash_of("shoal.performance")
+}
 const STEP: Duration = Duration::from_secs(1);
-const PANEL_WIDTH: f32 = 720.;
-const WINDOW: Duration = Duration::from_secs(60);
+const WINDOW: Duration = Duration::from_secs(15 * 60);
 const BLUE: Color32 = Color32::from_rgb(117, 182, 255);
-
+type Shared<T> = Arc<Mutex<T>>;
 #[derive(Default)]
 pub(super) struct Performance {
     pub open: bool,
-    session: Option<Session>,
+    source: Option<Shared<Option<Source>>>,
+    history: Shared<History>,
+    panel: Shared<Panel>,
+    size: Option<Vec2>,
 }
 
 #[derive(Default)]
-struct Session {
+struct Panel {
+    closed: bool,
+    size: Option<Vec2>,
+    paused: Option<History>,
+    offset: f64,
+    all: bool,
+    marker: String,
+    confirm: bool,
+    export: csv::Export,
     #[cfg(feature = "production")]
     probe: measure::Probe,
     #[cfg(feature = "production")]
     measuring: bool,
+}
+
+#[derive(Clone)]
+struct Source {
+    state: Arc<State>,
+    reports: Option<meters::Reports>,
+    authority: Authority,
+    taps: Vec<u32>,
+    rack_meters: usize,
+}
+
+#[derive(Default)]
+struct Sampler {
     instance: String,
-    reports: meters::Reports,
-    previous: Option<Instant>,
     counters: VecDeque<(Instant, HashMap<u32, Counter>)>,
+}
+
+struct Sample {
+    stamp: Stamp,
+    instance: String,
+    session: String,
+    uuid: String,
+    revision: u64,
+    cpu: [Option<f64>; 2],
     unit: bool,
-    history: VecDeque<(Instant, [Option<f64>; 2])>,
     racks: Vec<Row>,
     engine: Option<f64>,
     taps: usize,
@@ -43,6 +81,9 @@ struct Session {
 }
 
 struct Row {
+    id: String,
+    generation: Option<u64>,
+    state: String,
     name: String,
     cpu: Option<f64>,
     host: Option<f64>,
@@ -50,6 +91,7 @@ struct Row {
     timing: Option<Timing>,
 }
 
+#[derive(Clone, Copy)]
 struct Timing {
     rate: u64,
     frames: u64,
@@ -179,9 +221,61 @@ fn bridge_cpu(pids: &[u32], mut sample: impl FnMut(u32) -> Option<f64>) -> Optio
     total
 }
 
-impl Session {
-    fn sample(&mut self, state: &State, meters: &meters::Meters, now: Instant) {
-        self.previous = Some(now);
+impl Source {
+    fn timings(&self) -> HashMap<String, Timing> {
+        let state = &self.state;
+        let workers = &state.racks.as_ref().unwrap().workers;
+        let extract = |v: &serde_json::Value| {
+            workers
+                .iter()
+                .filter_map(|w| {
+                    let id = w.id.to_string();
+                    let row = &v["racks"][&id];
+                    let report = &row["report"];
+                    if v["instance"] != state.data["instance"]
+                        || row["stamp"] != state.data["sequence"]
+                        || report["source"] != "private-native"
+                        || report["generation"].as_u64()? != w.generation?
+                    {
+                        return None;
+                    }
+                    Some((id, Timing::read(report)?))
+                })
+                .collect()
+        };
+        if let Some(reports) = &self.reports
+            && let Some((at, v)) = &*reports.lock().unwrap()
+            && at.elapsed() < STEP
+            && v["instance"] == state.data["instance"]
+        {
+            return extract(v);
+        }
+        if state.diagnostic() && workers.iter().any(|w| w.pid.is_some()) {
+            let msg = self.authority.message("performance", None, None, false);
+            if let Ok(v) = Authority::call(msg) {
+                return extract(&v);
+            }
+        }
+        HashMap::new()
+    }
+}
+
+impl Sampler {
+    fn sample(&mut self, source: &Source) -> Sample {
+        let state = &source.state;
+        let timings = source.timings();
+        let stamp = Stamp::now();
+        let now = stamp.at;
+        let instance = state.data["instance"].as_str().unwrap_or_default();
+        if self.instance != instance
+            || self
+                .counters
+                .back()
+                .is_some_and(|(t, _)| now - *t >= 2 * STEP)
+        {
+            self.counters.clear();
+            self.instance = instance.to_owned();
+        }
         // Smooth low tick counts over up to five intervals.
         let mut counters = HashMap::new();
         let mut delta = |key, counter: Counter| {
@@ -201,24 +295,17 @@ impl Session {
             .as_u64()
             .and_then(|v| u32::try_from(v).ok());
         let unit = pid.and_then(Counter::unit);
-        self.unit = unit.is_some();
+
         let total = unit.and_then(|v| delta(0, v));
         let mut cpu = |pid, thread| delta(pid, Counter::read(pid, thread)?);
         let gui = cpu(std::process::id(), false);
-        self.engine = pid.and_then(|pid| cpu(pid, false));
-        let mut service = self.engine;
-        self.taps = 0;
-        self.meter_cpu = Some(0.);
-        for tid in meters.threads() {
-            self.taps += 1;
-            self.meter_cpu = self.meter_cpu.zip(cpu(tid, true)).map(|(a, b)| a + b);
+        let engine = pid.and_then(|pid| cpu(pid, false));
+        let mut service = engine;
+        let mut meter_cpu = Some(0.);
+        for &tid in &source.taps {
+            meter_cpu = meter_cpu.zip(cpu(tid, true)).map(|(a, b)| a + b);
         }
-        self.rack_meters = meters.active_racks();
-        self.racks.clear();
-        let reports = self.reports.lock().unwrap();
-        let current = reports
-            .as_ref()
-            .filter(|(at, v)| at.elapsed() < STEP && v["instance"] == state.data["instance"]);
+        let mut racks = Vec::new();
         for (w, d) in state
             .racks
             .as_ref()
@@ -236,18 +323,12 @@ impl Session {
             if w.pid.is_some() {
                 service = service.zip(used).map(|(a, b)| a + b);
             }
-            let timing = current.and_then(|(_, v)| {
-                let row = &v["racks"][w.id.to_string()];
-                let report = &row["report"];
-                if row["stamp"] != state.data["sequence"]
-                    || report["source"] != "private-native"
-                    || report["generation"].as_u64()? != w.generation?
-                {
-                    return None;
-                }
-                Timing::read(report)
-            });
-            self.racks.push(Row {
+            let id = w.id.to_string();
+            let timing = timings.get(&id).copied();
+            racks.push(Row {
+                id,
+                generation: w.generation,
+                state: w.state.clone(),
                 name: d.name.clone(),
                 cpu: used,
                 host,
@@ -255,8 +336,7 @@ impl Session {
                 timing,
             });
         }
-        drop(reports);
-        self.racks.sort_by(|a, b| {
+        racks.sort_by(|a, b| {
             b.cpu
                 .partial_cmp(&a.cpu)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -265,14 +345,19 @@ impl Session {
         if self.counters.len() > 5 {
             self.counters.pop_front();
         }
-        self.history
-            .push_back((now, [if self.unit { total } else { service }, gui]));
-        while self
-            .history
-            .front()
-            .is_some_and(|(at, _)| now - *at > WINDOW)
-        {
-            self.history.pop_front();
+        Sample {
+            stamp,
+            instance: self.instance.clone(),
+            session: source.authority.name.clone(),
+            uuid: state.doc.uuid.clone(),
+            revision: state.doc.revision,
+            cpu: [if unit.is_some() { total } else { service }, gui],
+            unit: unit.is_some(),
+            racks,
+            engine,
+            taps: source.taps.len(),
+            meter_cpu,
+            rack_meters: source.rack_meters,
         }
     }
 }
@@ -281,104 +366,8 @@ fn percent(v: Option<f64>) -> String {
     v.map_or_else(|| "—".into(), |v| format!("{v:.2}%"))
 }
 
-impl Session {
-    fn chart(&self, ui: &mut Ui) {
-        let Some(&(now, values)) = self.history.back() else {
-            return;
-        };
-        ui.horizontal(|ui| {
-            for (label, color, value) in [
-                (
-                    if self.unit {
-                        "Service"
-                    } else {
-                        "Engine + racks"
-                    },
-                    MINT,
-                    values[0],
-                ),
-                ("GUI", BLUE, values[1]),
-            ] {
-                ui.colored_label(color, label);
-                ui.label(
-                    RichText::new(percent(value))
-                        .color(color)
-                        .size(20.)
-                        .monospace(),
-                );
-                ui.add_space(12.);
-            }
-            ui.small("100% = one logical CPU");
-        });
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 114.), Sense::hover());
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 5, BG);
-        let area = rect.shrink2(vec2(12., 14.)).with_min_x(rect.left() + 53.);
-        let max = self
-            .history
-            .iter()
-            .flat_map(|(_, v)| v.iter().flatten())
-            .copied()
-            .fold(5_f64, f64::max)
-            .ceil();
-        for f in [0., 0.5, 1.] {
-            let y = area.bottom() - area.height() * f;
-            p.hline(area.x_range(), y, Stroke::new(1., PANEL));
-            p.text(
-                pos2(area.left() - 7., y),
-                Align2::RIGHT_CENTER,
-                format!("{:.1}%", max * f as f64),
-                FontId::monospace(10.),
-                DIM,
-            );
-        }
-        let x = |at: Instant| {
-            area.right() - area.width() * (now - at).as_secs_f32() / WINDOW.as_secs_f32()
-        };
-        for (index, color) in [MINT, BLUE].into_iter().enumerate() {
-            let mut prev = None;
-            for &(at, values) in &self.history {
-                let point = values[index]
-                    .map(|v| pos2(x(at), area.bottom() - area.height() * (v / max) as f32));
-                if let Some(pt) = point {
-                    if let Some((last, when)) = prev
-                        && at - when < STEP * 2
-                    {
-                        p.line_segment([last, pt], Stroke::new(1.8, color));
-                    }
-                    if at == now {
-                        p.circle_filled(pt, 3., color);
-                    }
-                }
-                prev = point.map(|pt| (pt, at));
-            }
-        }
-        if let Some(mouse) = response.hover_pos()
-            && let Some(&(at, pair)) = self.history.iter().min_by(|a, b| {
-                (x(a.0) - mouse.x)
-                    .abs()
-                    .total_cmp(&(x(b.0) - mouse.x).abs())
-            })
-            && (x(at) - mouse.x).abs() < area.width() / 60.
-        {
-            p.vline(x(at), area.y_range(), Stroke::new(1., DIM));
-            response.on_hover_text(format!(
-                "{}s ago   ·   Audio {}   ·   GUI {}",
-                (now - at).as_secs(),
-                percent(pair[0]),
-                percent(pair[1])
-            ));
-        }
-        ui.horizontal(|ui| {
-            ui.small("60s ago");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.small("Now");
-            });
-        });
-    }
+impl Sample {
     fn draw(&self, ui: &mut Ui) {
-        self.chart(ui);
         ui.horizontal(|ui| {
             ui.label("Routing engine");
             ui.monospace(percent(self.engine));
@@ -445,100 +434,216 @@ impl Session {
         ui.small("Total CPU includes the rack host and its dedicated yabridge processes. Shared Wine services are excluded from rack totals.");
         ui.small("Peak is the longest render since rack start. Buffer is the current time available per cycle.");
         ui.small("Late counts renders that used the full buffer or longer. Xruns count PipeWire recovery flags seen by each rack. A single event can affect several racks.");
-        ui.small("Samples every second while visible. A dash means no current reading.");
+        ui.small("Sampled once per second. A dash means no reading was available.");
     }
 }
 
-impl Navigation {
-    pub(in crate::gui) fn performance_open(&self) -> bool {
-        self.performance.open
+// WINDOW
+impl Performance {
+    fn update(&mut self, source: Option<Source>) {
+        if self.source.is_none() && source.is_none() {
+            return;
+        }
+        let slot = self.source.get_or_insert_with(|| {
+            let slot = Arc::new(Mutex::new(None::<Source>));
+            let weak = Arc::downgrade(&slot);
+            let history = self.history.clone();
+            std::thread::spawn(move || {
+                let mut sampler = Sampler::default();
+                loop {
+                    let start = Instant::now();
+                    let Some(slot) = weak.upgrade() else { break };
+                    let source = slot.lock().unwrap().clone();
+                    drop(slot);
+                    if let Some(source) = source {
+                        let sample = sampler.sample(&source);
+                        history.lock().unwrap().push(sample);
+                    } else {
+                        history.lock().unwrap().prune(start);
+                    }
+                    std::thread::sleep(STEP.saturating_sub(start.elapsed()));
+                }
+            });
+            slot
+        });
+        *slot.lock().unwrap() = source;
     }
+}
+impl Navigation {
     pub(in crate::gui) fn performance_window(
         &mut self,
         ctx: &Context,
-        live: bool,
-        _path: &std::path::Path,
-        _graph: Option<&Graph>,
+        path: &std::path::Path,
+        graph: Option<&Arc<Graph>>,
     ) {
-        let panel = &mut self.performance;
-        if !panel.open || !live || ctx.input(|i| i.viewport().minimized == Some(true)) {
-            panel.session = None;
-            return;
-        }
-        let Some(state) = self.patch.rack_state() else {
-            panel.session = None;
-            return;
-        };
-        let Some(instance) = state.data["instance"].as_str() else {
-            panel.session = None;
-            return;
-        };
-        if panel
-            .session
-            .as_ref()
-            .is_some_and(|s| s.instance != instance)
-        {
-            panel.session = None;
-        }
-        let session = panel.session.get_or_insert_with(|| Session {
-            instance: instance.into(),
-            reports: self
-                .meters
-                .watch
-                .clone()
-                .unwrap_or_else(|| meters::watch(self.patch.managed.as_ref().unwrap())),
-            ..Default::default()
+        let source = graph.and_then(|_| {
+            let a = self.patch.managed.as_ref()?;
+            let state = a.state.as_ref()?;
+            state.racks.as_ref()?;
+            let reports = self.meters.watch.clone();
+            #[cfg(feature = "studio")]
+            let reports =
+                reports.or_else(|| self.mixer.as_ref()?.studio.as_ref().map(|s| s.slot.clone()));
+            Some(Source {
+                state: state.clone(),
+                authority: a.authority.clone(),
+                reports,
+                taps: self.meters.threads().collect(),
+                rack_meters: self.meters.active_racks(),
+            })
         });
-        let now = Instant::now();
-        if session.previous.is_none_or(|at| now - at >= STEP) {
-            if let Some(reports) = &self.meters.watch {
-                session.reports = reports.clone();
+        let perf = &mut self.performance;
+        perf.update(source);
+        if let Ok(mut p) = perf.panel.try_lock() {
+            if std::mem::take(&mut p.closed) {
+                perf.open = false;
             }
-            session.sample(state, &self.meters, now);
-        }
-        ctx.request_repaint_after(STEP.saturating_sub(session.previous.unwrap().elapsed()));
-        Window::new("Performance")
-            .open(&mut panel.open)
-            .collapsible(false)
-            .default_width(PANEL_WIDTH)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_width(PANEL_WIDTH);
+            if !perf.open {
+                perf.size = p.size;
+                p.paused = None;
+                p.confirm = false;
                 #[cfg(feature = "production")]
-                if let Some(graph) = _graph {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .selectable_label(!session.measuring, "Performance")
-                            .clicked()
-                        {
-                            session.measuring = false;
-                            session.probe = Default::default();
-                        }
-                        if ui
-                            .selectable_label(session.measuring, "Measure path")
-                            .clicked()
-                        {
-                            session.measuring = true;
-                        }
-                    });
-                    ui.separator();
-                    if session.measuring {
-                        ui.heading("End-to-end latency");
-                        ui.small(
-                            "Measures the selected route at 48 kHz. Does not change compensation.",
-                        );
-                        session.probe.draw(ui, graph, _path, self.patch.enabled);
-                        return;
-                    }
+                if p.measuring {
+                    p.measuring = false;
+                    p.probe = Default::default();
                 }
-                session.draw(ui);
-            });
-        if !panel.open {
-            panel.session = None;
+            }
         }
+        if !perf.open {
+            return;
+        }
+        let (panel, history) = (perf.panel.clone(), perf.history.clone());
+        let (graph, path, enabled) = (graph.cloned(), path.to_owned(), self.patch.enabled);
+        ctx.show_viewport_deferred(
+            id(),
+            ViewportBuilder::default()
+                .with_title("Shoal · Performance")
+                .with_inner_size(perf.size.unwrap_or(vec2(880., 610.)))
+                .with_min_inner_size([570., 420.])
+                .with_resizable(true),
+            move |ui, _| {
+                let mut p = panel.lock().unwrap();
+                if ui.ctx().input(|i| i.viewport().close_requested()) {
+                    p.closed = true;
+                    ui.ctx().request_repaint_of(ViewportId::ROOT);
+                    return;
+                }
+                p.size = Some(ui.max_rect().size());
+
+                ui.painter().rect_filled(ui.max_rect(), 0, PANEL);
+                Frame::new().inner_margin(16).show(ui, |ui| {
+                    p.draw(ui, &history, graph.as_deref(), &path, enabled);
+                });
+            },
+        );
     }
 }
-
+impl Panel {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        history: &Shared<History>,
+        _graph: Option<&Graph>,
+        _path: &std::path::Path,
+        _enabled: bool,
+    ) {
+        #[cfg(feature = "production")]
+        if let Some(graph) = _graph {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(!self.measuring, "Performance")
+                    .clicked()
+                {
+                    self.measuring = false;
+                    self.probe = Default::default();
+                }
+                if ui
+                    .selectable_label(self.measuring, "Measure path")
+                    .clicked()
+                {
+                    self.measuring = true;
+                }
+            });
+            ui.separator();
+            if self.measuring {
+                ui.heading("End-to-end latency");
+                ui.small("Measures the selected route at 48 kHz. Does not change compensation.");
+                ui.ctx().request_repaint_after(STEP);
+                self.probe.draw(ui, graph, _path, _enabled);
+                return;
+            }
+        } else if self.measuring {
+            self.measuring = false;
+            self.probe = Default::default();
+        }
+        ui.horizontal_wrapped(|ui| {
+            if self.paused.is_some() {
+                if ui.button("Resume").clicked() {
+                    self.paused = None;
+                }
+            } else if ui.button("Pause").clicked() {
+                let mut h = history.lock().unwrap();
+                h.event(Stamp::now(), "pause", "Display paused".into());
+                self.paused = Some(h.clone());
+                self.offset = 0.;
+            }
+            ui.checkbox(&mut self.all, "Fit history");
+            ui.add(
+                TextEdit::singleline(&mut self.marker)
+                    .hint_text("Event label")
+                    .char_limit(120)
+                    .desired_width(130.),
+            );
+            if ui
+                .button("Mark")
+                .on_hover_text("Mark the current live time")
+                .clicked()
+            {
+                let label = std::mem::take(&mut self.marker);
+                history.lock().unwrap().event(
+                    Stamp::now(),
+                    "marker",
+                    if label.is_empty() {
+                        "Marker".into()
+                    } else {
+                        label
+                    },
+                );
+            }
+            self.export.button(ui);
+            if ui.button("Clear…").clicked() {
+                self.confirm = true;
+            }
+        });
+        self.export.poll(ui, history);
+        if self.confirm {
+            ui.horizontal(|ui| {
+                ui.label("Clear all samples and events?");
+                if ui.button("Clear history").clicked() {
+                    history.lock().unwrap().clear();
+                    self.paused = None;
+                    self.confirm = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.confirm = false;
+                }
+            });
+        }
+        if self.paused.is_none() {
+            ui.ctx().request_repaint_after(STEP);
+        }
+        let live;
+        let h = if let Some(snapshot) = &self.paused {
+            snapshot
+        } else {
+            live = history.lock().unwrap().clone();
+            &live
+        };
+        ScrollArea::vertical().show(ui, |ui| {
+            h.draw(ui, self.all, self.paused.is_some(), &mut self.offset);
+        });
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,51 +712,5 @@ mod tests {
         assert_eq!((t.xruns, t.late), (2, 3));
         v["progress"]["last"] = serde_json::Value::Null;
         assert!(Timing::read(&v).is_none());
-    }
-
-    #[test]
-    fn panel_draws_history_and_releases_subscription_when_hidden() {
-        let mut nav = Navigation::default();
-        let now = Instant::now();
-        let session = Session {
-            history: VecDeque::from([
-                (now - STEP, [Some(3.), Some(2.)]),
-                (now, [Some(5.), Some(4.)]),
-            ]),
-            racks: vec![Row {
-                name: "Voice".into(),
-                cpu: Some(42.3),
-                host: Some(0.8),
-                bridged: Some(41.5),
-                timing: Some(Timing {
-                    rate: 48000,
-                    frames: 1024,
-                    peak_ms: 1.1,
-                    budget_ms: 21.33,
-                    xruns: 0,
-                    late: 1,
-                }),
-            }],
-            ..Default::default()
-        };
-        let ctx = Context::default();
-        for _ in 0..3 {
-            let mut output = ctx.run_ui(RawInput::default(), |ui| {
-                Window::new("Performance")
-                    .collapsible(false)
-                    .resizable(false)
-                    .show(ui.ctx(), |ui| {
-                        ui.set_width(PANEL_WIDTH);
-                        session.draw(ui);
-                        assert!(ui.min_rect().width() <= PANEL_WIDTH + 1.);
-                    });
-            });
-            output.textures_delta.clear();
-        }
-        let weak = std::sync::Arc::downgrade(&session.reports);
-        nav.performance.session = Some(session);
-        nav.performance_window(&ctx, true, std::path::Path::new(""), None);
-        assert!(weak.upgrade().is_none());
-        assert!(nav.performance.session.is_none());
     }
 }

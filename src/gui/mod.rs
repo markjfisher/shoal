@@ -205,11 +205,11 @@ impl eframe::App for App {
         };
         self.nav.performance_window(
             ui.ctx(),
-            matches!(self.view.phase, Phase::Live)
-                && self.nav.mixer.is_none()
-                && self.view.graph.is_some(),
             &self.path,
-            self.view.graph.as_deref(),
+            self.view
+                .graph
+                .as_ref()
+                .filter(|_| matches!(self.view.phase, Phase::Live)),
         );
         if let Some(g) = self.view.graph.as_deref() {
             self.nav.patch.boundary_dialog(ui.ctx(), g);
@@ -233,7 +233,7 @@ impl eframe::App for App {
             // state. The editor and camera belong to the window.
             self.view = View::initial(self.view.generation + 1);
             let attached = self.nav.patch.managed.take();
-            self.nav = Default::default();
+            self.nav.reset_navigation();
             if let Some(a) = attached {
                 self.nav.patch.managed =
                     Some(managed::Attachment::new(a.authority, ui.ctx().clone()));
