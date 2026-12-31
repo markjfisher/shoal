@@ -78,7 +78,7 @@ The owner confirmed **5/5 [acceptance tasks](../managed.md#five-owner-checks) pa
 
 ## Regression and reproduction
 
-Omarchy on Arch x86-64, Ryzen 9 7900X, Rust 1.98.1 and PipeWire 1.6.12. Run at repository root with the [fixture prerequisites](../../README.md#build-and-test), Sway, grim, WirePlumber and private D-Bus support. Do not disable Python assertions. These equivalent commands use the build outputs directly. During parallel tests individual drivers used copies of the indicated binaries.
+Omarchy on Arch x86-64, Ryzen 9 7900X, Rust 1.98.1 and PipeWire 1.6.12. Run at repository root with the [fixture prerequisites](../walkthroughs.md#build-and-test), Sway, grim, WirePlumber and private D-Bus support. Do not disable Python assertions. These equivalent commands use the build outputs directly. During parallel tests individual drivers used copies of the indicated binaries.
 
 ```bash
 cargo fmt --check

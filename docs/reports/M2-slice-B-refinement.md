@@ -2,7 +2,7 @@
 
 **18 December 2026 · Ready for final owner review.** The owner provisionally accepted [layout persistence](M2-slice-B.md). This update changes the GUI and the handling of unchanged saves. It keeps schema 1, the identity rules, camera storage, routing permissions and temporary link lifetime. No service or managed routing work has begun.
 
-[Captured test results](M2-slice-B-refinement/results.txt) · [Controls and shortcuts](../../README.md#save-a-layout-and-named-views)
+[Captured test results](M2-slice-B-refinement/results.txt) · [Controls and shortcuts](../walkthroughs.md#save-a-layout-and-named-views)
 
 ## Owner review on the private fixture
 

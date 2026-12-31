@@ -12,7 +12,7 @@ From the repository root in your normal Hyprland session, run
 cargo run --locked --features gui -- --remote "$XDG_RUNTIME_DIR/pipewire-0" --gui
 ```
 
-Use the actual absolute socket if your server has another name. No starter script is needed for the desktop. For the private graph, follow [the starter instructions](../../README.md#try-shoal-with-a-private-server) and use `"$SHOAL_TEST_SOCKET"` instead.
+Use the actual absolute socket if your server has another name. No starter script is needed for the desktop. For the private graph, follow [the starter instructions](../walkthroughs.md#try-shoal-with-a-private-server) and use `"$SHOAL_TEST_SOCKET"` instead.
 
 Maximize the window. Check whether the Clarett's device association, AUX channel labels, sink monitors and virtual source inputs are clear. Hover over a port to read its full name, format and every observed peer. In particular, try tracing the two processed microphone destinations and both contributors to the Discord effects input. These are presentation checks only. No changes to existing routes are necessary. Close the window to exit.
 

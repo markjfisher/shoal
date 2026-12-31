@@ -1,6 +1,6 @@
 # M1 Slice 3 · Temporary audio patching
 
-17 December 2026 · [Approved gates](../milestones/M1.md#slice-3--safe-temporary-audio-links) · [Run log](M1-slice-3/results.txt) · [Private fixture](../../README.md#try-shoal-with-a-private-server)
+17 December 2026 · [Approved gates](../milestones/M1.md#slice-3--safe-temporary-audio-links) · [Run log](M1-slice-3/results.txt) · [Private fixture](../walkthroughs.md#try-shoal-with-a-private-server)
 
 **Historical results.** The owner functionally approved this slice on the private fixture. The [interaction refinement](M1-refinement.md) supersedes the confirmation steps below. Shoal starts read-only. Enabling temporary patching applies to one connection. All automated changes were made on disposable M0 servers. The desktop audio graph was never selected for this work. No M2 implementation has started.
 

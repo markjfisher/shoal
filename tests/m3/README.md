@@ -33,7 +33,7 @@ Keep the safe DSP crate unchanged. Do not ship this adapter with Shoal.
 ## Headless reproduction
 
 Use the repository root on Linux with the [normal build and private fixture
-dependencies](../../README.md#build-and-test), GCC with ASan/UBSan, pkg-config,
+dependencies](../../docs/walkthroughs.md#build-and-test), GCC with ASan/UBSan, pkg-config,
 Python 3, pw-metadata, WirePlumber and dbus-daemon. Use Cargo's default target
 directory and leave Python assertions on. No Wayland compositor, desktop
 PipeWire connection, Shoal session, audio interface or elevated privileges

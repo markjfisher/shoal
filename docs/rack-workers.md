@@ -4,7 +4,7 @@ Use Bash in three terminals at the repository root. Use the same fixture exports
 
 ## Terminal one · Build and start the private server
 
-Use the [usual build and fixture prerequisites](../README.md#build-and-test) and a C compiler with libpipewire headers. The GUI feature includes the headless service. The helper is a separate executable next to Shoal. These examples assume the default Cargo target directory.
+Use the [usual build and fixture prerequisites](walkthroughs.md#build-and-test) and a C compiler with libpipewire headers. The GUI feature includes the headless service. The helper is a separate executable next to Shoal. These examples assume the default Cargo target directory.
 
 ```bash
 cargo build --locked --release --features gui

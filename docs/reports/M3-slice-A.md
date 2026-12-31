@@ -65,7 +65,7 @@ Pinned [rtrb 0.4.1](https://crates.io/crates/rtrb/0.4.1) supplies the two SPSC r
 
 ## Reproduction and regressions
 
-On Arch x86-64, Ryzen 9 7900X, Rust 1.98.1 and PipeWire 1.6.12, run the following from the project root for the 14 offline tests. No running PipeWire server or desktop is needed. The existing package still requires its [build dependencies](../../README.md#build-and-test).
+On Arch x86-64, Ryzen 9 7900X, Rust 1.98.1 and PipeWire 1.6.12, run the following from the project root for the 14 offline tests. No running PipeWire server or desktop is needed. The existing package still requires its [build dependencies](../walkthroughs.md#build-and-test).
 
 ```sh
 cargo test --locked --release --lib --test control --test signals --test realtime -- --nocapture --test-threads=1

@@ -1,6 +1,6 @@
 # M1 Slice 2 · Read-only interaction
 
-17 December 2026 · [Approved specification](../milestones/M1.md#slice-2--navigation-and-layout) · [Run log](M1-slice-2/results.txt) · [Controls](../../README.md#navigate-and-inspect)
+17 December 2026 · [Approved specification](../milestones/M1.md#slice-2--navigation-and-layout) · [Run log](M1-slice-2/results.txt) · [Controls](../walkthroughs.md#navigate-and-inspect)
 
 **Automated checks passed. Owner usability review is pending.** The custom egui canvas retains the existing colour scheme and card layout. Shoal observes the server and edits only local view state. All tests used private PipeWire sockets. No application routing commands, service, DSP, hosting, racks or new dependencies were introduced.
 
@@ -14,7 +14,7 @@ From a terminal in the normal Wayland session, run
 cargo run --release --locked --features gui -- --remote "$XDG_RUNTIME_DIR/pipewire-0" --gui
 ```
 
-Substitute the absolute socket path if needed. For the synthetic graph use [the starter](../../README.md#try-shoal-with-a-private-server). The desktop test of Slice 1 established the visual direction. Slice 2 still needs an owner assessment on Hyprland at both display sizes.
+Substitute the absolute socket path if needed. For the synthetic graph use [the starter](../walkthroughs.md#try-shoal-with-a-private-server). The desktop test of Slice 1 established the visual direction. Slice 2 still needs an owner assessment on Hyprland at both display sizes.
 
 For an unassisted first pass, try locating a physical channel and virtual monitor, distinguishing duplicate labels, tracing both AUX0 destinations on the fixture and arranging three nodes together. Zoom, search, undo and return to the overview. Please record completion, errors, help needed and readability on each display. On the desktop, check the Clarett and application names in particular. Review the wheel sensitivity, selection feedback and space taken by the inspector before authorizing Slice 3. The two patching tasks in the M1 exit test remain deferred.
 

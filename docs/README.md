@@ -2,6 +2,7 @@
 
 | Looking for | Start here |
 | --- | --- |
+| Building from source, viewing the desktop graph or trying a private PipeWire server | [Standalone walkthroughs](walkthroughs.md) |
 | Priorities, small improvements or an idea to add | [Roadmap and backlog](roadmap.md) |
 | What shipped and how it was verified | [Numbered deliveries](delivered/README.md) |
 | Installation, upgrades, daily use or recovery | [Owner guide](productionizing/owner.md) |
