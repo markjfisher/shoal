@@ -443,6 +443,16 @@ Expect five bound racks, matching applied/request sequence numbers, two waiting 
 4. Test ordinary browser playback and overlapping streams. For Omaview targeting Null, enable editing and Remember, pair stereo and drag to Desktop Audio. Review **Also connect when targeting null_sink**. Seek several times. Confirm both pairs survive recreation. Leave the Chromium rule default-only. Confirm real Discord conversation with a consenting peer, no duplicate return, both wet mics, Line, mixed recording on both channels and actual transcription with separate and overlapping phrases. Recheck the view controls, live edits, saved layout, GUI closure and reconnection.
 5. At trial end or on a material fault, physically silence first and close clients. Exit the GUI. Run `shoal stop`. If IPC fails use `shoal emergency-stop`. Verify `shoal status`, `pgrep -a -x shoal-engine`, `pgrep -a -x shoal-ladspa`, `pw-link -l` and `wpctl status`. Expect stopped, no studio workers or owned connections, and the original external graph. Resolve any uncertainty before restarting any manager. Restore Carla and qpwgraph manually, then verify each intended pair once, default devices, levels, playback and wet microphone. Never reset PipeWire to clean up.
 
+### Stopping unused racks
+
+Use **Stop** to release a rack's worker and its processing load. Its saved
+routes can stay enabled. They wait while the rack is stopped, including
+after restarting Shoal. Other racks such as Master can still pass audio.
+Use **Restart** on the stopped rack to restore eligible connections.
+
+If you previously paused routes as a workaround, choose **Routes → Resume**
+for each connection you want back. Explicit pauses survive upgrades.
+
 ### Restart after interruption
 
 With the transparent recovery build, use **shoal start** as usual after verifying the previous service has exited and no other manager has taken over. A matching interruption marker is reused under the session writer lock. Startup checks the document, server and fresh graph. Existing matching external links stay external. Absent applications can return later. A stopped service stays stopped until started.

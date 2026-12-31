@@ -67,7 +67,7 @@ class Repatch(Fixture):
             assert Path(f"/proc/{self.pid}/fd/{fd}").samefile("/dev/null"), fd
         self.rack = rack["plan"]["id"]
 
-    def check(self):
+    def check(self, *, stop=True):
         probe = self.root / "probe"
         flags = self.run("pkg-config", "--cflags", "--libs", "libpipewire-0.3")
         self.run("cc", "tests/d5/probe.c", "-o", probe, *flags.split())
@@ -120,7 +120,8 @@ class Repatch(Fixture):
         link(sink)
         link(source)
         verify(True)
-        self.stop()
+        if stop:
+            self.stop()
         print("PASS live rack repatching")
 
 

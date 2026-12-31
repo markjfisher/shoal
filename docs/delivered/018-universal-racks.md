@@ -112,3 +112,27 @@ No session schema, DSP or graph routing changes are involved.
 
 Desktop review remains open. Visualising the mix in the processing graph
 is a separate backlog item.
+
+## Startup with stopped neighbours
+
+A shared bus could remain safety-muted at startup when an enabled route
+connected it to a stopped rack. The running worker had valid input levels
+and active playback links. Its initial render permission still waited
+for the absent branch.
+
+The live check now permits a waiting, unresolved route with no link or
+feedback risk when its opposite endpoint is a held rack with no worker,
+reported failure or matching PipeWire node. This applies to incoming and
+outgoing branches. The planner keeps the route for normal reconnection.
+Existing checks for active owned links, hardware, pending changes and
+feedback remain in force. The durable hold set records IDs without the
+original reason. After a service restart a held peer stays offline even
+when an earlier fault caused the hold. This change grants it no permission
+to start. See [Stopping unused racks](../productionizing/owner.md#stopping-unused-racks).
+
+On private PipeWire, `tests/owner/stopped_peer.py` reproduced zero output
+on the previous kit. The corrected kit passed synthetic audio after a
+service restart with both neighbours stopped. Both routes reconnected
+without replacing the bus worker or rewriting the session.
+`tests/production/restart.py` covered missing hardware, restoration of
+39 routes and five racks, explicit pauses and faults.

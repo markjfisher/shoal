@@ -108,27 +108,56 @@ impl Manager {
                 continue;
             }
             let key = id.to_string();
-            let ready = self
-                .editor
-                .base
-                .routes
-                .iter()
-                .zip(&self.rows)
-                .all(|(r, row)| {
-                    if r.output.node != key && r.input.node != key {
-                        return true;
-                    }
-                    if r.paused.is_some()
-                        || plan::application_selector(&self.editor.base, r).is_some()
-                    {
-                        return true;
-                    }
-                    row.state == "satisfied"
-                        && !row.feedback
-                        && row.links.len() == 1
-                        && row.links[0]["state"] == "active"
-                        && row.link.is_some_and(|t| self.owned.contains(&t))
-                });
+            let ready =
+                self.editor
+                    .base
+                    .routes
+                    .iter()
+                    .zip(&self.rows)
+                    .all(|(r, row)| {
+                        if r.output.node != key && r.input.node != key {
+                            return true;
+                        }
+                        if r.paused.is_some()
+                            || plan::application_selector(&self.editor.base, r).is_some()
+                        {
+                            return true;
+                        }
+                        // A deliberately idle branch has no link to acknowledge.
+                        // Keep its route waiting for normal reconciliation when the
+                        // peer starts. Never exempt a starting or ambiguous endpoint.
+                        if row.state == "waiting"
+                            && !row.feedback
+                            && row.pair.is_none()
+                            && row.links.is_empty()
+                        {
+                            let peer = if r.output.node == key {
+                                &r.input.node
+                            } else {
+                                &r.output.node
+                            };
+                            let session = &self.editor.base;
+                            if let Some(session::Selector::Rack { id: other }) = session
+                                .nodes
+                                .iter()
+                                .find(|n| n.key == *peer)
+                                .map(|n| &n.selector)
+                                && sup.held.contains(other)
+                                && !sup.workers.contains_key(other)
+                                && !sup.failures.contains_key(other)
+                                && self.view.graph.as_deref().is_some_and(|g| {
+                                    named(g, &name(&session.uuid, *other)).is_empty()
+                                })
+                            {
+                                return true;
+                            }
+                        }
+                        row.state == "satisfied"
+                            && !row.feedback
+                            && row.links.len() == 1
+                            && row.links[0]["state"] == "active"
+                            && row.link.is_some_and(|t| self.owned.contains(&t))
+                    });
             if ready {
                 gate.generations.insert(id, w.generation);
                 // Poll and all authorizations in this pass share one snapshot.
