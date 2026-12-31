@@ -12,6 +12,8 @@ mod sends;
 use edit::{Action, serial_next, snapshot, spliceable};
 use sends::matrix;
 mod library;
+mod ports;
+use ports::ChildPorts;
 type Positions = BTreeMap<KeyId, [f32; 2]>;
 fn fresh() -> Result<KeyId> {
     serde_json::from_value(json!(crate::session::uuid()?)).map_err(|e| e.to_string())
@@ -51,7 +53,7 @@ pub(in crate::gui::mixer) struct Editor {
     future: Vec<(Chain, Chain)>,
     library: Option<Vec<Template>>,
     replace: Option<Template>,
-    boundary: Option<Network>,
+    boundary: Option<ChildPorts>,
     menu_target: Option<KeyId>,
     manage: Option<KeyId>,
     insert: Option<usize>,
@@ -329,7 +331,11 @@ impl Editor {
         let edit = ready && free;
         #[cfg(feature = "lv2")]
         let edit = edit && !p.native.graph_busy(r.id);
-        if ui.input(|i| i.key_pressed(Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
+        if self.boundary.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.boundary = None;
+        } else if ui.input(|i| i.key_pressed(Key::Escape)) && !ui.ctx().egui_wants_keyboard_input()
+        {
             if self.gesture.is_none() && !self.delete && !self.group && self.boundary.is_none() {
                 self.path.pop();
             }
@@ -430,14 +436,19 @@ impl Editor {
                 if let Some(d) = state.doc.racks.iter().flatten().find(|d| d.plan.id == id) {
                     p.open_boundary(state, "rack-edit", Some(d), ui.ctx())
                 }
-            } else if let Some(child) = g.scope(id) {
-                self.boundary = Some(child.clone());
-                if id == scope {
-                    self.path.pop();
-                    self.views.insert(scope, view);
-                    ui.ctx().request_repaint();
-                    return;
-                }
+            } else {
+                // A boundary inside the current subrack also has pins in its parent.
+                let parent = if id == scope {
+                    self.path
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .and_then(|k| root.scope(*k))
+                        .unwrap_or(root)
+                } else {
+                    g
+                };
+                self.boundary = ChildPorts::existing(parent, id);
             }
         }
         self.source = self.source.filter(|k| k.1 < pins(g, c, k.0, true).len());
@@ -465,17 +476,11 @@ impl Editor {
             if scope != r.id && click(ui, p, true, "‹ Back", "parent_scope") {
                 self.path.pop();
             }
-            if scope != r.id && ui.button("Manage child ports…").clicked() {
+            if scope != r.id && click(ui, p, true, "Manage subrack ports…", "child_ports") {
                 self.manage = Some(scope)
             }
             toolbar::divider(ui);
-            if p.clicked(
-                ui.add_enabled(
-                    edit,
-                    Button::new(RichText::new("+ Plugin").color(BG)).fill(MINT),
-                ),
-                "plugin_add",
-            ) {
+            if click(ui, p, edit, "+ Plugin", "plugin_add") {
                 panel.browse = true;
                 panel.candidate = None;
                 panel.search.clear();
@@ -498,27 +503,12 @@ impl Editor {
             if click(ui, p, edit, "+ Mix", "add_mix") {
                 action = Some(Action::Add(Kind::Mix))
             }
-            if click(ui, p, edit, "+ Rack", "child_add") {
-                let create = || -> Result<Network> {
-                    Ok(Network {
-                        timing: vec![],
-                        id: fresh()?,
-                        inputs: vec![shoal::dsp::Port {
-                            id: fresh()?,
-                            label: "In".into(),
-                            channel: None,
-                        }],
-                        outputs: vec![shoal::dsp::Port {
-                            id: fresh()?,
-                            label: "Out".into(),
-                            channel: None,
-                        }],
-                        nodes: vec![],
-                        positions: Positions::new(),
-                        cables: vec![],
-                    })
-                };
-                match create() {
+            let adding = self.boundary.as_ref().is_some_and(|b| b.create);
+            if p.clicked(
+                ui.add_enabled(edit, Button::new("+ Rack").selected(adding)),
+                "child_add",
+            ) {
+                match ChildPorts::new(scope) {
                     Ok(b) => self.boundary = Some(b),
                     Err(e) => self.error = e,
                 }
@@ -769,6 +759,15 @@ impl Editor {
                     &mut unity,
                 )
             });
+        if let Some(draft) = self.boundary.take() {
+            // Keep the Inspector and graph visible. Only the modal may submit an edit.
+            action = None;
+            unity = false;
+            save_layout = false;
+            if let Some(parent) = root.scope(draft.parent) {
+                self.boundary = draft.show(ui.ctx(), p, parent, edit, &mut action);
+            }
+        }
         if action.is_some() || unity || save_layout {
             let mut next = c.clone();
             if save_layout {

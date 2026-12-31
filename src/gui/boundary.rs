@@ -450,6 +450,28 @@ fn pins<T>(
     }
     Ok(())
 }
+pub(super) fn port_modal(id: Id) -> Modal {
+    Modal::new(id).frame(Frame::new().fill(PANEL).inner_margin(22.).corner_radius(10))
+}
+
+pub(super) fn port_layout(ui: &mut Ui) {
+    ui.set_width((ui.ctx().content_rect().width() - 68.).clamp(320., 582.));
+    ui.spacing_mut().item_spacing = vec2(9., 9.);
+    ui.spacing_mut().button_padding = vec2(10., 5.);
+    ui.visuals_mut().override_text_color = Some(TEXT);
+}
+
+pub(super) fn rack_name(ui: &mut Ui, p: &mut Patchbay, value: &mut String, focus: bool) {
+    ui.horizontal(|ui| {
+        ui.label("Rack name");
+        let width = ui.available_width().min(385.);
+        let name = edit(ui, p, "rack_name", value, width, "e.g. Headphone mix");
+        if focus {
+            name.request_focus();
+        }
+    });
+}
+
 fn fields(
     ui: &mut Ui,
     p: &mut Patchbay,
@@ -458,21 +480,15 @@ fn fields(
     create: bool,
     locked: bool,
 ) -> Result<()> {
-    ui.horizontal(|ui| {
-        ui.label("Rack name");
-        let name = edit(ui, p, "rack_name", &mut d.name, 385., "e.g. Headphone mix");
-        if create && !form.focused {
-            name.request_focus();
-            form.focused = true;
-        }
-    });
+    rack_name(ui, p, &mut d.name, create && !form.focused);
+    form.focused |= create;
     let r = &mut d.plan;
     if create {
         form.presets(ui, p, r)?;
     }
     ui.separator();
     if r.returns.is_some() {
-        return universal::fields(ui, r, form);
+        return universal::fields(ui, p, r, form);
     }
     summary(ui, r);
     if r.midi.as_ref().is_none_or(|m| !m.instrument) {
@@ -671,13 +687,12 @@ impl Patchbay {
             }
         }
         let mut close = false;
-        let modal = Modal::new(Id::unique((
+        let modal = port_modal(Id::unique((
             "rack-boundary",
             dialog.op,
             dialog.key,
             dialog.stopping_for_removal,
-        )))
-        .frame(Frame::new().fill(PANEL).inner_margin(22.).corner_radius(10));
+        )));
         modal.show(ctx, |ui| {
             close = self.boundary_body(ui, g, &s, &mut dialog);
         });
@@ -689,10 +704,7 @@ impl Patchbay {
         let mut close = false;
         let ctx = ui.ctx().clone();
 
-        ui.set_width((ctx.content_rect().width() - 68.).clamp(320., 582.));
-        ui.spacing_mut().item_spacing = vec2(9., 9.);
-        ui.spacing_mut().button_padding = vec2(10., 5.);
-        ui.visuals_mut().override_text_color = Some(TEXT);
+        port_layout(ui);
         if dialog.stopping_for_removal {
             ui.heading("Stop before removing");
             ui.label(

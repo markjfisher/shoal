@@ -222,13 +222,20 @@ until you rename the return or select a different mapping. Hover over a
 channel code such as FL or FR to see its meaning. Return gain applies after
 processing. Meters on inputs read raw audio.
 
-Right-click a child rack or either boundary card to manage its ports.
-Inside a child graph choose **Manage child ports…**. These pins appear on
-the child in its immediate parent. Wire them explicitly to pass audio farther.
-The System Graph and PipeWire see only the outer rack's published ports.
+In a rack graph choose **+ Rack**, name the subrack, configure its audio
+pins and choose **Create subrack**. Cancel or Escape discards the draft.
+Select the subrack and choose **Manage ports…** in the Inspector, or use
+**Manage subrack ports…** inside its graph. You can also right-click the
+subrack or a child boundary card. Disconnect a pin on both sides before
+removing it. **Apply changes** saves the name and ports together.
+**Undo edit** reverses that graph edit.
 
-Before saving, release held notes and review the affected connections.
-Changing a channel replaces the port identity. Replacement outputs start muted.
+Subracks inherit MIDI. Audio pins appear in the immediate parent only.
+Wire them explicitly to pass audio farther. The System Graph and PipeWire
+see only the outer rack's published ports.
+
+Before saving outer rack changes, release held notes and review the affected
+connections. Changing a published channel replaces the port identity. Replacement outputs start muted.
 Changes to published ports or MIDI settings can restart that worker, close its
 editors and end temporary or external links. Eligible saved routes reconnect.
 Previously stopped racks stay stopped. Resolve pending patch recovery before

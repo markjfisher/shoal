@@ -59,10 +59,6 @@ impl Editor {
             }
             return;
         }
-        if self.boundary.is_some() {
-            self.ports(ui, p, g, edit, action);
-            return;
-        }
         if self.delete {
             ui.label("Remove selected processors and incident cables? No automatic reconnection.");
             for e in &g.cables {
@@ -131,8 +127,8 @@ impl Editor {
                 if click(ui, p, true, "Open rack", "child_open") {
                     *action = Some(Action::Open(n.id))
                 }
-                if ui.button("Manage ports…").clicked() {
-                    self.boundary = Some(*child.clone())
+                if click(ui, p, true, "Manage ports…", "manage_child") {
+                    self.boundary = ChildPorts::existing(g, child.id)
                 }
                 if click(
                     ui,

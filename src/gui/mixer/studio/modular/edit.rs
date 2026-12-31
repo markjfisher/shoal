@@ -16,7 +16,7 @@ pub(super) enum Action {
     Weight(usize, f32),
     Gain(KeyId, f32),
     Paste(Box<Template>),
-    Boundary(Box<Network>),
+    Boundary(Box<ChildPorts>),
 }
 pub(super) fn serial_next(g: &Network, c: &Chain, k: KeyId) -> Option<KeyId> {
     let mono = |k| pins(g, c, k, true).len() == 1 && pins(g, c, k, false).len() == 1;
@@ -159,18 +159,11 @@ impl Editor {
             }
             Action::Ungroup(k) => g.ungroup(k, &mut fresh)?,
             Action::Boundary(b) => {
-                if g.node(b.id).is_none() {
-                    v.select(b.id);
-                    g.insert(
-                        Node {
-                            id: b.id,
-                            name: "New rack".into(),
-                            kind: Kind::Rack(b),
-                        },
-                        None,
-                    )?;
-                } else {
-                    g.boundary(b.id, b.inputs, b.outputs)?
+                let id = b.id;
+                let create = b.create;
+                b.apply(root)?;
+                if create {
+                    v.select(id);
                 }
             }
             Action::Splice(k) => {

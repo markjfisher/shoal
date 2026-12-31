@@ -36,6 +36,7 @@ fn channel_help(channel: &str) -> &'static str {
 /// Preserve complete strips while the common editor moves their port rows.
 pub(in crate::gui) fn rows<T>(
     ui: &mut Ui,
+    p: &mut Patchbay,
     title: &str,
     list: &mut Vec<T>,
     get: fn(&mut T) -> &mut Port,
@@ -49,10 +50,10 @@ pub(in crate::gui) fn rows<T>(
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(MINT, format!("{title}  {len}"));
             for (n, label) in [(1, "+ Mono"), (2, "+ Stereo")] {
-                if ui
-                    .add_enabled(len + n <= MAX_PORTS, Button::new(label))
-                    .clicked()
-                {
+                if p.clicked(
+                    ui.add_enabled(len + n <= MAX_PORTS, Button::new(label)),
+                    &format!("add_{title}_{n}"),
+                ) {
                     count = n
                 }
             }
@@ -63,7 +64,7 @@ pub(in crate::gui) fn rows<T>(
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
                     ui.spacing_mut().button_padding.x = 5.;
-                    let w = (ui.available_width() - 235.).max(75.);
+                    let w = (ui.available_width() - 292.).max(75.);
                     ui.label((i + 1).to_string())
                         .on_hover_text(v.id.to_string());
                     ui.add(
@@ -76,7 +77,7 @@ pub(in crate::gui) fn rows<T>(
                     if ui
                         .add(
                             TextEdit::singleline(&mut ch)
-                                .desired_width(64.)
+                                .desired_width(82.)
                                 .hint_text("Channel"),
                         )
                         .on_hover_text(help)
@@ -90,7 +91,7 @@ pub(in crate::gui) fn rows<T>(
                     if ui.add_enabled(i + 1 < len, Button::new("Down")).clicked() {
                         swap = Some((i, i + 1))
                     }
-                    if ui.button("Remove").clicked() {
+                    if p.clicked(ui.button("Remove"), &format!("remove_{title}_{i}")) {
                         remove = Some(i)
                     }
                 })
@@ -155,17 +156,18 @@ fn sync_names(form: &mut Form, out: &Outlet, wet: &mut [Inlet]) {
     }
 }
 
-pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
+pub(super) fn fields(ui: &mut Ui, p: &mut Patchbay, r: &mut Rack, form: &mut Form) -> Result<()> {
     ui.colored_label(
         DIM,
         "System Graph  /  Label and channel · new inputs start disconnected",
     );
-    rows(ui, "Audio inputs", &mut r.inputs, |x| &mut x.port, inlet)?;
+    rows(ui, p, "Audio inputs", &mut r.inputs, |x| &mut x.port, inlet)?;
     ui.separator();
     let old: Vec<_> = r.outputs.iter().map(|o| o.port.id).collect();
     let wet = r.returns.as_mut().unwrap();
     if let Some(o) = rows(
         ui,
+        p,
         "Audio outputs",
         &mut r.outputs,
         |x| &mut x.port,
@@ -251,7 +253,7 @@ pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
     });
     ui.collapsing(format!("Mixer returns  {}", wet.len()), |ui| {
         ui.label("Processed audio feeds these returns before the output mix. Disconnect sends and graph cables before removing a return.");
-        rows(ui,"Returns",wet,|x|&mut x.port,inlet)
+        rows(ui,p,"Returns",wet,|x|&mut x.port,inlet)
     }).body_returned.transpose()?;
     ui.separator();
     let mut enabled = r.midi.is_some();
