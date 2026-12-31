@@ -406,31 +406,7 @@ pub fn library_dir() -> Result<PathBuf> {
         .join("racks"))
 }
 #[cfg(feature = "studio")]
-pub fn snapshot(
-    t: &shoal::network::Template,
-    previous: Option<&shoal::network::Template>,
-) -> Result<()> {
-    use sha2::{Digest, Sha256};
-    t.validate()?;
-    let file = format!("{:x}", Sha256::digest(t.root.name.as_bytes()));
-    let path = library_dir()?.join(format!("{file}.json"));
-    let _lock = Editor::lock(&path)?;
-    if let Some(old) = previous {
-        let stored: shoal::network::Template =
-            serde_json::from_slice(&read(&path)?).map_err(|e| e.to_string())?;
-        if old != &stored {
-            return Err("Library entry changed. Refresh before replacing".into());
-        }
-    }
-    let data = serde_json::to_vec_pretty(t).map_err(|e| e.to_string())?;
-    if data.len() > AUX_BYTES {
-        return Err("Snapshot exceeds 8 MiB".into());
-    }
-    publish(&path, &data, previous.is_some(), previous.is_none(), |_| {
-        Ok(())
-    })
-    .map_err(Into::into)
-}
+pub mod rack_library;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,9 +727,26 @@ pub(crate) fn matrix_library() -> Result<PathBuf> {
     Ok(root(false)?.join("matrix-presets.json"))
 }
 
+// A concurrent process launch can inherit a duplicate until exec. Closing
+// only our descriptor then leaves a completed library edit locked.
+#[cfg(any(feature = "studio", feature = "gui"))]
+struct LibraryLock(File);
+#[cfg(any(feature = "studio", feature = "gui"))]
+impl LibraryLock {
+    fn acquire(path: &Path) -> Result<Self> {
+        Editor::lock(path).map(Self)
+    }
+}
+#[cfg(any(feature = "studio", feature = "gui"))]
+impl Drop for LibraryLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 #[cfg(feature = "gui")]
 pub(crate) fn replace_matrix_library(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
-    let _lock = Editor::lock(path)?;
+    let _lock = LibraryLock::acquire(path)?;
     let exists = path.try_exists().map_err(|e| e.to_string())?;
     if path.is_symlink() || (if exists { read(path)? } else { vec![] }) != expected {
         return Err("Preset library changed · reopen Matrix presets".into());

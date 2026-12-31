@@ -2,7 +2,7 @@
 
 31 December 2026 · R03, R04, R06, R10 · [Operating guide](../productionizing/owner.md#matrix-presets) · [Roadmap](../roadmap.md)
 
-**Ready for desktop review.** Open **Mixer → Matrix presets…** in Managed Edit. The preview shows signed linear coefficients, with sources down the rows and outputs across the columns. It leaves live audio alone until Apply.
+**Accepted on the desktop.** Open **Mixer → Matrix presets…** in Managed Edit. The preview shows signed linear coefficients, with sources down the rows and outputs across the columns. It leaves live audio alone until Apply.
 
 ## Factory mixes
 
@@ -38,4 +38,4 @@ The stereo choices replace a selected two-by-two region. Here L and R denote the
 - Private Sway and PipeWire tests in `tests/m3/matrix_presets.py` exercised preview, application, undo, library actions, whole-matrix actions and a stale review. Worker identities, bindings and links remained stable. Existing matrix and advanced routing suites passed, including feedback refusal, send limits and failed publication.
 - The packaged production engine in `tests/owner/mixer_sends.py` mixed two identical tone returns. Both selected outputs measured 0 for cancellation, 1 for mono and 0.75 for the saved custom mix against a unit input. A third output remained at 0.5. Links and worker PID held across edits. Restart restored the saved mix. Two of three runs, including the final kit check, logged a PipeWire buffer warning around the deliberate restart. All three passed the level and restoration checks.
 
-For desktop acceptance, try a second output pair on Pads, undo, then save and recall across two racks. The expanded graph mixer and Stage 4 performance qualification remain pending.
+The expanded graph mixer and Stage 4 performance qualification remain pending.

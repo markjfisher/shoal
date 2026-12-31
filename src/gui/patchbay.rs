@@ -46,6 +46,10 @@ impl CableDrag {
 
 #[derive(Default)]
 pub struct Patchbay {
+    #[cfg(feature = "studio")]
+    pub(super) rack_library: Option<Box<super::mixer::studio::modular::library::Browser>>,
+    #[cfg(feature = "studio")]
+    pub(super) library_drawn: bool,
     #[cfg(feature = "lv2")]
     pub(super) native: super::mixer::Windows,
     pub created: Option<(shoal::dsp::Id, Option<Pos2>)>,
@@ -98,6 +102,15 @@ impl Patchbay {
         {
             self.buttons.clear();
             self.disabled.clear();
+        }
+        #[cfg(feature = "studio")]
+        {
+            self.library_drawn = false;
+            if self.rack_library.is_some()
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            {
+                self.rack_library = None;
+            }
         }
         self.invalid = None;
         self.preview = None;

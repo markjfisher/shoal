@@ -5,7 +5,7 @@ mod mapping;
 mod meters;
 mod sends;
 #[cfg(feature = "studio")]
-mod studio;
+pub(in crate::gui) mod studio;
 #[cfg(feature = "lv2")]
 pub(super) use studio::Windows;
 #[cfg(feature = "studio")]

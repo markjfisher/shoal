@@ -18,6 +18,19 @@ pub(super) fn home() -> PathBuf {
 
 pub(in crate::gui) struct Browser(Option<Child>);
 impl Browser {
+    #[cfg(feature = "studio")]
+    pub(in crate::gui) fn rack(file: &str, export: bool) -> Result<Self> {
+        Self::open(
+            file,
+            export,
+            "Shoal racks | *.json",
+            if export {
+                "Export rack snapshot"
+            } else {
+                "Import rack snapshot"
+            },
+        )
+    }
     pub(super) fn performance() -> Result<Self> {
         Self::open(
             &home().join("shoal-performance.csv").to_string_lossy(),

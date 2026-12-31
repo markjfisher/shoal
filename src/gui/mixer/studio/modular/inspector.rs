@@ -146,8 +146,8 @@ impl Editor {
                 if click(ui, p, edit, "Ungroup", "ungroup") {
                     *action = Some(Action::Ungroup(n.id))
                 }
-                if click(ui, p, edit, "Save to library", "library_save") {
-                    self.save(c, n)
+                if click(ui, p, true, "Save to rack library…", "library_save") {
+                    p.open_rack_library(Some(snapshot(c, n)))
                 }
                 if view.open.contains(&n.id) {
                     for sub in &child.nodes {
@@ -233,7 +233,10 @@ impl Editor {
                 }
             }
         }
-        self.library(ui, p, edit, action);
+        ui.separator();
+        if click(ui, p, true, "Rack library…", "inspector_library") {
+            p.open_rack_library(None);
+        }
     }
 }
 

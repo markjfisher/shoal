@@ -306,7 +306,7 @@ impl Editor {
         &mut self,
         ui: &mut Ui,
         p: &mut Patchbay,
-        r: &Rack,
+        r: Option<&Rack>,
         g: &Network,
         c: &Chain,
         v: &mut View,
@@ -314,13 +314,16 @@ impl Editor {
         action: &mut Option<Action>,
         timing: Option<&shoal::latency::Summary>,
     ) {
+        let preview_only = r.is_none();
+        let edit = edit && !preview_only;
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let paint = ui.painter_at(area);
         paint.rect_filled(area, 8, BG);
         let mut cards = layout(g, c, v);
         // Keep legacy cables visible even when the external pair is hidden.
         if g.inputs.is_empty()
-            || r.id == g.id && !r.has_audio_inputs() && !g.cables.iter().any(|e| e.from.0 == g.id)
+            || r.is_some_and(|r| r.id == g.id && !r.has_audio_inputs())
+                && !g.cables.iter().any(|e| e.from.0 == g.id)
         {
             cards.remove(0);
         }
@@ -381,7 +384,7 @@ impl Editor {
             v.camera.offset[0] += scroll.x;
             v.manual = true;
         }
-        if !covered && ui.memory(|m| m.focused().is_none()) {
+        if !covered && (!preview_only || over) && ui.memory(|m| m.focused().is_none()) {
             if focus {
                 v.manual = false;
                 fit(v)
@@ -420,6 +423,9 @@ impl Editor {
                 target = None
             }
             let qa = |p: &mut Patchbay, ui: &mut Ui, at: Pos2, key: String| {
+                if preview_only {
+                    return;
+                }
                 p.clicked(
                     ui.interact(
                         Rect::from_center_size(at, Vec2::splat(3.)),
@@ -460,14 +466,16 @@ impl Editor {
             let b = points[&(e.to, false)].0;
             let line = path(a, b);
             let center = line[line.len() / 2];
-            p.clicked(
-                ui.interact(
-                    Rect::from_center_size(center, Vec2::splat(3.)),
-                    ui.scope_id().with(("wire", i)),
-                    Sense::hover(),
-                ),
-                &format!("wire{i}"),
-            );
+            if !preview_only {
+                p.clicked(
+                    ui.interact(
+                        Rect::from_center_size(center, Vec2::splat(3.)),
+                        ui.scope_id().with(("wire", i)),
+                        Sense::hover(),
+                    ),
+                    &format!("wire{i}"),
+                );
+            }
             if over && hit.is_none() {
                 for seg in line.windows(2) {
                     let d = seg[1] - seg[0];
@@ -481,7 +489,7 @@ impl Editor {
             }
             lines.push((line, color))
         }
-        if over && (pointer.primary_pressed() || pointer.secondary_pressed()) {
+        if !preview_only && over && (pointer.primary_pressed() || pointer.secondary_pressed()) {
             self.rename.clear();
             if let Some((k, src)) = target {
                 if edit && pointer.primary_pressed() {
@@ -581,7 +589,9 @@ impl Editor {
                             .iter()
                             .try_for_each(|&(a, b)| d.connect(a, b, &mut fresh));
                         let mix = d.nodes.len() > count;
-                        if let Err(e) = check.and_then(|_| draft.compile(r, &c.processors)) {
+                        if let Err(e) = check
+                            .and_then(|_| draft.compile(r.expect("editable rack"), &c.processors))
+                        {
                             reason = Some(e)
                         } else {
                             if mix {
@@ -774,7 +784,21 @@ impl Editor {
                 col,
             );
         }
+        if preview_only {
+            return;
+        }
         response.context_menu(|ui| {
+            if ui.button("Rack library…").clicked() {
+                p.open_rack_library(None);
+                ui.close();
+            }
+            if let Some(n) = self.menu_target.and_then(|k| g.node(k))
+                && matches!(n.kind, Kind::Rack(_))
+                && ui.button("Save to rack library…").clicked()
+            {
+                p.open_rack_library(Some(snapshot(c, n)));
+                ui.close();
+            }
             if let Some(id) = self.menu_target
                 && ui.button("Manage ports…").clicked()
             {

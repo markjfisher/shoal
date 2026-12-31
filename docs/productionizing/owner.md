@@ -248,6 +248,44 @@ Export a copy before the first schema 8 save if you need to downgrade.
 New racks and independent port edits use schema 8. Other racks keep their
 existing signal paths. Older builds require the pre-upgrade document.
 
+## Rack library
+
+Open **Tools → Rack library…** from the main menu, or use **Rack library…**
+in a rack graph toolbar, Inspector or right-click menu. Move the window by
+its title bar and resize from the corner. Search by name and use the up
+and down arrows in the search field to inspect matching racks.
+
+The preview shows the saved graph and named ports. Use the wheel to zoom,
+middle-drag to pan and **Fit** to reset. Double-click a nested rack or
+choose **Open subrack** in the list. **Back to root** returns to the saved
+boundary. Previewing needs no running rack. Shoal checks plugin identities
+against the connected service catalogue without loading the plugins.
+
+To save a reusable part of a graph, select a subrack or group processors
+first. Choose **Save to rack library…** and enter a library name. This
+leaves the selected instance's name alone. A snapshot includes its audio
+boundary, nested racks, internal connections and weights, saved layout,
+processors, parameters, presets and saved native state. The outer mixer,
+MIDI configuration, devices and session routes belong to the parent or
+session. Use session export for the whole setup.
+
+In a rack graph with **Managed Edit** enabled, choose **Insert copy**.
+Clear any cable selection first if you want a free-standing copy. A
+selected cable requests insertion on that cable, subject to the usual
+wiring checks. Each copy has independent identities and settings.
+Renaming, replacing or deleting a library entry only affects the library.
+
+**Duplicate…** creates another entry. Saving or importing under an existing
+name offers **Replace snapshot** and retains one previous save. **Recover
+previous…** saves that version under a different name, even when the current
+file is damaged or missing. Confirming **Delete…** removes both versions.
+Use **Refresh** after changes in another window.
+
+**Export…** writes a new JSON file outside the library. **Import…** opens
+a preview before saving. An absolute path also works if the file chooser is
+unavailable. Imported files do not grant plugin trust. If dependencies are
+unavailable, check discovery and plugin versions before inserting.
+
 ## Editing mixer sends
 
 In **Managed Edit**, open **Mixer**. Rows are sources and columns are outputs.

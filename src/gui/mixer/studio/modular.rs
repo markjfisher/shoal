@@ -11,7 +11,7 @@ mod inspector;
 mod sends;
 use edit::{Action, serial_next, snapshot, spliceable};
 use sends::matrix;
-mod library;
+pub(in crate::gui) mod library;
 mod ports;
 use ports::ChildPorts;
 type Positions = BTreeMap<KeyId, [f32; 2]>;
@@ -51,8 +51,6 @@ pub(in crate::gui::mixer) struct Editor {
     pending_control: Option<(Chain, KeyId, String, f32)>,
     history: Vec<(Chain, Chain)>,
     future: Vec<(Chain, Chain)>,
-    library: Option<Vec<Template>>,
-    replace: Option<Template>,
     boundary: Option<ChildPorts>,
     menu_target: Option<KeyId>,
     manage: Option<KeyId>,
@@ -513,6 +511,9 @@ impl Editor {
                     Err(e) => self.error = e,
                 }
             }
+            if click(ui, p, true, "Rack library…", "rack_library") {
+                p.open_rack_library(None);
+            }
             let group = !view.chosen.is_empty();
             if click(ui, p, edit && group, "Group as rack", "group") {
                 self.group = true;
@@ -645,7 +646,7 @@ impl Editor {
             self.canvas(
                 ui,
                 p,
-                r,
+                Some(r),
                 g,
                 c,
                 &mut view,
@@ -759,6 +760,15 @@ impl Editor {
                     &mut unity,
                 )
             });
+        let can_insert = edit
+            && action.is_none()
+            && !self.group
+            && !self.delete
+            && self.boundary.is_none()
+            && self.gesture.is_none();
+        if let Some(t) = p.show_rack_library(ui.ctx(), Some((can_insert, view.wire.is_some()))) {
+            action = Some(Action::Paste(t));
+        }
         if let Some(draft) = self.boundary.take() {
             // Keep the Inspector and graph visible. Only the modal may submit an edit.
             action = None;

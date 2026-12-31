@@ -237,6 +237,11 @@ impl Library {
                 }
             });
             ui.menu_button("Tools", |ui| {
+                #[cfg(feature = "studio")]
+                if ui.button("Rack library…").clicked() {
+                    nav.patch.open_rack_library(None);
+                    ui.close();
+                }
                 if ui.button("Diagnostics…").clicked() {
                     page = Some(Page::Diagnostics);
                     ui.close();

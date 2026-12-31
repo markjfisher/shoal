@@ -183,6 +183,12 @@ def check(stack, old=False):
     d.button("internal_fit")
     d.shot("collapsed")
     d.button("library_save")
+    d.wait(lambda v: "lib_commit" in v["buttons"] and "lib_commit" not in v["disabled"])
+    d.button("lib_commit")
+    d.wait(lambda v: "lib_insert" in v["buttons"])
+    d.shot("rack-library")
+    d.button("lib_close")
+    time.sleep(0.25)
     d.button("child_expand")
     d.shot("expanded")
     d.button("child_open")
@@ -194,7 +200,11 @@ def check(stack, old=False):
     edit("graph_undo")
     d.button("node3")
     old_graph = graph()
-    edit("library0")
+    d.button("rack_library")
+    d.wait(lambda v: "lib_insert" in v["buttons"])
+    time.sleep(0.25)
+    d.send("frame")
+    edit("lib_insert")
     assert graph()["nodes"][:3] == old_graph["nodes"]
     assert child["id"] != graph()["nodes"][-1]["id"]
     edit("graph_undo")
@@ -243,8 +253,9 @@ def check(stack, old=False):
     f.run(f.base[0], "--import", out.resolve(), "returned")
     assert disk() == dict(doc, uuid=disk()["uuid"], revision=0)
     doc = disk()
-    assert len(list((f.root / "profile/shoal/racks").glob("*.json"))) == 1
-    for entry in (f.root / "profile/shoal/racks").glob("*.json"):
+    entries = list(f.root.glob("*/shoal/racks/*.json"))
+    assert len(entries) == 1
+    for entry in entries:
         entry.unlink()
     f.env["SHOAL_TEST_SHIFT_URIDS"] = "1"
     launch(f)

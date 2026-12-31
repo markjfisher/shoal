@@ -203,6 +203,8 @@ impl eframe::App for App {
             self.nav.routes(ui.ctx(), &self.view);
             retry
         };
+        #[cfg(feature = "studio")]
+        self.nav.patch.show_rack_library(ui.ctx(), None);
         self.nav.performance_window(
             ui.ctx(),
             &self.path,

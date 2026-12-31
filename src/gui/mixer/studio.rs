@@ -3,7 +3,7 @@ use super::*;
 mod card;
 mod catalog;
 mod live;
-mod modular;
+pub(in crate::gui) mod modular;
 #[cfg(feature = "lv2")]
 mod native_editor;
 #[cfg(feature = "lv2")]
