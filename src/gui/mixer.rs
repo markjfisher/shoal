@@ -668,25 +668,44 @@ fn destination(r: &Rack, index: usize) -> String {
     }
 }
 
+fn mix_description(s: &Sources, sends: &[Send]) -> String {
+    if sends.is_empty() {
+        return "No sends · silence".into();
+    }
+    sends
+        .iter()
+        .map(|send| {
+            let source = s.name(send.source);
+            match send.coefficient {
+                1. => format!("{source} · unity (+1)"),
+                0. => format!("{source} · silent (0)"),
+                n => format!("{source} · {n:+}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
     match focus {
         Focus::Source(id) => {
-            ui.heading(s.name(id));
+            let mut rows = vec![("Source".into(), s.name(id).to_owned())];
             if let Some(input) = r.returns().iter().find(|x| x.port.id == id) {
-                ui.label(format!("Return gain   {} dB", input.gain_db));
-                ui.label(format!(
-                    "Channel   {}",
-                    input.port.channel.as_deref().unwrap_or("None")
+                rows.push(("Return gain".into(), format!("{} dB", input.gain_db)));
+                rows.push((
+                    "Channel".into(),
+                    input.port.channel.clone().unwrap_or_else(|| "None".into()),
                 ));
             } else if let Some(p) = r.stages.iter().find(|p| p.id == id) {
-                ui.colored_label(MINT, "Built-in stage");
                 match &p.stage {
                     Stage::Gain { source, db } => {
-                        ui.label(format!("{}   /   {db} dB", s.name(*source)))
+                        rows.push(("Input".into(), s.name(*source).to_owned()));
+                        rows.push(("Gain".into(), format!("{db} dB")));
                     }
-                    Stage::Mix(sends) => ui.label(s.sum(sends)),
-                };
+                    Stage::Mix(sends) => rows.push(("Mix".into(), mix_description(s, sends))),
+                }
             }
+            super::navigation::inspector_table(ui, rows, false);
         }
         Focus::Cell(src, id) => {
             let index = r.outputs.iter().position(|x| x.port.id == id).unwrap();
@@ -713,22 +732,29 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
             }
         }
         Focus::Output(id) => {
-            let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
-            ui.heading(destination(
-                r,
-                r.outputs.iter().position(|x| x.port.id == id).unwrap(),
-            ));
-            ui.colored_label(DIM, "Output");
-            ui.colored_label(MINT, "Output mix");
-            ui.label(s.sum(&o.sends));
-            ui.label(format!("Trim   {} dB", o.trim_db));
-            ui.label(format!("Bypass source   {}", dry_name(r, o.dry_input)));
-            ui.label(if o.bypass {
-                "Bypass on · skips gain, sum and trim"
+            let index = r.outputs.iter().position(|o| o.port.id == id).unwrap();
+            let o = &r.outputs[index];
+            let switch = |on| if on { "On" } else { "Off" };
+            let source = if o.bypass {
+                "Bypass source"
             } else {
-                "Bypass off"
-            });
-            ui.label(if o.mute { "Mute on" } else { "Unmuted" });
+                "If bypassed"
+            };
+            super::navigation::inspector_table(
+                ui,
+                [
+                    ("Output".into(), destination(r, index)),
+                    ("Mute".into(), switch(o.mute).into()),
+                    ("Output mix".into(), mix_description(s, &o.sends)),
+                    ("Trim".into(), format!("{} dB", o.trim_db)),
+                    ("Bypass".into(), switch(o.bypass).into()),
+                    (source.into(), dry_name(r, o.dry_input).to_owned()),
+                ],
+                false,
+            );
+            if o.bypass {
+                ui.colored_label(GOLD, "Bypass skips the output mix and trim.");
+            }
         }
     }
 }

@@ -23,6 +23,12 @@ Use the same navigation in View and Edit. Gate changes at the point of action. L
 
 A floating window must intercept clicks, drags, scrolling and cable releases over it. Register new graph windows with the input guard in `src/gui/canvas.rs`. Respect text entry, focus, Escape and close. Cancelling a draft discards only that draft. Closing a window cannot undo a submitted service operation. Keep long lists scrollable and primary actions reachable at small sizes.
 
+## Inspector help
+
+Use the Mixer help footer as the shared pattern for contextual shortcuts and gestures throughout Shoal. Group relevant hints below a divider at the bottom of the Inspector. Keep the gesture or key on the left and its action on the right. Use a short title such as **Mixer help** and allow **Hide** and **Show** without moving the main workspace.
+
+Use `navigation::inspector_help` before laying out the Inspector scroll area. The footer reserves its own space and scrolls independently in short windows. Keep warnings, permissions and feedback beside the affected control. Avoid repeating the same hints in toolbars and beneath the canvas.
+
 ## Files and library objects
 
 Use the shared `src/gui/files.rs` Browser for new file workflows. Keep chooser handling out of the engine and audio threads. Use an asynchronous desktop Open or Save dialog, an action-specific title, a type filter and All files. Offer Browse and an editable absolute path when the chooser is cancelled or unavailable. Keep paths with spaces intact, pass arguments without a shell and restore focus on return. Closing the parent dismisses the outstanding chooser.

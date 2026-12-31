@@ -30,6 +30,8 @@ with ExitStack() as stack:
         assert row()["dry_input"] == original["dry_input"]
 
     original = row()
+    d.button("output0")
+    d.shot("output-inspector")
     d.button("cell0_0")
     before = snapshot(f)
     d.send("text 0.5")
@@ -57,6 +59,9 @@ with ExitStack() as stack:
     d.button("mix_help")
     d.button("mix_display")
     assert snapshot(f) == before
+    d.button("output0")
+    d.shot("multiple-sends")
+    d.button("cell0_0")
     d.text("send_value", "-0.5")
     saved(lambda: d.send("enter"))
     assert row()["sends"][-1]["coefficient"] == -0.5

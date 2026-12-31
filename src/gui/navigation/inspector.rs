@@ -68,6 +68,66 @@ pub(in crate::gui) fn table(
     });
 }
 
+pub(in crate::gui) fn help(
+    ui: &mut Ui,
+    title: &str,
+    hidden: bool,
+    rows: &[(&str, &str)],
+) -> Response {
+    // Keep the help outside the Inspector scroll area. Short windows
+    // can scroll the hints independently or collapse them altogether.
+    let area = ui.available_rect_before_wrap();
+    let height = if hidden {
+        38.
+    } else {
+        (area.height() * 0.32).clamp(80., 206.)
+    };
+    let rect = area.with_min_y(area.bottom() - height);
+    ui.set_max_height((area.height() - height - 8.).max(0.));
+    let mut footer = ui.new_child(
+        UiBuilder::new()
+            .id_salt(title)
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    footer.set_clip_rect(ui.clip_rect().intersect(rect));
+    footer.spacing_mut().item_spacing = vec2(6., 5.);
+    footer.spacing_mut().button_padding = vec2(6., 3.);
+    footer.style_mut().override_font_id = Some(FontId::proportional(14.));
+    footer.separator();
+    let button = footer
+        .horizontal(|ui| {
+            ui.strong(title);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.small_button(if hidden { "Show" } else { "Hide" })
+            })
+            .inner
+        })
+        .inner;
+    if hidden {
+        return button;
+    }
+    ScrollArea::vertical()
+        .id_salt("hints")
+        .show(&mut footer, |ui| {
+            for &(key, action) in rows {
+                ui.horizontal_top(|ui| {
+                    let width = ui.available_width().min(240.) * 0.4;
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 0.),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.label(key);
+                        },
+                    );
+                    ui.add(Label::new(RichText::new(action).color(DIM)).wrap());
+                });
+            }
+        });
+    button
+}
+
 pub(super) fn details(ui: &mut Ui, item: &Item) {
     let id = item.key.id;
     let serial = item

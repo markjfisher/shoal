@@ -384,62 +384,24 @@ impl Editor {
     }
 
     pub fn help(&mut self, ui: &mut Ui, p: &mut Patchbay) {
-        // Keep the help outside the Inspector scroll area. Short windows
-        // can scroll the hints independently or collapse them altogether.
-        let area = ui.available_rect_before_wrap();
-        let height = if self.hide_help {
-            38.
-        } else {
-            (area.height() * 0.32).clamp(80., 206.)
-        };
-        let rect = area.with_min_y(area.bottom() - height);
-        ui.set_max_height((area.height() - height - 8.).max(0.));
-        let mut footer = pane(ui, rect, "mix-help");
-        footer.spacing_mut().item_spacing = vec2(6., 5.);
-        footer.spacing_mut().button_padding = vec2(6., 3.);
-        footer.style_mut().override_font_id = Some(FontId::proportional(14.));
-        footer.separator();
-        footer.horizontal(|ui| {
-            ui.strong("Mixer help");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if p.clicked(
-                    ui.small_button(if self.hide_help { "Show" } else { "Hide" }),
-                    "mix_help",
-                ) {
-                    self.hide_help = !self.hide_help;
-                }
-            });
-        });
-        if self.hide_help {
-            return;
+        let button = super::super::navigation::inspector_help(
+            ui,
+            "Mixer help",
+            self.hide_help,
+            &[
+                ("Type -1 to +1", "Negative levels invert polarity"),
+                ("Enter / Esc", "Save or cancel"),
+                ("Double-click", "Add a unity send"),
+                ("Drag sideways", "Hold Shift to fine-tune"),
+                ("Delete", "Remove a send"),
+                ("Ctrl+Z", "Undo the last send edit"),
+                ("Arrow keys", "Move between cells"),
+                ("Home / End", "First or last cell"),
+            ],
+        );
+        if p.clicked(button, "mix_help") {
+            self.hide_help = !self.hide_help;
         }
-        ScrollArea::vertical()
-            .id_salt("hints")
-            .show(&mut footer, |ui| {
-                for (key, action) in [
-                    ("Type -1 to +1", "Negative levels invert polarity"),
-                    ("Enter / Esc", "Save or cancel"),
-                    ("Double-click", "Add a unity send"),
-                    ("Drag sideways", "Hold Shift to fine-tune"),
-                    ("Delete", "Remove a send"),
-                    ("Ctrl+Z", "Undo the last send edit"),
-                    ("Arrow keys", "Move between cells"),
-                    ("Home / End", "First or last cell"),
-                ] {
-                    ui.horizontal_top(|ui| {
-                        let width = ui.available_width().min(240.) * 0.4;
-                        ui.allocate_ui_with_layout(
-                            vec2(width, 0.),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.set_width(width);
-                                ui.label(key);
-                            },
-                        );
-                        ui.add(Label::new(RichText::new(action).color(DIM)).wrap());
-                    });
-                }
-            });
     }
     pub fn keyboard(&mut self, ui: &Ui, r: &Rack, focus: Focus) {
         if !self.enabled || self.typing() || ui.ctx().egui_wants_keyboard_input() {
