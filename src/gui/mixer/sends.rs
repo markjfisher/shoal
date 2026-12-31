@@ -130,6 +130,7 @@ pub(super) struct Editor {
     generation: Option<u64>,
     token: String,
     db: bool,
+    hide_help: bool,
     cancelled_until_release: bool,
     released_preview: Option<String>,
 }
@@ -355,31 +356,90 @@ impl Editor {
         c.level(r)
     }
     pub fn tools(&mut self, ui: &mut Ui, p: &mut Patchbay) {
-        ui.horizontal_wrapped(|ui| {
-            let can_undo = self.enabled && self.undo.is_some();
-            let shortcut = can_undo && !self.typing()
-                && !ui.ctx().egui_wants_keyboard_input()
-                && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
-            let undo = ui.add_enabled(can_undo, Button::new("Undo send"))
-                .on_hover_text("Undo the last send edit · Ctrl+Z");
-            if (p.clicked(undo, "undo_send") || shortcut)
-                && let Some((_, change)) = self.undo {
-                self.request = Some((change, true));
-            }
-            ui.toggle_value(&mut self.db, "dB").on_hover_text(
-                "Show magnitude in dB and polarity. Enter signed linear levels from -1 to +1."
-            );
-            let (color, text) = if let Some(error) = &self.error {
-                (GOLD, error.as_str())
-            } else if self.saving.is_some() {
-                (DIM, "Saving send…")
-            } else if p.enabled {
-                (DIM, "Type a level · Enter to save · Double-click an empty cell for unity · Delete to disconnect")
-            } else {
-                (DIM, "Enable Managed Edit to change sends")
-            };
-            ui.add(Label::new(RichText::new(text).color(color)).truncate()).on_hover_text(text);
+        let can_undo = self.enabled && self.undo.is_some();
+        let shortcut = can_undo
+            && !self.typing()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
+        let undo = ui
+            .add_enabled(can_undo, Button::new("Undo send"))
+            .on_hover_text("Undo the last send edit · Ctrl+Z");
+        if (p.clicked(undo, "undo_send") || shortcut)
+            && let Some((_, change)) = self.undo
+        {
+            self.request = Some((change, true));
+        }
+        display_switch(ui, p, &mut self.db);
+        let (color, text) = if let Some(error) = &self.error {
+            (GOLD, error.as_str())
+        } else if self.saving.is_some() {
+            (DIM, "Saving send…")
+        } else if !p.enabled {
+            (DIM, "Enable Managed Edit to change sends")
+        } else {
+            return;
+        };
+        ui.add(Label::new(RichText::new(text).color(color)).truncate())
+            .on_hover_text(text);
+    }
+
+    pub fn help(&mut self, ui: &mut Ui, p: &mut Patchbay) {
+        // Keep the help outside the Inspector scroll area. Short windows
+        // can scroll the hints independently or collapse them altogether.
+        let area = ui.available_rect_before_wrap();
+        let height = if self.hide_help {
+            38.
+        } else {
+            (area.height() * 0.32).clamp(80., 206.)
+        };
+        let rect = area.with_min_y(area.bottom() - height);
+        ui.set_max_height((area.height() - height - 8.).max(0.));
+        let mut footer = pane(ui, rect, "mix-help");
+        footer.spacing_mut().item_spacing = vec2(6., 5.);
+        footer.spacing_mut().button_padding = vec2(6., 3.);
+        footer.style_mut().override_font_id = Some(FontId::proportional(14.));
+        footer.separator();
+        footer.horizontal(|ui| {
+            ui.strong("Mixer help");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if p.clicked(
+                    ui.small_button(if self.hide_help { "Show" } else { "Hide" }),
+                    "mix_help",
+                ) {
+                    self.hide_help = !self.hide_help;
+                }
+            });
         });
+        if self.hide_help {
+            return;
+        }
+        ScrollArea::vertical()
+            .id_salt("hints")
+            .show(&mut footer, |ui| {
+                for (key, action) in [
+                    ("Type -1 to +1", "Negative levels invert polarity"),
+                    ("Enter / Esc", "Save or cancel"),
+                    ("Double-click", "Add a unity send"),
+                    ("Drag sideways", "Hold Shift to fine-tune"),
+                    ("Delete", "Remove a send"),
+                    ("Ctrl+Z", "Undo the last send edit"),
+                    ("Arrow keys", "Move between cells"),
+                    ("Home / End", "First or last cell"),
+                ] {
+                    ui.horizontal_top(|ui| {
+                        let width = ui.available_width().min(240.) * 0.4;
+                        ui.allocate_ui_with_layout(
+                            vec2(width, 0.),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(width);
+                                ui.label(key);
+                            },
+                        );
+                        ui.add(Label::new(RichText::new(action).color(DIM)).wrap());
+                    });
+                }
+            });
     }
     pub fn keyboard(&mut self, ui: &Ui, r: &Rack, focus: Focus) {
         if !self.enabled || self.typing() || ui.ctx().egui_wants_keyboard_input() {
@@ -492,6 +552,54 @@ impl Editor {
     }
 }
 
+fn display_switch(ui: &mut Ui, p: &mut Patchbay, db: &mut bool) {
+    let font = FontSelection::Default.resolve(ui.style());
+    let label = |text: &str| ui.painter().layout_no_wrap(text.into(), font.clone(), TEXT);
+    let linear = label("Linear");
+    let decibels = label("dB");
+    let width = linear.size().x + decibels.size().x + 56.;
+    let (area, response) = ui.allocate_exact_size(vec2(width, 32.), Sense::click());
+    let track = Rect::from_center_size(
+        pos2(area.left() + linear.size().x + 28., area.center().y),
+        vec2(38., 20.),
+    );
+    if p.clicked(response.clone(), "mix_display") {
+        *db = match response.interact_pointer_pos() {
+            Some(pos) if pos.x < track.left() => false,
+            Some(pos) if pos.x > track.right() => true,
+            _ => !*db,
+        };
+    }
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::Switch, ui.is_enabled(), *db, "Display sends in dB")
+    });
+    let t = ui.ctx().animate_bool(response.id, *db);
+    let painter = ui.painter();
+    painter.rect_filled(
+        track,
+        10,
+        if response.hovered() || response.has_focus() {
+            Color32::from_rgb(39, 102, 107)
+        } else {
+            Color32::from_rgb(47, 68, 85)
+        },
+    );
+    painter.circle_filled(track.center() + vec2(18. * (t - 0.5), 0.), 7., MINT);
+    painter.galley_with_override_text_color(
+        area.left_center() - vec2(0., linear.size().y / 2.),
+        linear,
+        if *db { DIM } else { MINT },
+    );
+    painter.galley_with_override_text_color(
+        area.right_center() - vec2(decibels.size().x, decibels.size().y / 2.),
+        decibels,
+        if *db { MINT } else { DIM },
+    );
+    response.on_hover_text(
+        "Display send levels in linear units or dB with polarity. Numeric entry stays linear.",
+    );
+}
+
 fn level_label(n: f32, db: bool) -> String {
     if !db {
         return format!("{n:+}");
@@ -556,6 +664,11 @@ impl Editor {
             b = b.sense(Sense::click_and_drag())
         }
         let resp = ui.push_id((cell.0, cell.1), |ui| ui.put(rect, b)).inner;
+        let resp = match level {
+            None => resp.on_hover_text("No send · double-click to add unity"),
+            Some(0.) => resp.on_hover_text("Connected · silent"),
+            _ => resp,
+        };
         if p.clicked(resp.clone(), name) || resp.drag_started() {
             *focus = key;
             self.error = None;
@@ -586,13 +699,24 @@ impl Editor {
             let font = FontSelection::Default.resolve(ui.style());
             ui.spacing_mut().interact_size.y =
                 ui.fonts_mut(|fonts| fonts.row_height(&font)) + 2. * ui.spacing().button_padding.y;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Send level");
-                self.field(ui, p, r, c, None);
+            let readout = |ui: &mut Ui| {
                 if let Some(n) = level {
                     ui.colored_label(if n < 0. { GOLD } else { DIM }, level_label(n, true));
                 }
+            };
+            // Reserve room for either polarity so the slider stays put through zero.
+            let stacked = ui.available_width() < 350.;
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Send level");
+                self.field(ui, p, r, c, None);
+                if !stacked {
+                    readout(ui);
+                }
             });
+            if stacked {
+                readout(ui);
+            }
         });
         ui.spacing_mut().slider_width = (ui.available_width() - 10.).max(80.);
         let slider = ui.add_enabled(
@@ -611,7 +735,6 @@ impl Editor {
                 self.submit(c, r, Some(n))
             }
         }
-        ui.small("-1 to +1 · Drag the cell horizontally. Hold Shift for fine adjustment.");
         ui.horizontal_wrapped(|ui| {
             if p.clicked(
                 ui.add_enabled(

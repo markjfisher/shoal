@@ -378,30 +378,34 @@ impl Navigation {
             plan,
             current && !page.controls.busy() && !patch.busy(),
         );
-        main.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Mixer").size(27.).strong());
-            ui.colored_label(
-                DIM,
-                format!(
-                    "{} audio inputs   /   {} returns   /   {} outputs",
-                    plan.external(false).filter(|p| !plan.is_midi(p)).count(),
-                    plan.returns().len(),
-                    plan.outputs.len()
-                ),
-            );
-            if current
-                && patch.clicked(
-                    ui.add_enabled(
-                        !patch.status.pending && !page.controls.busy() && !page.sends.busy(),
-                        Button::new("Manage ports…"),
+        main.scope(|ui| {
+            ui.spacing_mut().interact_size.y = 34.;
+            ui.spacing_mut().item_spacing.y = 5.;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Mixer").size(27.).strong());
+                ui.colored_label(
+                    DIM,
+                    format!(
+                        "{} audio inputs   /   {} returns   /   {} outputs",
+                        plan.external(false).filter(|p| !plan.is_midi(p)).count(),
+                        plan.returns().len(),
+                        plan.outputs.len()
                     ),
-                    "mixer_ports",
-                )
-            {
-                patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
-            }
+                );
+                if current
+                    && patch.clicked(
+                        ui.add_enabled(
+                            !patch.status.pending && !page.controls.busy() && !page.sends.busy(),
+                            Button::new("Manage ports…"),
+                        ),
+                        "mixer_ports",
+                    )
+                {
+                    patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
+                }
+                page.sends.tools(ui, patch);
+            });
         });
-        page.sends.tools(&mut main, patch);
         let sources = Sources::new(plan);
         if !sources.valid(plan, page.focus) {
             page.focus = None
@@ -437,6 +441,7 @@ impl Navigation {
             page.sends.clear_entry();
             page.controls = Default::default();
         }
+        page.sends.help(&mut inspector, patch);
         ScrollArea::vertical()
             .id_salt(("inspect", id))
             .show(&mut inspector, |ui| {
@@ -684,14 +689,16 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
             }
         }
         Focus::Cell(src, id) => {
-            let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
-            ui.small("Source");
-            ui.heading(s.name(src));
-            ui.small("Output");
-            ui.heading(destination(
-                r,
-                r.outputs.iter().position(|x| x.port.id == id).unwrap(),
-            ));
+            let index = r.outputs.iter().position(|x| x.port.id == id).unwrap();
+            let o = &r.outputs[index];
+            super::navigation::inspector_table(
+                ui,
+                [
+                    ("Source".into(), s.name(src).to_owned()),
+                    ("Output".into(), destination(r, index)),
+                ],
+                false,
+            );
             if o.mute {
                 ui.colored_label(GOLD, "Output muted");
             }
@@ -890,23 +897,34 @@ fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut
     scroll.show(ui, |ui| {
         for (i, out) in r.outputs.iter().enumerate() {
             let key = Focus::Output(out.port.id);
-            let mode = if out.bypass { format!("Bypass · {}",dry_name(r,out.dry_input)) } else { "Output mix".into() };
+            let mode = if out.bypass {
+                format!("Bypass · {}", dry_name(r, out.dry_input))
+            } else {
+                "Output mix".into()
+            };
             let mute = if out.mute { "Muted" } else { "Unmuted" };
             let rect = ui.allocate_space(vec2(ui.available_width(), 68.)).1;
-            if !ui.is_rect_visible(rect) { continue; }
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
             ui.painter().rect_filled(rect, 7, PANEL);
             let name = rect.with_max_x(rect.left() + (rect.width() * 0.25).min(256.));
             let color = channel_color(out.port.channel.as_deref());
             let button = item(ui, name, &destination(r, i), color, key == *focus);
-            if patch.clicked(button, &format!("output{i}")) { *focus = key; }
-            let mut line = pane(ui, rect.with_min_x(name.right()+8.).shrink(7.), ("sum", i));
+            if patch.clicked(button, &format!("output{i}")) {
+                *focus = key;
+            }
+            let mut line = pane(
+                ui,
+                rect.with_min_x(name.right() + 8.).shrink(7.),
+                ("sum", i),
+            );
             line.spacing_mut().item_spacing.y = 3.;
-            let sum=s.sum(&out.sends);
+            let sum = s.sum(&out.sends);
             line.add(Label::new(&sum).truncate()).on_hover_text(&sum);
             let status = format!("Trim  {} dB   ·   {mode}   ·   {mute}", out.trim_db);
             line.add(Label::new(RichText::new(status).color(DIM)).truncate());
         }
-        ui.colored_label(DIM,"—   No send      /      Arrow keys move between cells      /      Home and End jump to the first and last cells");
     });
 }
 

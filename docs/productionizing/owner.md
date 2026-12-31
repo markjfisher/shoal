@@ -256,7 +256,9 @@ mute or bypass. Changing a send leaves those switches alone.
   Running racks preview the level. Release to save once. **Escape** cancels
   typing or a drag. On a stopped rack, restart to hear the saved mix.
 - Entry always uses signed linear levels from −1 to +1. Negative levels invert
-  polarity. **dB** displays magnitude and polarity in the matrix.
+  polarity. The **Linear / dB** switch changes how the matrix displays levels.
+  Click either label or the switch. **Mixer help** stays at the bottom of the
+  Inspector while you scroll. Choose **Hide** to give the controls more room.
 - **Undo send** or **Ctrl+Z** reverses the last confirmed matrix or Inspector
   send edit while the same rack is open and the saved revision still matches.
 - Use **Advanced output routing…** for source order and bypass routing.

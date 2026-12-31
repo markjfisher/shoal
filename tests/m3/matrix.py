@@ -47,6 +47,16 @@ with ExitStack() as stack:
     saved(lambda: d.send("enter"))
     assert row()["sends"][-1]["coefficient"] == 0.25, row()
     print("PASS inline entry and Escape")
+    before = snapshot(f)
+    cell = d.view["buttons"]["cell0_0"]
+    d.button("mix_display")
+    d.shot("matrix-db")
+    d.button("mix_help")
+    d.send("frame")
+    assert d.view["buttons"]["cell0_0"] == cell
+    d.button("mix_help")
+    d.button("mix_display")
+    assert snapshot(f) == before
     d.text("send_value", "-0.5")
     saved(lambda: d.send("enter"))
     assert row()["sends"][-1]["coefficient"] == -0.5
