@@ -44,6 +44,10 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 
 ## Ideas and deferred work
 
+- **Visualise mixer routing within the rack graph.** Investigate an optional expansion of Mixer Returns so users can trace a signal from an external input through processing, return gain, sends and output mixing to each external output. Show dry bypass paths where active.
+  - Keep one-to-one routes compact. Expand custom mixes to show which returns feed each output, with send levels, output trim and mute state.
+  - Retain the Mixer tab as an alternative view of the same [rack configuration](design/universal-racks.md). Both views must reflect the same settings without duplicate routing state, additional DSP stages or a separate processing architecture.
+
 - [Parameter follow-ups](design/parameters.md) include native editor learning, reusable control layout templates, value feedback and separately reviewed transport and persistence work.
 
 - Extend [instrument racks](delivered/011-instruments.md) with multiple MIDI inputs and outputs, explicit event routing across subrack boundaries, plugin MIDI output and additional event protocols. Separate from [universal audio ports](design/universal-racks.md).
