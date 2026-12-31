@@ -744,3 +744,22 @@ pub(crate) fn save_devices(path: &Path, bytes: &[u8], exists: bool) -> Result<()
 
 #[cfg(feature = "gui")]
 pub mod library;
+
+// The GUI owns this small reusable library independently of session locks.
+#[cfg(feature = "gui")]
+pub(crate) fn matrix_library() -> Result<PathBuf> {
+    Ok(root(false)?.join("matrix-presets.json"))
+}
+
+#[cfg(feature = "gui")]
+pub(crate) fn replace_matrix_library(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
+    let _lock = Editor::lock(path)?;
+    let exists = path.try_exists().map_err(|e| e.to_string())?;
+    if path.is_symlink() || (if exists { read(path)? } else { vec![] }) != expected {
+        return Err("Preset library changed · reopen Matrix presets".into());
+    }
+    if bytes.len() > AUX_BYTES {
+        return Err("Preset library full · remove unused presets".into());
+    }
+    publish(path, bytes, false, !exists, |_| Ok(())).map_err(String::from)
+}

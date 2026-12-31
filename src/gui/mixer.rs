@@ -173,6 +173,7 @@ impl Navigation {
         #[cfg(not(feature = "studio"))]
         let editing = false;
         back |= !editing
+            && !page.sends.modal()
             && !page.sends.typing()
             && !page.sends.busy()
             && !patch.busy()
@@ -403,7 +404,7 @@ impl Navigation {
                 {
                     patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
                 }
-                page.sends.tools(ui, patch);
+                page.sends.tools(ui, patch, plan);
             });
         });
         let sources = Sources::new(plan);
@@ -796,6 +797,7 @@ fn matrix(
     if !s.0.is_empty()
         && !ed.busy()
         && !ed.typing()
+        && !ed.modal()
         && !patch.busy()
         && !ui.ctx().egui_wants_keyboard_input()
     {

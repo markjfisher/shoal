@@ -196,6 +196,7 @@ impl Draft {
             return action;
         }
         let mut diff = MapEdit {
+            matrix: false,
             rack: r.id,
             outputs: vec![],
         };

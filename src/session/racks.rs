@@ -772,8 +772,8 @@ mod tests {
 #[cfg(feature = "service")]
 mod mapping {
     use super::*;
-    // A map can only alter paths on named outputs. Existing levels still go
-    // through the scalar control path, even when reordering a sum.
+    // Ordinary routing excludes level edits. A reviewed matrix transaction can
+    // replace levels and topology together, but cannot change any dry source.
     #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
     #[serde(deny_unknown_fields)]
     pub struct OutputMap {
@@ -786,6 +786,8 @@ mod mapping {
     #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
     #[serde(deny_unknown_fields)]
     pub struct MapEdit {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub matrix: bool,
         pub rack: Id,
         pub outputs: Vec<OutputMap>,
     }
@@ -818,10 +820,14 @@ mod mapping {
                 if !seen.insert(change.output) || *change == OutputMap::from(&*o) {
                     return Err("Repeated or unchanged output".into());
                 }
+                if self.matrix && change.dry_input != o.dry_input {
+                    return Err("A matrix edit cannot change bypass sources".into());
+                }
                 for send in &change.sends {
-                    if o.sends
-                        .iter()
-                        .any(|s| s.source == send.source && s.coefficient != send.coefficient)
+                    if !self.matrix
+                        && o.sends
+                            .iter()
+                            .any(|s| s.source == send.source && s.coefficient != send.coefficient)
                     {
                         return Err("Use the parameter inspector to change existing levels".into());
                     }

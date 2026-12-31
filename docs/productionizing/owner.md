@@ -271,12 +271,52 @@ mute or bypass. Changing a send leaves those switches alone.
   polarity. The **Linear / dB** switch changes how the matrix displays levels.
   Click either label or the switch. **Mixer help** stays at the bottom of the
   Inspector while you scroll. Choose **Hide** to give the controls more room.
-- **Undo send**, **Undo trim** or **Ctrl+Z** reverses the most recent
-  confirmed send or trim edit while the rack is open and the saved revision
+- **Undo send**, **Undo trim**, **Undo matrix** or **Ctrl+Z** reverses the most recent
+  confirmed mixer level or preset edit while the rack is open and the saved revision
   still matches.
 - Use **Advanced output routing…** for source order and bypass routing.
   Review changes to the bypass source before saving. Enabling bypass sends
   that input or silence directly to the output, skipping processing and trim.
+
+### Matrix presets
+
+In **Managed Edit**, choose **Matrix presets…** above the Mixer grid.
+Select a preset and check the preview. Rows are sources and columns are
+outputs. A dash disconnects that send. The preview uses signed linear
+coefficients even when the main grid shows dB. Nothing changes in the rack
+until you apply. **Undo matrix** or **Ctrl+Z** reverses the whole change.
+
+- For stereo, check the two source and output selectors. On a larger mixer,
+  choose the exact pair on each side. **Apply to selection** replaces just
+  those four cells. Other sends into those outputs still contribute.
+- **Stereo (identity)** restores a selected pair to unity. **Identity mapping**
+  replaces the whole mix, matching rows to columns by position and clearing
+  unmatched cells. **Clear matrix** disconnects every send. Check the level
+  before applying. Output gain, mute and bypass stay as configured, so dry
+  audio can still pass through a bypassed output.
+- **Mono** averages left and right. **Centre cancellation** sends half their
+  difference to both outputs. It can reduce centred vocals and bass together.
+  **Wide stereo** reduces the centre by about 6 dB. Check mono playback
+  after widening or reversing one channel's polarity.
+- **Mid/Side encode** sends the half sum to Mid and the half difference to
+  Side. Feed those signals to **Mid/Side decode** in that order. Allow
+  headroom if you process them. Applying Decode over Encode in the same
+  matrix replaces the first mapping. Use two successive racks to hear both.
+
+To keep your current mix, type a name under **My presets** and choose
+**Save current**. This stores the rack's complete saved matrix, including
+connected zero levels and send order. Apply a preview first if you want to
+save that mix. Select a saved preset to rename or delete it. Library changes
+take effect immediately and leave the rack alone.
+
+On recall, matching IDs follow renamed and reordered ports. For another rack,
+assign each saved source and output explicitly or choose **Map by position**
+and review the result. Each target must be distinct within its axis. A smaller
+rack needs enough ports to fit every saved row and column. If the rack changes
+during review, reopen the dialog. Presets are local to the user in
+`$XDG_DATA_HOME/shoal/matrix-presets.json` (normally
+`~/.local/share/shoal/matrix-presets.json`). Session exports include the
+applied mix, leaving the reusable library on this machine.
 
 ## Rack connections
 

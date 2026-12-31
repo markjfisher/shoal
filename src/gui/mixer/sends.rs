@@ -1,5 +1,6 @@
 //! A matrix gesture owns at most one temporary target and one in-flight request.
-//! Only topology changes use the output map. Levels retain their DSP ramps.
+//! Preset and topology edits use the reviewed map. Single levels retain their DSP ramps.
+mod presets;
 use super::*;
 use crate::{
     gui::racks::Worker,
@@ -141,6 +142,7 @@ impl Change {
             row.sends.remove(old?.0);
         }
         let diff = MapEdit {
+            matrix: false,
             rack: r.id,
             outputs: vec![row],
         };
@@ -165,8 +167,37 @@ struct Drag {
     cancelled: bool,
 }
 
+#[derive(Clone)]
+enum Edit {
+    Level(Change),
+    Matrix(presets::Transaction),
+}
+impl Edit {
+    fn inverse(&self, r: &Rack) -> Option<Self> {
+        match self {
+            Self::Level(c) => c.inverse(r).map(Self::Level),
+            Self::Matrix(m) => m.inverse(r).map(Self::Matrix),
+        }
+    }
+    fn command(&self, r: &Rack, ticket: Option<&str>) -> Option<(&'static str, String)> {
+        match self {
+            Self::Level(c) => c.command(r, ticket),
+            Self::Matrix(m) => m.command(r),
+        }
+    }
+    fn trim(&self) -> bool {
+        matches!(
+            self,
+            Self::Level(Change {
+                cell: Level::Trim(..),
+                ..
+            })
+        )
+    }
+}
+
 struct Save {
-    change: Change,
+    change: Edit,
     revision: u64,
     undo: bool,
     started: std::time::Instant,
@@ -178,8 +209,9 @@ pub(super) struct Editor {
     drag: Option<Drag>,
     flight: Option<u64>,
     saving: Option<Save>,
-    undo: Option<(u64, Change)>,
-    request: Option<(Change, bool)>,
+    undo: Option<(u64, Edit)>,
+    dialog: Option<presets::Dialog>,
+    request: Option<(Edit, bool)>,
     error: Option<String>,
     enabled: bool,
     revision: u64,
@@ -204,13 +236,8 @@ impl Editor {
         self.drag
             .as_ref()
             .is_some_and(|d| matches!(d.cell, Level::Trim(..)))
-            || self
-                .saving
-                .as_ref()
-                .is_some_and(|s| matches!(s.change.cell, Level::Trim(..)))
-            || self
-                .request
-                .is_some_and(|(c, _)| matches!(c.cell, Level::Trim(..)))
+            || self.saving.as_ref().is_some_and(|s| s.change.trim())
+            || self.request.as_ref().is_some_and(|(c, _)| c.trim())
     }
     pub fn trim(
         &mut self,
@@ -301,7 +328,7 @@ impl Editor {
             && state.data["fixture_routing"] == true
             && !w.restart_required
             && matches!(w.state.as_str(), "bound" | "stopped");
-        if self.undo.is_some_and(|(rev, _)| rev != revision) {
+        if self.undo.as_ref().is_some_and(|(rev, _)| *rev != revision) {
             self.undo = None
         }
         if let Some(seq) = self.flight
@@ -426,7 +453,7 @@ impl Editor {
             }
             self.released_preview = d.preview.map(|v| v.0);
             continuation = held;
-            self.request = Some((d.cell.change(r, Some(d.value), None), false));
+            self.request = Some((Edit::Level(d.cell.change(r, Some(d.value), None)), false));
         }
         if let Some((change, undo)) = self.request.take() {
             self.entry = None;
@@ -452,7 +479,7 @@ impl Editor {
     }
     fn submit(&mut self, c: Level, r: &Rack, value: Option<f32>) {
         if self.enabled {
-            self.request = Some((c.change(r, value, None), false));
+            self.request = Some((Edit::Level(c.change(r, value, None)), false));
         }
     }
     fn displayed(&self, c: Level, r: &Rack) -> Option<f32> {
@@ -462,29 +489,52 @@ impl Editor {
             return Some(d.value);
         }
         if let Some(s) = &self.saving
-            && s.change.cell == c
+            && let Edit::Level(change) = &s.change
+            && change.cell == c
         {
-            return s.change.value;
+            return change.value;
         }
         c.level(r)
     }
-    pub fn tools(&mut self, ui: &mut Ui, p: &mut Patchbay) {
+    pub fn modal(&self) -> bool {
+        self.dialog.is_some()
+    }
+    pub fn tools(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack) {
+        if p.clicked(
+            ui.add_enabled(
+                self.output_editable() && !r.outputs.is_empty(),
+                Button::new("Matrix presets…"),
+            ),
+            "matrix_presets",
+        ) {
+            self.dialog = Some(presets::Dialog::new(r, self.revision, self.generation));
+        }
+        if let Some(mut dialog) = self.dialog.take() {
+            let (keep, change) =
+                dialog.show(ui.ctx(), p, r, self.enabled, self.revision, self.generation);
+            if keep {
+                self.dialog = Some(dialog);
+            }
+            if let Some(m) = change {
+                self.request = Some((Edit::Matrix(m), false));
+            }
+            self.enabled = false;
+        }
         let can_undo = self.enabled && self.undo.is_some();
-        let trim = self
-            .undo
-            .is_some_and(|(_, c)| matches!(c.cell, Level::Trim(..)));
+        let label = match &self.undo {
+            Some((_, Edit::Matrix(_))) => "Undo matrix",
+            Some((_, c)) if c.trim() => "Undo trim",
+            _ => "Undo send",
+        };
         let shortcut = can_undo
             && !self.typing()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
         let undo = ui
-            .add_enabled(
-                can_undo,
-                Button::new(if trim { "Undo trim" } else { "Undo send" }),
-            )
-            .on_hover_text("Undo the last send or trim edit · Ctrl+Z");
+            .add_enabled(can_undo, Button::new(label))
+            .on_hover_text("Undo the last matrix, send or trim edit · Ctrl+Z");
         if (p.clicked(undo, "undo_send") || shortcut)
-            && let Some((_, change)) = self.undo
+            && let Some((_, change)) = self.undo.clone()
         {
             self.request = Some((change, true));
         }
@@ -513,7 +563,7 @@ impl Editor {
                 ("Double-click", "Add a unity send"),
                 ("Drag sideways", "Hold Shift to fine-tune"),
                 ("Delete", "Remove a send"),
-                ("Ctrl+Z", "Undo the last send or trim edit"),
+                ("Ctrl+Z", "Undo the last matrix, send or trim edit"),
                 ("Arrow keys", "Move between cells"),
                 ("Home / End", "First or last cell"),
             ],
