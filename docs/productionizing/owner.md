@@ -217,8 +217,10 @@ Each new audio output starts muted. Review its proposed unity send from a
 matching new return where capacity permits. Choose another return or **Unmapped**
 to change it. Expand **Mixer returns** to manage returns independently.
 Removing an output keeps its returns. Choose **Also remove return** to drop
-an unused one. Use **Mixer → Edit output map…** for existing sends and dry
-bypass. Return gain applies after processing. Meters on inputs read raw audio.
+an unused one. While editing a new pair, the return follows the output name
+until you rename the return or select a different mapping. Hover over a
+channel code such as FL or FR to see its meaning. Return gain applies after
+processing. Meters on inputs read raw audio.
 
 Right-click a child rack or either boundary card to manage its ports.
 Inside a child graph choose **Manage child ports…**. These pins appear on
@@ -239,13 +241,35 @@ Export a copy before the first schema 8 save if you need to downgrade.
 New racks and independent port edits use schema 8. Other racks keep their
 existing signal paths. Older builds require the pre-upgrade document.
 
+## Editing mixer sends
+
+In **Managed Edit**, open **Mixer**. Rows are sources and columns are outputs.
+To send a quarter of Left 2 Return to Right, click their intersection, type
+`0.25` and press **Enter**. The Inspector identifies both ends and flags
+mute or bypass. Changing a send leaves those switches alone.
+
+- **Arrow keys** move between cells. **Home** and **End** jump to the corners.
+- Double-click an empty cell for unity (+1). **Delete** disconnects a send.
+  A connected zero is silent and remains adjustable. A dash means no send.
+- Drag a connected cell horizontally, holding **Shift** for fine changes.
+  The Inspector also has a slider, numeric field, unity and removal controls.
+  Running racks preview the level. Release to save once. **Escape** cancels
+  typing or a drag. On a stopped rack, restart to hear the saved mix.
+- Entry always uses signed linear levels from −1 to +1. Negative levels invert
+  polarity. **dB** displays magnitude and polarity in the matrix.
+- **Undo send** or **Ctrl+Z** reverses the last confirmed matrix or Inspector
+  send edit while the same rack is open and the saved revision still matches.
+- Use **Advanced output routing…** for source order and bypass routing.
+  Review changes to the bypass source before saving. Enabling bypass sends
+  that input or silence directly to the output, skipping processing and trim.
+
 ## Rack connections
 
 Start a cable at either port. Shoal always routes audio from output to input. For example, dragging a mono rack input to **Voice → Out FL** makes the same single connection as dragging from **Out FL** to that input.
 
 The Mono and Stereo templates start muted with their inputs connected to matching returns and unity sends. For mono duplication, select the same mono return on the second output. Custom starts empty. Instrument starts with MIDI and a stereo return pair feeding muted outputs.
 
-A cable to **Mixer returns** brings the processed signal into the mixer. The output sends select which returns reach each output. If the graph reports **No mixer sends**, choose **Open Mixer → Edit output map…**, select each destination and add the desired source under **Wet sum**. Review and save the map. Check the output level before unmuting. Existing racks keep their saved mix, including deliberately empty outputs.
+A cable to **Mixer returns** brings the processed signal into the mixer. The output sends select which returns reach each output. If the graph reports **No mixer sends**, choose **Open Mixer** and double-click the desired return and output intersections for unity sends. Check the output level before unmuting. Existing racks keep their saved mix, including deliberately empty outputs.
 
 Disconnecting a cable leaves the live rack available. An input without a buffer contributes silence. Effects can still produce tails. When all ports are disconnected PipeWire may stop scheduling the rack until a cable returns. An explicitly stopped or quarantined rack still requires a restart.
 

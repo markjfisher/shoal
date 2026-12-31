@@ -15,6 +15,24 @@ pub(super) fn template(id: Key, preset: Preset) -> Result<Rack> {
     .plan)
 }
 
+fn channel_help(channel: &str) -> &'static str {
+    match channel {
+        "FL" => "Front left · left channel of a stereo pair",
+        "FR" => "Front right · right channel of a stereo pair",
+        "FC" => "Front centre",
+        "LFE" => "Low frequency effects",
+        "RL" => "Rear left",
+        "RR" => "Rear right",
+        "SL" => "Side left",
+        "SR" => "Side right",
+        "MONO" => "Single mono channel",
+        c if c.starts_with("AUX") => "Auxiliary channel · numbered from AUX0",
+        _ => {
+            "Channel assignment · FL is front left, FR front right, AUX0 the first auxiliary channel. Leave blank for no assignment."
+        }
+    }
+}
+
 /// Preserve complete strips while the common editor moves their port rows.
 pub(in crate::gui) fn rows<T>(
     ui: &mut Ui,
@@ -54,13 +72,14 @@ pub(in crate::gui) fn rows<T>(
                             .hint_text("Label"),
                     );
                     let mut ch = v.channel.clone().unwrap_or_default();
+                    let help = channel_help(&ch);
                     if ui
                         .add(
                             TextEdit::singleline(&mut ch)
                                 .desired_width(64.)
                                 .hint_text("Channel"),
                         )
-                        .on_hover_text("FL, FR, AUX0 or blank")
+                        .on_hover_text(help)
                         .changed()
                     {
                         v.channel = (!ch.is_empty()).then_some(ch)
@@ -99,6 +118,43 @@ fn inlet(port: Port) -> Inlet {
     Inlet { port, gain_db: 0. }
 }
 
+// Called only for newly created templates, never for a saved mix.
+pub(super) fn pairs(r: &Rack) -> impl Iterator<Item = (Key, (Key, String))> + '_ {
+    r.outputs.iter().filter_map(|o| {
+        let source = o.sends.first()?.source;
+        Some((
+            o.port.id,
+            (
+                source,
+                r.returns()
+                    .iter()
+                    .find(|v| v.port.id == source)?
+                    .port
+                    .label
+                    .clone(),
+            ),
+        ))
+    })
+}
+
+fn sync_names(form: &mut Form, out: &Outlet, wet: &mut [Inlet]) {
+    let id = out.port.id;
+    let Some((source, last)) = form.matching.get_mut(&id) else {
+        return;
+    };
+    if let Some(ret) = wet.iter_mut().find(|x| x.port.id == *source)
+        && ret.port.label == *last
+        && out.sends.first().is_some_and(|s| s.source == *source)
+    {
+        if *last != out.port.label {
+            last.clone_from(&out.port.label);
+            ret.port.label.clone_from(last);
+        }
+    } else {
+        form.matching.remove(&id);
+    }
+}
+
 pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
     ui.colored_label(
         DIM,
@@ -115,6 +171,7 @@ pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
         |x| &mut x.port,
         Outlet::muted,
     )? {
+        form.matching.remove(&o.port.id);
         for s in o.sends {
             form.orphans.insert(s.source);
         }
@@ -127,15 +184,22 @@ pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
                 source: p.id,
                 coefficient: 1.,
             });
+            form.matching.insert(out.port.id, (p.id, p.label.clone()));
             wet.push(inlet(p));
         }
         if form.original.contains(&out.port.id) {
             continue;
         }
+        sync_names(form, out, wet);
         let mut key = out.sends.first().map(|s| s.source);
         let prev = key;
         ui.horizontal_wrapped(|ui| {
-            ui.label(format!("{} · muted · unity from", out.port.label));
+            ui.strong(&out.port.label);
+            ui.label(if key.is_some() {
+                "Starts muted · 0 dB from return"
+            } else {
+                "Starts muted · no send"
+            });
             let name = |i: usize| format!("{} · {}", i + 1, wet[i].port.label);
             ComboBox::from_id_salt(out.port.id)
                 .selected_text(wet.iter().position(|x| Some(x.port.id) == key).map_or_else(
@@ -156,6 +220,7 @@ pub(super) fn fields(ui: &mut Ui, r: &mut Rack, form: &mut Form) -> Result<()> {
                 });
         });
         if prev != key {
+            form.matching.remove(&out.port.id);
             if let Some(k) = prev {
                 form.orphans.insert(k);
             }
@@ -378,4 +443,30 @@ impl Wiring {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn matching_draft_tracks_by_identity_until_return_is_renamed() {
+    let mut rack = template(fresh().unwrap(), Preset::Stereo).unwrap();
+    let mut form = Form {
+        matching: pairs(&rack).collect(),
+        ..Default::default()
+    };
+    let out = &mut rack.outputs[0];
+    let wet = rack.returns.as_mut().unwrap();
+    wet.reverse();
+    out.port.label = "Left 2".into();
+    sync_names(&mut form, out, wet);
+    assert_eq!(wet[1].port.label, "Left 2");
+    assert_eq!(wet[0].port.label, "Right");
+    wet[1].port.label = "Solo".into();
+    sync_names(&mut form, out, wet);
+    out.port.label = "Cue".into();
+    sync_names(&mut form, out, wet);
+    assert_eq!(wet[1].port.label, "Solo");
+    assert_eq!(
+        channel_help("FL").split_once(" · ").unwrap().0,
+        "Front left"
+    );
 }

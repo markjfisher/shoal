@@ -41,6 +41,8 @@ fn port(output: bool, n: usize, stereo: bool) -> Result<Port> {
 #[derive(Default)]
 struct Form {
     original: std::collections::HashSet<Key>,
+    // Draft output -> matching return and the last name supplied by the form.
+    matching: std::collections::HashMap<Key, (Key, String)>,
     wiring: universal::Wiring,
     orphans: std::collections::HashSet<Key>,
     midi: Option<shoal::dsp::Midi>,
@@ -167,7 +169,11 @@ impl Form {
                 {
                     let next = match self.drafts[preset as usize].take() {
                         Some(d) => d,
-                        None if r.returns.is_some() => universal::template(r.id, preset)?,
+                        None if r.returns.is_some() => {
+                            let template = universal::template(r.id, preset)?;
+                            self.matching.extend(universal::pairs(&template));
+                            template
+                        }
                         None => blank(r.id, preset)?,
                     };
                     self.drafts[self.preset as usize] = Some(std::mem::replace(r, next));
@@ -323,6 +329,11 @@ impl Dialog {
                 original: d
                     .into_iter()
                     .flat_map(|d| d.plan.outputs.iter().map(|o| o.port.id))
+                    .collect(),
+                matching: draft
+                    .iter()
+                    .filter(|_| op == "rack-create")
+                    .flat_map(|d| universal::pairs(&d.plan))
                     .collect(),
                 advanced: universal,
                 ..Default::default()

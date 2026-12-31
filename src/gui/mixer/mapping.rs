@@ -49,7 +49,7 @@ impl Draft {
         let row = &mut self.rows[self.selected];
         let original = &r.outputs[self.selected];
         ui.separator();
-        ui.label("Wet sum   /   Select a source to add a send");
+        ui.label("Output mix · select a source to add a send");
         ui.horizontal_wrapped(|ui| {
             for (i, src) in s.0.iter().enumerate() {
                 if p.clicked(
@@ -119,15 +119,15 @@ impl Draft {
         }
         ui.colored_label(
             DIM,
-            "New levels -1 to +1 · edit existing levels in the inspector",
+            "New sends range from -1 to +1 · adjust existing sends in the matrix",
         );
         ui.separator();
         ui.colored_label(
             GOLD,
             if original.bypass {
-                "Dry source   /   Bypass already requested"
+                "Bypass source · bypass is on"
             } else {
-                "Dry source   /   Used only during bypass"
+                "Bypass source · used only when bypass is on"
             },
         );
         ui.horizontal_wrapped(|ui| {
@@ -176,14 +176,14 @@ impl Draft {
         let mut action = Action::Keep;
         ui.set_width((ui.ctx().content_rect().width() - 80.).clamp(250., 670.));
         ui.heading(if self.review {
-            "Review output map"
+            "Review output routing"
         } else {
-            "Edit output map"
+            "Advanced output routing"
         });
         ui.colored_label(
             GOLD,
             if p.diagnostic() {
-                "Private processing · mute, bypass and trim stay unchanged"
+                "Mute, bypass and trim stay unchanged"
             } else {
                 "Safety mute enforced · mute, bypass and trim stay unchanged"
             },
@@ -215,14 +215,14 @@ impl Draft {
                         ui.strong(destination(r, i));
                         let dry = |id: Option<KeyId>| dry_name(r, id);
                         ui.label(format!(
-                            "Before   {}   /   Dry · {}",
+                            "Before   {}   /   Bypass source · {}",
                             s.sum(&o.sends),
                             dry(o.dry_input)
                         ));
                         ui.colored_label(
                             MINT,
                             format!(
-                                "After      {}   /   Dry · {}",
+                                "After      {}   /   Bypass source · {}",
                                 s.sum(&new.sends),
                                 dry(new.dry_input)
                             ),
@@ -231,15 +231,20 @@ impl Draft {
                             "Mute {}   /   Bypass {}   /   Trim {} dB",
                             o.mute, o.bypass, o.trim_db
                         ));
-                        if o.bypass {
+                        if o.bypass && o.dry_input != new.dry_input {
                             ui.colored_label(
                                 GOLD,
-                                "Bypass requested · the proposed dry path takes priority.",
+                                "Bypass is on · this changes the audible source.",
                             );
                         }
                     }
                 }
             });
+        let bypass_changed = self
+            .rows
+            .iter()
+            .zip(&r.outputs)
+            .any(|(n, o)| n.dry_input != o.dry_input);
         let valid = !diff.outputs.is_empty()
             && match diff.propose(r) {
                 Ok(_) => true,
@@ -269,11 +274,19 @@ impl Draft {
             if let Some(reason) = &self.refusal {
                 ui.colored_label(GOLD, reason);
             }
-            ui.colored_label(GOLD,"Dry bypass skips return gain, wet processing and trim. Output mute and safety silence win.");
-            p.clicked(
-                ui.checkbox(&mut self.dry_checked, "I reviewed the resulting dry paths"),
-                "map_checked",
-            );
+            if bypass_changed {
+                ui.colored_label(
+                    GOLD,
+                    "Bypass skips processing and trim. Output mute still applies.",
+                );
+                p.clicked(
+                    ui.checkbox(
+                        &mut self.dry_checked,
+                        "I reviewed the changed bypass sources",
+                    ),
+                    "map_checked",
+                );
+            }
         }
         ui.horizontal_wrapped(|ui| {
             if p.clicked(ui.button("Cancel"), "cancel_map") {
@@ -290,14 +303,21 @@ impl Draft {
                 if p.clicked(
                     ui.add_enabled(
                         valid
-                            && self.dry_checked
+                            && (!bypass_changed || self.dry_checked)
                             && self.pending.is_none()
                             && self.refusal.is_none(),
-                        Button::new("Save output map"),
+                        Button::new("Save output routing"),
                     ),
                     "save_map",
                 ) {
                     action = Action::Save(serde_json::to_string(&diff).unwrap())
+                }
+            } else if !bypass_changed {
+                if p.clicked(
+                    ui.add_enabled(valid, Button::new("Save output mix")),
+                    "save_map",
+                ) {
+                    action = Action::Save(serde_json::to_string(&diff).unwrap());
                 }
             } else if p.clicked(
                 ui.add_enabled(valid, Button::new("Review changes…")),

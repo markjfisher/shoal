@@ -79,5 +79,36 @@ ZamAutoSat VST3. The private test uses a delayed Linux plugin with a
 synthetic bridge companion. It checks two waiting racks, immediate ordinary
 rack startup, a forced timeout, queue progress, absence of automatic offline
 retry and a saved offline fault across service restart. One explicit retry
-restored all workers with byte-identical session JSON. Real simultaneous
-Arturia startup remains a desktop acceptance check.
+restored all workers with byte-identical session JSON. Desktop testing with the real instrument collection confirmed that ordinary racks start immediately while expensive instruments load progressively.
+
+## Mixer follow-up
+
+The [matrix and Inspector](../productionizing/owner.md#editing-mixer-sends)
+edit the existing output mix. Creation and deletion propose just the affected
+output through the checked map preview and publication path. Existing levels
+use the scalar path. Repeated previews require the same output address and
+the last accepted lease ticket. One request can be outstanding and the drag
+retains the latest target. Release commits once, cancellation drops the
+preview, and a changed worker generation or revision cancels the gesture.
+Undo retains one acknowledged inverse including the original send position.
+A newer revision invalidates it. Bypass source changes retain explicit review.
+No session schema, DSP or graph routing changes are involved.
+
+**Private checks**
+
+- Build with `cargo build --features gui-qa,service-qa --bin shoal` and run
+  `python -Bu tests/m3/matrix.py`. The attached GUI exercises inline and
+  Inspector entry, invalid values, Escape, signed levels, unity, Delete,
+  undo, slider and cell previews, advanced routing and stale drafts. The
+  saved files stay unchanged during previews. Release advances the revision
+  once and preserves the previous save. Worker identities and links stay put.
+- Run `python -Bu tests/owner/mixer_sends.py` after `scripts/package-studio`.
+  With a private PipeWire test signal feeding two equal returns, a +0.5 send
+  produced 0.5 of the input peak. Adding −0.5 produced silence. Changing it
+  to +0.25 produced 0.75 before and after restarting the private service.
+  Removal restored 0.5. The original bypass source remained intact.
+- A draft naming test checks that return names follow output IDs across
+  reordering and stop following after an independent rename.
+
+Desktop review remains open. Visualising the mix in the processing graph
+is a separate backlog item.

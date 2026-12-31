@@ -49,21 +49,7 @@ fn entries(r: &Rack, s: &Sources, focus: Focus) -> Vec<Entry> {
                 }
             }
         }
-        Focus::Cell(src, id) => {
-            if let Some(send) = r
-                .outputs
-                .iter()
-                .find(|o| o.port.id == id)
-                .and_then(|o| o.sends.iter().find(|v| v.source == src))
-            {
-                add(
-                    id,
-                    Parameter::Send(src),
-                    "Signed send".into(),
-                    Value::Number(send.coefficient),
-                )
-            }
-        }
+        Focus::Cell(..) => {}
         Focus::Output(id) => {
             let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
             add(id, Parameter::Trim, "Trim".into(), Value::Number(o.trim_db));
@@ -275,7 +261,7 @@ impl Editor {
             && w.transient.is_none()
             && !self.busy()
             && !p.status.pending
-            && p.clicked(ui.button("Edit output map…"), "edit_map")
+            && p.clicked(ui.button("Advanced output routing…"), "edit_map")
         {
             self.feedback = None;
             self.map = Some(mapping::Draft::new(r, focus, state.token()));
@@ -285,7 +271,7 @@ impl Editor {
             if w.restart_required {
                 ui.colored_label(GOLD, "Held · review restart before editing");
             } else if !p.enabled {
-                ui.colored_label(DIM, "View only · enable editing in Racks");
+                ui.colored_label(DIM, "View only · enable Managed Edit");
             }
             if self.draft.is_some() && p.clicked(ui.button("Discard proposal"), "cancel_target") {
                 self.draft = None;
@@ -454,7 +440,9 @@ impl Editor {
         if target.is_none() {
             ui.colored_label(Color32::LIGHT_RED, "Enter a finite value in range.");
         }
-        if let (Parameter::Bypass, Some(Value::Switch(true))) = (entry.address.key, target) {
+        if let (Parameter::Bypass, Some(Value::Switch(true))) = (entry.address.key, target)
+            && entry.saved != Value::Switch(true)
+        {
             let o = r
                 .outputs
                 .iter()
@@ -463,10 +451,10 @@ impl Editor {
             let source = dry_name(r, o.dry_input);
             ui.colored_label(
                 GOLD,
-                format!("Dry source · {source}. Bypasses gain, wet stages and trim. Output mute and safety mute still win."),
+                format!("Bypass source · {source}. Skips processing and trim. Output mute and safety mute still win."),
             );
             p.clicked(
-                ui.checkbox(&mut draft.reviewed, "I reviewed the dry source"),
+                ui.checkbox(&mut draft.reviewed, "I reviewed the bypass source"),
                 "review_dry",
             );
             if !draft.reviewed {

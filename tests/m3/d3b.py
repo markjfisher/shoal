@@ -143,11 +143,17 @@ def graphical(stack):
     assert save()["stages"][1]["stage"]["mix"][1]["coefficient"] == -0.75
     d.button("cell4_0")
     for value in [0, -1]:
-        d.text("value", str(value))
-        assert save()["outputs"][0]["sends"][0]["coefficient"] == value
+        rev = disk(f)["revision"]
+        d.text("send_value", str(value))
+        d.send("enter")
+        d.wait(lambda v: v["racks"]["revision"] == rev + 1 and not v["pending"])
+        assert (
+            disk(f)["racks"][2]["plan"]["outputs"][0]["sends"][0]["coefficient"]
+            == value
+        )
     d.button("cell0_0")
     d.send("frame")
-    assert "value" not in d.view["buttons"]
+    assert "send_value" in d.view["buttons"]
     d.button("source0")
     before = snapshot(f)
     d.text("value", "-5")

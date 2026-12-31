@@ -3,6 +3,7 @@ mod controls;
 mod mapping;
 #[cfg(feature = "service-qa")]
 mod meters;
+mod sends;
 #[cfg(feature = "studio")]
 mod studio;
 #[cfg(feature = "lv2")]
@@ -37,6 +38,7 @@ pub struct Page {
     pub id: KeyId,
     snapshot: Arc<State>,
     controls: controls::Editor,
+    sends: sends::Editor,
     #[cfg(feature = "service-qa")]
     pub(super) offline: Option<meters::Panel>,
     pub(super) focus: Option<Focus>,
@@ -62,6 +64,7 @@ impl Navigation {
                 snapshot,
                 focus: None,
                 controls: Default::default(),
+                sends: Default::default(),
             });
             self.hover = None;
             self.patch.hovered = None;
@@ -120,9 +123,7 @@ impl Navigation {
             let mode = Rect::from_center_size(pos2(right - 66., top.center().y), vec2(132., 30.));
             right = mode.left() - 16.;
             let mut control = ui.new_child(UiBuilder::new().max_rect(mode));
-            let blocked = page
-                .controls
-                .busy()
+            let blocked = (page.controls.busy() || page.sends.busy())
                 .then_some("Finish the mixer adjustment before switching to view mode.");
             #[cfg(feature = "studio")]
             let blocked =
@@ -172,6 +173,8 @@ impl Navigation {
         #[cfg(not(feature = "studio"))]
         let editing = false;
         back |= !editing
+            && !page.sends.typing()
+            && !page.sends.busy()
             && !patch.busy()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(|i| i.key_pressed(Key::Escape));
@@ -208,6 +211,8 @@ impl Navigation {
                 &send,
                 m.transpose,
                 current
+                    && !page.sends.busy()
+                    && !page.controls.busy()
                     && !patch.status.pending
                     && !page
                         .studio
@@ -234,7 +239,7 @@ impl Navigation {
                     && patch.clicked(
                         toolbar::tab(
                             ui,
-                            !page.controls.busy(),
+                            !page.controls.busy() && !page.sends.busy(),
                             "Graph",
                             st.modular.graph && !st.mixer,
                         ),
@@ -250,7 +255,7 @@ impl Navigation {
                 if patch.clicked(
                     toolbar::tab(
                         ui,
-                        !page.controls.busy(),
+                        !page.controls.busy() && !page.sends.busy(),
                         "Processors",
                         !st.mixer && !st.modular.graph,
                     ),
@@ -283,7 +288,10 @@ impl Navigation {
                     .any(|c| c.rack == id && c.network.is_some())
                     && st.mixer
                     && patch.clicked(
-                        ui.add_enabled(!page.controls.busy(), Button::new("Internal sends")),
+                        ui.add_enabled(
+                            !page.controls.busy() && !page.sends.busy(),
+                            Button::new("Internal sends"),
+                        ),
                         "internal_sends",
                     )
                 {
@@ -359,7 +367,17 @@ impl Navigation {
                 return;
             }
         }
-        page.controls.refresh(patch, worker, current);
+        if !page.sends.busy() {
+            page.controls.refresh(patch, worker, current);
+        }
+        page.sends.refresh(
+            ui.ctx(),
+            patch,
+            state,
+            worker,
+            plan,
+            current && !page.controls.busy() && !patch.busy(),
+        );
         main.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Mixer").size(27.).strong());
             ui.colored_label(
@@ -374,7 +392,7 @@ impl Navigation {
             if current
                 && patch.clicked(
                     ui.add_enabled(
-                        !patch.status.pending && !page.controls.busy(),
+                        !patch.status.pending && !page.controls.busy() && !page.sends.busy(),
                         Button::new("Manage ports…"),
                     ),
                     "mixer_ports",
@@ -383,14 +401,7 @@ impl Navigation {
                 patch.open_boundary(state, "rack-edit", Some(d), ui.ctx());
             }
         });
-        main.colored_label(
-            MINT,
-            if current && patch.enabled {
-                "Saved processing targets   /   Select a parameter to propose a change"
-            } else {
-                "Saved processing targets   /   Read only"
-            },
-        );
+        page.sends.tools(&mut main, patch);
         let sources = Sources::new(plan);
         if !sources.valid(plan, page.focus) {
             page.focus = None
@@ -400,6 +411,7 @@ impl Navigation {
             panel.show(&mut main, state, worker, plan, current);
         }
         if plan.outputs.is_empty() {
+            page.sends.finish(ui.ctx(), patch, state, worker, plan);
             main.label("No audio outputs · use Manage ports to add an output.");
             if back {
                 patch.managed.as_mut().unwrap().hold = None;
@@ -410,11 +422,19 @@ impl Navigation {
         }
         let mut focus = page.focus.unwrap_or(Focus::Output(plan.outputs[0].port.id));
         let before = focus;
-        matrix(&mut main, patch, plan, &sources, &mut focus);
+        matrix(
+            &mut main,
+            patch,
+            plan,
+            &sources,
+            &mut focus,
+            &mut page.sends,
+        );
         outputs(&mut main, patch, plan, &sources, &mut focus);
-        if page.controls.busy() {
+        if page.controls.busy() || page.sends.locked_focus() {
             focus = before;
         } else if focus != before {
+            page.sends.clear_entry();
             page.controls = Default::default();
         }
         ScrollArea::vertical()
@@ -422,42 +442,45 @@ impl Navigation {
             .show(&mut inspector, |ui| {
                 ui.colored_label(DIM, "INSPECTOR");
                 inspect(ui, plan, &sources, focus);
+                if let Focus::Cell(src, out) = focus {
+                    page.sends.inspector(ui, patch, plan, sends::Cell(src, out));
+                }
                 ui.separator();
-                if current {
+                if current && !page.sends.busy() {
                     page.controls
                         .show(ui, patch, state, worker, focus, &sources);
-                } else {
+                } else if !current {
                     ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
                 }
                 ui.separator();
-                ui.colored_label(
-                    GOLD,
-                    if state.diagnostic() {
+                ui.collapsing("Diagnostics", |ui| {
+                    ui.label(if state.diagnostic() {
                         state.native_label()
                     } else {
                         "Safety mute enforced"
-                    },
-                );
-                if current {
-                    ui.label(format!("Worker   /   {}", worker.state));
+                    });
+                    ui.label(if current {
+                        format!("Worker · {}", worker.state)
+                    } else {
+                        "Worker status unknown".into()
+                    });
                     if let Some(fault) = &worker.fault {
                         ui.colored_label(Color32::LIGHT_RED, fault);
                     }
-                } else {
-                    ui.colored_label(Color32::LIGHT_RED, "Worker status unknown");
-                }
-                ui.colored_label(
-                    DIM,
-                    if state.diagnostic() {
-                        "See Processors for confirmed output levels"
-                    } else {
-                        "Live applied values and levels unavailable"
-                    },
-                );
-                ui.collapsing("Rack identity", |ui| {
+                    ui.label("Rack ID");
                     super::copyable(ui, id.to_string());
+                    if let Focus::Source(src) | Focus::Cell(src, _) = focus {
+                        ui.label("Source ID");
+                        super::copyable(ui, src.to_string());
+                    }
+                    if let Focus::Output(out) | Focus::Cell(_, out) = focus {
+                        ui.label("Output ID");
+                        super::copyable(ui, out.to_string());
+                    }
                 });
             });
+        page.sends.finish(ui.ctx(), patch, state, worker, plan);
+        back &= !page.sends.busy();
         back = page.controls.leave(ui.ctx(), patch, back);
         if back && let Some(a) = &mut patch.managed {
             a.hold = None;
@@ -630,7 +653,7 @@ fn destination(r: &Rack, index: usize) -> String {
 }
 
 fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
-    let key = match focus {
+    match focus {
         Focus::Source(id) => {
             ui.heading(s.name(id));
             if let Some(input) = r.returns().iter().find(|x| x.port.id == id) {
@@ -648,23 +671,28 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
                     Stage::Mix(sends) => ui.label(s.sum(sends)),
                 };
             }
-            id
         }
         Focus::Cell(src, id) => {
             let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
+            ui.small("Source");
             ui.heading(s.name(src));
-            ui.label(format!(
-                "To   /   {}",
-                destination(r, r.outputs.iter().position(|x| x.port.id == id).unwrap())
+            ui.small("Output");
+            ui.heading(destination(
+                r,
+                r.outputs.iter().position(|x| x.port.id == id).unwrap(),
             ));
-            if let Some(send) = o.sends.iter().find(|v| v.source == src) {
-                ui.label(format!("Signed send    {:+}", send.coefficient));
-            } else {
-                ui.colored_label(DIM, "No send");
+            if o.mute {
+                ui.colored_label(GOLD, "Output muted");
             }
-            ui.label("Source identity");
-            super::copyable(ui, src.to_string());
-            id
+            if o.bypass {
+                ui.colored_label(
+                    GOLD,
+                    format!("Bypass on · {} replaces the mix", dry_name(r, o.dry_input)),
+                );
+            }
+            if !o.mute && !o.bypass {
+                ui.label(format!("Output trim · {} dB", o.trim_db));
+            }
         }
         Focus::Output(id) => {
             let o = r.outputs.iter().find(|o| o.port.id == id).unwrap();
@@ -673,22 +701,18 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
                 r.outputs.iter().position(|x| x.port.id == id).unwrap(),
             ));
             ui.colored_label(DIM, "Output");
-            ui.colored_label(MINT, "Wet sum");
+            ui.colored_label(MINT, "Output mix");
             ui.label(s.sum(&o.sends));
             ui.label(format!("Trim   {} dB", o.trim_db));
-            ui.label(format!("Dry source   {}", dry_name(r, o.dry_input)));
+            ui.label(format!("Bypass source   {}", dry_name(r, o.dry_input)));
             ui.label(if o.bypass {
                 "Bypass on · skips gain, sum and trim"
             } else {
                 "Bypass off"
             });
-            ui.label(if o.mute { "Mute on" } else { "Mute off" });
-            id
+            ui.label(if o.mute { "Mute on" } else { "Unmuted" });
         }
-    };
-    ui.collapsing("Processor identity", |ui| {
-        super::copyable(ui, key.to_string());
-    });
+    }
 }
 
 fn item(ui: &mut Ui, rect: Rect, label: &str, color: Color32, selected: bool) -> Response {
@@ -700,7 +724,14 @@ fn item(ui: &mut Ui, rect: Rect, label: &str, color: Color32, selected: bool) ->
     )
     .on_hover_text(label)
 }
-fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
+fn matrix(
+    ui: &mut Ui,
+    patch: &mut Patchbay,
+    r: &Rack,
+    s: &Sources,
+    focus: &mut Focus,
+    ed: &mut sends::Editor,
+) {
     let row = if s.0.len() <= 6 { 72. } else { 54. };
     let height =
         (row * (s.0.len() as f32 + 1.) + 24.).min((ui.available_height() * 0.60).max(128.));
@@ -714,7 +745,12 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
         .with_min_y(area.top() + row);
     let mut grid = pane(ui, body, "cells");
     let mut target = None;
-    if !s.0.is_empty() && !patch.busy() && !ui.ctx().egui_wants_keyboard_input() {
+    if !s.0.is_empty()
+        && !ed.busy()
+        && !ed.typing()
+        && !patch.busy()
+        && !ui.ctx().egui_wants_keyboard_input()
+    {
         ui.input(|i| {
             let mut y =
                 s.0.iter()
@@ -746,6 +782,7 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
             target = Some(vec2(x as f32 * col, y as f32 * row));
         });
     }
+    ed.keyboard(ui, r, *focus);
     let mut scroll = ScrollArea::both().id_salt(r.id).auto_shrink([false, false]);
     if let Some(offset) = target {
         scroll = scroll.scroll_offset(offset);
@@ -766,23 +803,14 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
                     continue;
                 }
                 let rect = Rect::from_min_size(origin + vec2(x, y), vec2(col, row));
-                let cell = Focus::Cell(source.id, out.port.id);
-                let send = out.sends.iter().find(|v| v.source == source.id);
-                let label = send
-                    .map(|v| format!("{:+}", v.coefficient))
-                    .unwrap_or("—".into());
-                if patch.clicked(
-                    item(
-                        ui,
-                        rect,
-                        &label,
-                        if send.is_some() { TEXT } else { DIM },
-                        *focus == cell,
-                    ),
-                    &format!("cell{i}_{j}"),
-                ) {
-                    *focus = cell;
-                }
+                ed.cell(
+                    ui,
+                    patch,
+                    r,
+                    focus,
+                    sends::Cell(source.id, out.port.id),
+                    (rect, &format!("cell{i}_{j}")),
+                );
             }
         }
     });
@@ -802,9 +830,9 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
             && item(
                 &mut header,
                 rect,
-                &format!("To   /   {}", destination(r, j)),
+                &destination(r, j),
                 channel_color(out.port.channel.as_deref()),
-                *focus == key,
+                *focus == key || matches!(*focus,Focus::Cell(_,k) if k==out.port.id),
             )
             .clicked()
         {
@@ -814,7 +842,7 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
     ui.painter().text(
         area.left_top() + vec2(10., row / 2.),
         Align2::LEFT_CENTER,
-        "SOURCE   /   GAIN",
+        "Sources   /   Gain",
         FontId::proportional(13.),
         DIM,
     );
@@ -836,7 +864,7 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
                     rect,
                     &format!("{}    /    {}", src.name, src.gain),
                     src.color,
-                    *focus == key,
+                    *focus == key || matches!(*focus,Focus::Cell(k,_) if k==src.id),
                 ),
                 &format!("source{i}"),
             )
@@ -846,13 +874,13 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
     }
 }
 fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
-    ui.colored_label(DIM, "OUTPUTS    /    Ordered wet sums");
+    ui.colored_label(DIM, "Outputs   /   Output mix");
     let scroll = ScrollArea::vertical().id_salt(("sums", r.id));
     scroll.show(ui, |ui| {
         for (i, out) in r.outputs.iter().enumerate() {
             let key = Focus::Output(out.port.id);
-            let mode = if out.bypass { "Dry" } else { "Wet" };
-            let mute = if out.mute { "Muted" } else { "Mute off" };
+            let mode = if out.bypass { format!("Bypass · {}",dry_name(r,out.dry_input)) } else { "Output mix".into() };
+            let mute = if out.mute { "Muted" } else { "Unmuted" };
             let rect = ui.allocate_space(vec2(ui.available_width(), 68.)).1;
             if !ui.is_rect_visible(rect) { continue; }
             ui.painter().rect_filled(rect, 7, PANEL);
@@ -867,7 +895,7 @@ fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut
             let status = format!("Trim  {} dB   ·   {mode}   ·   {mute}", out.trim_db);
             line.add(Label::new(RichText::new(status).color(DIM)).truncate());
         }
-        ui.colored_label(DIM,"—   No send      /      Arrow keys inspect sends      /      Home and End jump to the first and last cells");
+        ui.colored_label(DIM,"—   No send      /      Arrow keys move between cells      /      Home and End jump to the first and last cells");
     });
 }
 

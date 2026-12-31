@@ -26,9 +26,16 @@ impl Change {
         }
         if (self.continuation.is_some() || transient && held.is_some())
             && (self.continuation.as_deref() != held.map(|l| l.ticket.as_str())
-                || self.address.key != shoal::dsp::Key::Trim)
+                || !matches!(
+                    self.address.key,
+                    shoal::dsp::Key::Trim | shoal::dsp::Key::Send(_)
+                )
+                || !rack
+                    .outputs
+                    .iter()
+                    .any(|o| o.port.id == self.address.processor))
         {
-            return Err("Output preview changed · review the current trim".into());
+            return Err("Preview changed · check the current level".into());
         }
         if held.is_some_and(|l| l.address != self.address || l.peer != self.peer) {
             return Err("Commit the adjusted address or cancel first".into());
