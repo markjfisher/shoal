@@ -2,7 +2,7 @@
 use super::*;
 use crate::gui::canvas::{GOLD, channel_color};
 use crate::{
-    graph::{CARD_WIDTH, height},
+    graph::{CARD_WIDTH, FIRST_PIN, ROW_STEP, card_height, height},
     session::{Selector, Session},
 };
 use shoal::dsp::Id;
@@ -169,11 +169,10 @@ impl Navigation {
                 .filter(|k| self.ws.positions.contains_key(k));
             let size = vec2(
                 CARD_WIDTH,
-                78. + 24.
-                    * d.plan
-                        .external(false)
-                        .count()
-                        .max(d.plan.external(true).count()) as f32,
+                card_height(
+                    d.plan.external(false).count(),
+                    d.plan.external(true).count(),
+                ),
             );
             let slot = slots.entry(w.id).or_insert_with(|| {
                 let saved = state
@@ -228,7 +227,7 @@ impl Navigation {
                 anchor,
                 None,
                 Some(key),
-                vec2(CARD_WIDTH, 60. + 2. * crate::graph::ROW_STEP),
+                vec2(CARD_WIDTH, card_height(2, 2)),
             );
             if anchor.is_some() && self.devices.audio.showing_list() {
                 self.devices.close();
@@ -330,7 +329,7 @@ impl Navigation {
             ));
             let paint = p.with_clip_rect(rect.shrink(3.));
             paint.text(
-                rect.min + vec2(14., 19.) * s,
+                rect.min + vec2(24., 15.) * s,
                 Align2::LEFT_CENTER,
                 &d.name,
                 FontId::proportional(17. * s),
@@ -348,10 +347,10 @@ impl Navigation {
                 "Stopped"
             };
             paint.text(
-                rect.min + vec2(14., 43.) * s,
+                rect.min + vec2(24., 32.) * s,
                 Align2::LEFT_CENTER,
-                format!("RACK   /   {status}   ·   Declared ports"),
-                FontId::proportional(13. * s),
+                format!("Rack   ·   {status}   ·   Declared ports"),
+                FontId::proportional(12. * s),
                 GOLD,
             );
             for src in [false, true] {
@@ -361,7 +360,7 @@ impl Navigation {
                 {
                     let at = pos2(
                         if src { rect.right() } else { rect.left() },
-                        rect.top() + s * (70. + j as f32 * 24.),
+                        rect.top() + s * (FIRST_PIN + j as f32 * ROW_STEP),
                     );
                     if d.plan.is_midi(pin) {
                         p.rect_stroke(
@@ -418,7 +417,7 @@ mod tests {
         };
         let g = Graph::default();
         let id = Id(3);
-        let size = vec2(CARD_WIDTH, 126.);
+        let size = vec2(CARD_WIDTH, card_height(1, 2));
         nav.defs.slots.insert(
             id,
             Slot {

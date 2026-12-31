@@ -778,7 +778,7 @@ impl<'a> Scene<'a> {
                     None => ("? ", DIM),
                 };
                 let display = nav.patch.rack_name(port.key).unwrap_or(name);
-                let mut text = format!("{tag}{display}");
+                let mut text = format!("{tag}{}", display.strip_prefix(tag).unwrap_or(display));
                 if let Some(ch) = channel
                     && !display.ends_with(ch)
                 {

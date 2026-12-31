@@ -311,11 +311,8 @@ impl Editor {
         let paint = ui.painter_at(area);
         paint.rect_filled(area, 8, BG);
         let mut cards = layout(g, c, v);
-        // The two silent storage lanes are mixer returns, not patchable inputs.
-        if r.id == g.id
-            && r.midi.as_ref().is_some_and(|m| m.instrument)
-            && !g.cables.iter().any(|e| e.from.0 == g.id)
-        {
+        // Keep legacy cables visible even when the external pair is hidden.
+        if r.id == g.id && !r.has_audio_inputs() && !g.cables.iter().any(|e| e.from.0 == g.id) {
             cards.remove(0);
         }
         let bounds = cards.iter().fold(Rect::NOTHING, |a, b| a.union(b.rect));

@@ -344,7 +344,11 @@ pub struct Layout<'a> {
 }
 
 pub fn height(card: &Card) -> f32 {
-    60. + card.inputs.len().max(card.outputs.len()) as f32 * ROW_STEP
+    card_height(card.inputs.len(), card.outputs.len())
+}
+
+pub fn card_height(inputs: usize, outputs: usize) -> f32 {
+    60. + inputs.max(outputs) as f32 * ROW_STEP
 }
 
 fn column_height(cards: &[&Card]) -> f32 {

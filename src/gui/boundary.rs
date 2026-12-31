@@ -66,6 +66,7 @@ fn midi_bus(instrument: bool, through: bool) -> Result<shoal::dsp::Midi> {
         input: event("MIDI In")?,
         output: through.then(|| event("MIDI Out")).transpose()?,
         instrument,
+        audio_inputs: false,
         listen: 0,
         send: 0,
         transpose: 0,
@@ -440,6 +441,20 @@ fn fields(
     if let Some(m) = &mut r.midi {
         ui.add_enabled_ui(!locked, |ui| midi_settings(ui, m));
         if m.instrument {
+            if m.output.is_none() {
+                p.clicked(
+                    ui.add_enabled(
+                        !locked,
+                        Checkbox::new(&mut m.audio_inputs, "Stereo audio inputs"),
+                    ),
+                    "instrument_audio_inputs",
+                );
+                ui.colored_label(DIM, if locked {
+                    "Stop this rack to change its audio inputs."
+                } else {
+                    "Adds Left and Right alongside MIDI In. In Graph, connect Inputs to the plugin’s sidechain or other audio pins."
+                });
+            }
             return Ok(());
         }
     }
@@ -912,6 +927,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn instrument_stereo_inputs_preserve_midi_returns_and_connected_pins() {
+        use shoal::network::{Cable, Pin};
+        let mut base =
+            session::Session::decode(include_bytes!("../../tests/m4/empty.json")).unwrap();
+        base.schema = 6;
+        let id = fresh().unwrap();
+        let definition = Definition {
+            name: "Pads".into(),
+            plan: blank(id, Preset::Instrument).unwrap(),
+        };
+        let (original, _) = racks::configure(&base, id, Some(definition), true).unwrap();
+        let hidden = original.racks.as_ref().unwrap()[0].clone();
+        assert!(
+            serde_json::to_value(&hidden.plan.midi)
+                .unwrap()
+                .get("audio_inputs")
+                .is_none()
+        );
+        let mut exposed = hidden.clone();
+        exposed.plan.midi.as_mut().unwrap().audio_inputs = true;
+        let (next, disruptive) =
+            racks::configure(&original, id, Some(exposed.clone()), false).unwrap();
+        assert!(disruptive);
+        let mut restored = session::Session::decode(&next.encode().unwrap()).unwrap();
+        assert_eq!(restored.chains, original.chains);
+        assert_eq!(restored.racks.as_ref().unwrap()[0], exposed);
+        let r = &exposed.plan;
+        assert_eq!(
+            r.external(false).collect::<Vec<_>>(),
+            vec![
+                &r.inputs[0].port,
+                &r.inputs[1].port,
+                &hidden.plan.midi.as_ref().unwrap().input
+            ]
+        );
+        assert_eq!(r.outputs, hidden.plan.outputs);
+        assert_eq!(
+            racks::configure(&restored, id, Some(hidden.clone()), false)
+                .unwrap()
+                .0,
+            original
+        );
+        let g = restored.chains.as_mut().unwrap()[0]
+            .network
+            .as_mut()
+            .unwrap();
+        g.cables.push(Cable::unity(Pin(id, 0), Pin(id, 0)));
+        restored.validate().unwrap();
+        assert!(
+            racks::configure(&restored, id, Some(hidden), false)
+                .unwrap_err()
+                .contains("Disconnect")
+        );
+    }
+
+    #[test]
     fn midi_templates_draw_and_round_trip_the_external_ports() {
         let ctx = Context::default();
         for preset in [Preset::Instrument, Preset::Processor, Preset::Stereo] {
@@ -958,6 +1029,11 @@ mod tests {
                 assert!(graph.cables.is_empty());
             }
             let mut invalid = rack.clone();
+            if preset != Preset::Instrument {
+                invalid.midi.as_mut().unwrap().audio_inputs = true;
+                assert!(invalid.plan_bytes().is_err());
+                invalid.midi.as_mut().unwrap().audio_inputs = false;
+            }
             invalid.midi.as_mut().unwrap().listen = 17;
             assert!(invalid.plan_bytes().is_err());
         }

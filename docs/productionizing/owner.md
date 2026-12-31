@@ -174,6 +174,15 @@ potential MIDI feedback, including returns through the same bridge.
    **Master In FL/FR**. Start with a low trim and unmute **Keys**.
 5. Play and release a note. Enable the rack meter to check its stereo levels.
 
+To feed an instrument such as Pigments from an external audio source,
+open **MIDI & audio ports** inside the rack or **Name and ports** in the
+system graph. Enable **Stereo audio inputs** and choose **Save configuration**.
+This option is also available when creating an Instrument rack. Connect the
+source to the rack’s **Left** and **Right** inputs on the system graph. Inside
+the rack, wire **Inputs** to **Sidechain L** and **Sidechain R**. This adds no cables to a modular graph.
+On older linear racks, check the existing input mix before connecting a source. The patch determines how it uses the sidechain.
+Disconnect those cables and any saved input routes before hiding the pair.
+
 For an existing audio rack, choose **Name and ports → MIDI input** and
 patch the plugin's audio outputs yourself. All supported instruments on
 that rack receive the same events. Use separate racks for separate parts.
@@ -182,7 +191,7 @@ Choose **MIDI processor** to put a channel filter or transposer between
 the keyboard and another MIDI input. Set **Receive** to accept a single
 channel or all channels, **Send** to preserve or remap the channel and
 **Transpose** to shift notes by up to 48 semitones either way. Notes outside
-0–127 are dropped. Use **MIDI settings** in the rack to change these later.
+0–127 are dropped. Use **MIDI settings** on MIDI processors or **MIDI & audio ports** on instruments.
 Release held keys before saving. Changing these settings replaces that
 rack's worker and restores eligible saved routes. Temporary wires can close.
 

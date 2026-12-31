@@ -306,6 +306,46 @@ with ExitStack() as stack:
             if not next_chain["processors"]:
                 assert all(o["peak"] == 0 for o in worker["native"]["meters"]["outputs"])
         print("PASS silent empty rack and instrument replacement with unchanged MIDI and audio links")
+
+        # Publish the same internal lanes, keeping the instrument, its saved
+        # patch and the managed MIDI endpoint through the worker replacement.
+        before = json.loads(f.session.read_bytes())
+        definition = before["racks"][0]
+        definition["plan"]["midi"]["audio_inputs"] = True
+        f.edit("rack-edit", json.dumps(definition), "--release")
+        worker = f.wait(
+            lambda s: s["muted_workers"][0]["state"] == "bound"
+            and s["muted_workers"][0]["pid"] != f.pid
+            and (s["muted_workers"][0]["native"] or {}).get("received")
+        )["muted_workers"][0]
+        f.pid = worker["pid"]
+        after = json.loads(f.session.read_bytes())
+        assert after["chains"] == before["chains"] and after["routes"] == before["routes"]
+        assert after["racks"][0] == definition
+        inputs = [line for line in f.run("pw-link", "-r", REMOTE, "-i").splitlines()
+                  if f.rack in line]
+        assert len(inputs) == 3, inputs
+        wired = deepcopy(after["chains"][0])
+        audio = [p for p in plugin["ports"] if p["input"] and p["audio"]]
+        assert len(audio) >= 2
+        for i in range(2):
+            wired["network"]["cables"].append(
+                {"from": [f.rack, i], "to": [wired["processors"][0]["id"], i], "weight": 1}
+            )
+        previous = worker["native"]["received"]
+        publish(dict(modular=dict(chain=wired, unity=False)))
+        f.start(probe, str(f.server.pid), "1", "1024", "2", "1500", "0", "tone")
+        f.wait(lambda _: "tone:lane-1" in f.run("pw-link", "-r", REMOTE, "-o"))
+        for i, inlet in enumerate(definition["plan"]["inputs"]):
+            port = "port-" + inlet["port"]["id"].replace("-", "")
+            target = next(line.strip() for line in inputs if port in line)
+            f.run("pw-link", "-r", REMOTE, f"tone:lane-{i}", target)
+        f.run("pw-link", "-r", REMOTE, pin, "receiver:lane-0")
+        f.wait(lambda s: s["muted_workers"][0]["native"]["applied"] > previous)
+        assert "pw-midiplay:output_1" in links()
+
+        assert json.loads(f.session.read_bytes())["chains"][0]["network"] == wired["network"]
+        print("PASS published stereo inputs and routed both to Surge XT alongside MIDI")
     if display:
         # The transient MIDI player disconnects after note release. Wait for
         # that topology change before requesting a revision-checked save.

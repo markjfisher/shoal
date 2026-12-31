@@ -120,7 +120,14 @@ pub(super) fn midi(
         ui.add(Label::new(format!("·  {transpose:+} st")).extend());
         ui.add_space(4.);
         clicked = ui
-            .add_enabled(enabled, Button::new("MIDI settings…"))
+            .add_enabled(
+                enabled,
+                Button::new(if thru {
+                    "MIDI settings…"
+                } else {
+                    "MIDI & audio ports…"
+                }),
+            )
             .clicked();
     });
     clicked

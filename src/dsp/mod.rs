@@ -120,8 +120,11 @@ impl Outlet {
 pub struct Midi {
     pub input: Port,
     pub output: Option<Port>,
-    /// Hide physical audio inputs while keeping the mixer return lanes.
+    /// Instrument and MIDI-through presets retain a stereo pair of mixer lanes.
     pub instrument: bool,
+    /// Publish the instrument's existing lanes as audio inputs alongside MIDI.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_inputs: bool,
     /// Zero accepts all channels or preserves the incoming channel.
     pub listen: u8,
     pub send: u8,
@@ -147,6 +150,11 @@ impl Rack {
     pub fn is_midi(&self, p: &Port) -> bool {
         self.midi_ports().any(|m| m.id == p.id)
     }
+    pub fn has_audio_inputs(&self) -> bool {
+        self.midi
+            .as_ref()
+            .is_none_or(|m| !m.instrument || m.audio_inputs)
+    }
     pub fn external(&self, out: bool) -> impl Iterator<Item = &Port> {
         let event = self.midi.as_ref().and_then(|m| {
             if out {
@@ -155,13 +163,11 @@ impl Rack {
                 Some(&m.input)
             }
         });
-        let audio = self.midi.as_ref().is_none_or(|m| {
-            if out {
-                m.output.is_none()
-            } else {
-                !m.instrument
-            }
-        });
+        let audio = if out {
+            self.midi.as_ref().is_none_or(|m| m.output.is_none())
+        } else {
+            self.has_audio_inputs()
+        };
         self.inputs
             .iter()
             .map(|i| &i.port)

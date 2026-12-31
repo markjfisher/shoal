@@ -111,6 +111,7 @@ fn validate(r: &Rack) -> Result<(), Error> {
             || !(-48..=48).contains(&m.transpose)
             || r.midi_ports().any(|p| p.channel.is_some())
             || m.output.is_some() && !m.instrument
+            || m.audio_inputs && (!m.instrument || m.output.is_some())
             || m.instrument && (r.inputs.len() != 2 || r.outputs.len() != 2)
             || r.external(false).count() > MAX_PORTS)
     {

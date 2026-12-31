@@ -449,6 +449,12 @@ pub(crate) fn configure(
             .find(|c| c.rack == id)
             .and_then(|c| c.network.as_mut())
         {
+            if old.is_some_and(Rack::has_audio_inputs)
+                && !d.plan.has_audio_inputs()
+                && g.cables.iter().any(|e| e.from.0 == id)
+            {
+                return Err("Disconnect the rack’s Inputs cables in Graph before hiding stereo audio inputs".into());
+            }
             let next: Vec<_> = d.plan.inputs.iter().map(|b| b.port.clone()).collect();
             // The outer wet returns follow the stable inlet IDs. New pins
             // start silent. An occupied pin cannot disappear as a side effect.
