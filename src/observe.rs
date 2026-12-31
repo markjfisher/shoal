@@ -26,7 +26,7 @@ type Shared = Rc<RefCell<Inventory>>;
 struct Binding {
     local: u32,
     _listener: Box<dyn Listener>,
-    _proxy: Box<dyn std::any::Any>,
+    _proxy: Rc<dyn std::any::Any>,
 }
 
 // Registry removal can precede the server's reply to our bind. Keep only
@@ -285,7 +285,7 @@ fn bind(
     // State-only notifications must retain the previous dictionary and vice versa.
     macro_rules! listen {
         ($ty:ty, |$info:ident, $p:ident, $old:ident| $facts:expr $(, $node_props:expr,$access:ident)?) => {{
-            let proxy: $ty = registry.bind(obj)?;
+            let proxy: Rc<$ty> = Rc::new(registry.bind(obj)?);
             let builder = proxy.add_listener_local();
             $(
             #[cfg(feature = "service")]
@@ -301,13 +301,15 @@ fn bind(
             #[cfg(feature = "service")]
             let null_channels = Rc::new(Cell::new(None));
             #[cfg(feature = "service")]
-            let builder = if let Some(bank) = $access.clone() {
+            let node = $access.as_ref().map(|_| Rc::downgrade(&proxy));
+            #[cfg(feature = "service")]
+            let builder = if let Some(bank) = $access {
                 let writable = writable.clone();
                 let null_channels = null_channels.clone();
                 let current = model.clone();
-                builder.param(move |_, param, index, _, pod| {
-                    // Later Props objects can describe plugins on the node.
-                    if param == pw::spa::param::ParamType::Props && index == 0
+                builder.param(move |_, param, _, _, pod| {
+                    // Only the first result is requested. Its index is an opaque cursor.
+                    if param == pw::spa::param::ParamType::Props
                         && current.borrow().current(token)
                     {
                         let mut levels = bank.lock().unwrap();
@@ -327,11 +329,20 @@ fn bind(
                     let mut inv = model.borrow_mut();
                     $(
                     #[cfg(feature = "service")]
-                    if let Some(param) = $info.params().iter()
+                    if let Some(node) = node.as_ref().and_then(std::rc::Weak::upgrade)
+                        && inv.current(token)
+                        && $info.change_mask().contains(NodeChangeMask::PARAMS)
+                        && let Some(param) = $info.params().iter()
                         .find(|p| p.id() == pw::spa::param::ParamType::Props)
                     {
                         writable.set(permissions & 0o300 == 0o300
                             && param.flags().contains(pw::spa::param::ParamInfoFlags::WRITE));
+                        // Stream subscription updates can use a different index
+                        // (Chromium reports 31). Read just the primary Props on
+                        // parameter changes, including those from other clients.
+                        if param.flags().contains(pw::spa::param::ParamInfoFlags::READ) {
+                            node.enum_params(0, Some(pw::spa::param::ParamType::Props), 0, 1);
+                        }
                     }
                     #[cfg(feature = "service")]
                     if $node_props && inv.current(token) {
@@ -358,16 +369,10 @@ fn bind(
                     });
                 })
                 .register();
-            $(
-            #[cfg(feature = "service")]
-            if $access.is_some() {
-                proxy.subscribe_params(&[pw::spa::param::ParamType::Props]);
-            }
-            )?
             Ok(Binding {
                 local: proxy.upcast_ref().id(),
                 _listener: Box::new(listener),
-                _proxy: Box::new(proxy),
+                _proxy: proxy,
             })
         }};
     }
@@ -745,7 +750,7 @@ pub fn observe(path: &Path, sink: &mut impl Observer) -> ResultBox {
                         Binding {
                             local: proxy.upcast_ref().id(),
                             _listener: Box::new(listener),
-                            _proxy: Box::new(proxy),
+                            _proxy: Rc::new(proxy),
                         },
                     );
                     return;

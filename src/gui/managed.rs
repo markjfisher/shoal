@@ -437,7 +437,9 @@ impl Attachment {
                                     format!("Unknown outcome · inspect Routes · {line}")
                                 },
                                 failed: true,
-                                unknown: true,
+                                // A live level write has no routing transaction
+                                // to reconcile. Keep its error local to the edit.
+                                unknown: !level,
                             });
                         }
                     }

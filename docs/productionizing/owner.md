@@ -370,6 +370,11 @@ Disconnecting a cable leaves the live rack available. An input without a buffer 
 
 Select an application or device node on the system graph. **Live volume** appears in the Inspector when the node reports levels or mute. Enable editing to change writable controls. Release the slider to apply a change, choose **100%** for unity, or toggle mute. Scrolling over the slider leaves the level alone. Amber indicates amplification. Shoal uses the desktop volume scale from 0 to 150% and displays the corresponding dB value. External changes appear here too. The desktop controls persistence of these levels. Shoal never restores them from the studio document.
 
+An application can publish several playback streams with the same name.
+Each card controls its own stream. If a level change is unconfirmed, check
+the current value before trying again. A level confirmation timeout leaves
+Managed Edit available and Shoal never automatically repeats the write.
+
 For virtual devices built with PipeWire’s null audio adapter, Shoal uses monitor volume and mute when ordinary channel controls do not affect the outgoing signal. The card and Inspector show that monitor setting, which can differ from a desktop mixer’s volume. Changing a source affects every consumer of its capture ports. For example, a recording rack fed by Discord Microphone follows its level. A separate source fed directly by Voice remains independent.
 
 On writable mono and linked stereo cards such as **Chrome Audio**, drag the dB value horizontally to change the desktop volume on release. Double-click to restore **100%** (0.0 dB). Click **M** to toggle mute where supported. The card follows external volume changes. Use the Inspector for unequal, unlinked or multichannel levels.
