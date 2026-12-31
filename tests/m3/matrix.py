@@ -57,6 +57,11 @@ with ExitStack() as stack:
     saved(lambda: d.send("undo"))
     assert row()["sends"][-1]["coefficient"] == 1
     print("PASS polarity, unity, Delete and undo")
+
+    def positions():
+        return [d.view["buttons"][k] for k in ("edit_map", "mix_diagnostics")]
+
+    baseline = positions()
     x, y = d.view["buttons"]["cell0_0"]
     before = snapshot(f)
     d.pointer("down", (x, y))
@@ -67,7 +72,9 @@ with ExitStack() as stack:
             and abs(transient(v)["target"] - (1 - n * 0.005)) < 1e-4
         )
         assert snapshot(f) == before
+        assert positions() == baseline and "edit_map" in d.view["disabled"]
     saved(lambda: d.pointer("up", (x - 40, y)))
+    assert positions() == baseline and "edit_map" not in d.view["disabled"]
     assert abs(row()["sends"][-1]["coefficient"] - 0.8) < 1e-4
     before = snapshot(f)
     d.pointer("down", (x, y))
@@ -75,9 +82,13 @@ with ExitStack() as stack:
     d.wait(transient)
     d.send("escape")
     d.pointer("up", (x - 20, y))
+    assert positions() == baseline
     d.wait(lambda v: not transient(v))
     assert snapshot(f) == before
-    print("PASS continued previews, one release save, cancelled drag")
+    assert positions() == baseline and "edit_map" not in d.view["disabled"]
+    print(
+        "PASS continued previews, one release save, cancelled drag and stable routing controls"
+    )
     sx, sy = d.view["buttons"]["send_slider"]
     d.pointer("move", (sx, sy))
     d.pointer("down", (sx, sy))
@@ -85,6 +96,7 @@ with ExitStack() as stack:
     d.pointer("move", (sx - 50, sy))
     d.wait(lambda v: transient(v) and transient(v)["target"] < 0)
     assert snapshot(f) == before
+    assert positions() == baseline and "edit_map" in d.view["disabled"]
     saved(lambda: d.pointer("up", (sx - 50, sy)))
     assert row()["sends"][-1]["coefficient"] < 0
     d.button("mix_diagnostics")

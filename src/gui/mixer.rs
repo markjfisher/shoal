@@ -446,11 +446,13 @@ impl Navigation {
                     page.sends.inspector(ui, patch, plan, sends::Cell(src, out));
                 }
                 ui.separator();
-                if current && !page.sends.busy() {
+                if !current {
+                    ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
+                } else if page.sends.routing_busy(worker) {
+                    controls::routing_button(ui, patch, false);
+                } else {
                     page.controls
                         .show(ui, patch, state, worker, focus, &sources);
-                } else if !current {
-                    ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
                 }
                 ui.separator();
                 let diagnostics = CollapsingHeader::new("Diagnostics").show_unindented(ui, |ui| {

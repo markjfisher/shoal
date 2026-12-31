@@ -131,6 +131,7 @@ pub(super) struct Editor {
     token: String,
     db: bool,
     cancelled_until_release: bool,
+    released_preview: Option<String>,
 }
 impl Editor {
     pub fn busy(&self) -> bool {
@@ -138,6 +139,15 @@ impl Editor {
             || self.flight.is_some()
             || self.saving.is_some()
             || self.request.is_some()
+    }
+    pub fn routing_busy(&self, worker: &Worker) -> bool {
+        // A cancelled preview can still appear in the last worker snapshot.
+        // Keep the same row until it clears, without hiding other clients' previews.
+        self.busy()
+            || worker
+                .transient
+                .as_ref()
+                .is_some_and(|t| self.released_preview.as_ref() == Some(&t.ticket))
     }
     pub fn locked_focus(&self) -> bool {
         self.flight.is_some()
@@ -268,6 +278,7 @@ impl Editor {
             // matching ticket before extending it or committing on release.
             let held = a.hold.as_ref().map(|h| h.0.as_str());
             if d.cancelled {
+                self.released_preview = d.preview.map(|v| v.0);
                 a.hold = None;
                 return;
             }
@@ -299,6 +310,7 @@ impl Editor {
                 self.drag = Some(d);
                 return;
             }
+            self.released_preview = d.preview.map(|v| v.0);
             continuation = held;
             self.request = Some((d.cell.change(r, Some(d.value), None), false));
         }

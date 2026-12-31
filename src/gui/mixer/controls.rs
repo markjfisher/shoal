@@ -3,6 +3,13 @@ use super::*;
 use crate::gui::racks::Worker;
 use shoal::dsp::{Address, Key as Parameter, Metadata, Unit, Value};
 
+pub(super) fn routing_button(ui: &mut Ui, p: &mut Patchbay, enabled: bool) -> bool {
+    p.clicked(
+        ui.add_enabled(enabled, Button::new("Advanced output routing…")),
+        "edit_map",
+    )
+}
+
 struct Entry {
     address: Address,
     label: String,
@@ -261,7 +268,7 @@ impl Editor {
             && w.transient.is_none()
             && !self.busy()
             && !p.status.pending
-            && p.clicked(ui.button("Advanced output routing…"), "edit_map")
+            && routing_button(ui, p, true)
         {
             self.feedback = None;
             self.map = Some(mapping::Draft::new(r, focus, state.token()));
