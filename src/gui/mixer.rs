@@ -305,13 +305,37 @@ impl Navigation {
                     patch.open_boundary(state, "rack-edit", Some(d), ui.ctx())
                 }
                 toolbar::divider(ui);
-                if state.diagnostic()
-                    && let Some(fault) = &worker.fault
+                if let Some(label) = worker.startup_label() {
+                    ui.colored_label(GOLD, label);
+                } else if let Some(message) = state
+                    .offline_failure(id)
+                    .map(|reason| format!("Offline plugin failure · {reason}"))
+                    .or_else(|| {
+                        worker
+                            .fault
+                            .as_ref()
+                            .filter(|_| state.diagnostic())
+                            .map(|reason| format!("Worker failed · {reason}"))
+                    })
                 {
-                    ui.colored_label(
-                        Color32::LIGHT_RED,
-                        format!("Worker failed · {fault} · restart required"),
-                    );
+                    ui.colored_label(Color32::LIGHT_RED, message);
+                    if state.active()
+                        && state.data["live_studio"].is_object()
+                        && worker.binding.is_none()
+                        && worker.state != "starting"
+                    {
+                        if !patch.enabled {
+                            ui.label("Enable Managed Edit to recover this rack.");
+                        } else if ui
+                            .add_enabled(
+                                current && !adjusting && !patch.status.pending,
+                                Button::new(worker.start_label(state)),
+                            )
+                            .clicked()
+                        {
+                            patch.open_boundary(state, "rack-restart", Some(d), ui.ctx());
+                        }
+                    }
                 } else if state.data["studio"]["waiting_graph"] == id.to_string() {
                     ui.colored_label(GOLD, "Waiting for verified patch before graph edit…");
                 } else if state.data["live_studio"].is_object() && worker.state == "stopped" {

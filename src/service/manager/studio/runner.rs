@@ -49,6 +49,10 @@ pub(super) struct Transition {
     stamps: Vec<(u64, i64, i64)>,
 }
 impl Runner {
+    #[cfg(feature = "private-d5")]
+    pub(super) fn starting(&self) -> bool {
+        self.frames == 0
+    }
     pub(super) fn transition(
         &self,
         old: &Chain,

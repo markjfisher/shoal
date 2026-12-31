@@ -704,6 +704,12 @@ impl Patchbay {
                 .any(|w| Some(w.id) == dialog.key && w.binding.is_some());
         let stale = s.token() != dialog.token;
         let mut ready = self.enabled && !stale && !self.status.pending;
+        if dialog.op == "rack-restart"
+            && dialog.key.and_then(|k| s.offline_failure(k)).is_some()
+            && s.data["studio"]["scanning"] == true
+        {
+            ready = false;
+        }
         if dialog.op == "rack-edit" {
             dialog.error = None;
         }
@@ -717,6 +723,9 @@ impl Patchbay {
             "rack-create" => "Create rack",
             "rack-edit" => "Save configuration",
             "rack-stop" => "Stop rack",
+            "rack-restart" if dialog.key.and_then(|k| s.offline_failure(k)).is_some() => {
+                "Recover and restart"
+            }
             "rack-restart" => "Start rack",
             _ if stop_first => "Stop and review removal",
             _ => "Remove rack",
@@ -926,6 +935,16 @@ impl Patchbay {
                         .on_hover_text(p.machine_name());
                 }
             } else if !stop {
+                if let Some(reason) = s.offline_failure(d.plan.id) {
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!("Offline plugin failure · {reason}"),
+                    );
+                    ui.label("Check the saved plugins and retry once on the live worker. Audio may resume at saved levels. If loading fails, the rack stays on hold.");
+                    if s.data["studio"]["scanning"] == true {
+                        ui.label("Waiting for plugin discovery…");
+                    }
+                }
                 ui.label(if s.diagnostic(){"Restart processing and restore eligible routes. Pauses remain in force."}else{"Start a fresh muted worker and restore eligible saved routes. Pauses remain in force."});
             }
         } else if dialog.op == "activate" {

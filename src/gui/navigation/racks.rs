@@ -8,6 +8,9 @@ const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
 const BLUE: Color32 = Color32::from_rgb(122, 184, 255);
 
 fn status(w: &Worker) -> (&'static str, Color32) {
+    if let Some(label) = w.startup_label() {
+        return (label, BLUE);
+    }
     match w.state.as_str() {
         "bound" => ("Bound", MINT),
         "starting" => ("Starting", BLUE),
@@ -283,11 +286,7 @@ impl Navigation {
             return false;
         }
         if declaration && s.active() {
-            let label = if w.restart_required {
-                "Restart…"
-            } else {
-                "Start…"
-            };
+            let label = w.start_label(&s);
             if boundary("rack-restart", label.into()) {
                 return true;
             }
@@ -379,14 +378,7 @@ impl Navigation {
                 if live.is_none()
                     && s.active()
                     && self.patch.clicked(
-                        ui.add_enabled(
-                            ready,
-                            Button::new(if w.restart_required {
-                                "Restart…"
-                            } else {
-                                "Start…"
-                            }),
-                        ),
+                        ui.add_enabled(ready, Button::new(w.start_label(s))),
                         "rack-restart",
                     )
                 {
@@ -395,10 +387,16 @@ impl Navigation {
                 }
             });
         }
-        if let Some(f) = &w.fault {
+        if let Some(reason) = s.offline_failure(w.id) {
+            ui.colored_label(
+                Color32::LIGHT_RED,
+                format!("Offline plugin failure · {reason}"),
+            );
+            ui.label("In Managed Edit, choose Recover and restart to retry the saved plugins and restore eligible connections.");
+        } else if let Some(f) = &w.fault {
             ui.colored_label(Color32::LIGHT_RED, f);
         }
-        if live.is_none() {
+        if live.is_none() && s.offline_failure(w.id).is_none() {
             ui.label(if w.restart_required {
                 "Restoration is on hold. Check this rack, then enable editing and choose Restart to restore its eligible connections."
             } else if w.state == "starting" {

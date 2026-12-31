@@ -22,6 +22,7 @@ pub struct Worker {
     pub generation: Option<u64>,
     pub pid: Option<u32>,
     pub restart_required: bool,
+    pub plugin_startup: Option<String>,
     safety_mute: bool,
     render_permitted: bool,
     pub binding: Option<Binding>,
@@ -33,6 +34,33 @@ pub struct Binding {
     pub node: Token,
     pub serial: u64,
     pub ports: Vec<(Id, Token, u64)>,
+}
+
+impl Worker {
+    pub fn startup_label(&self) -> Option<&'static str> {
+        match self.plugin_startup.as_deref() {
+            Some("queued") => Some("Waiting to load plugins…"),
+            Some("loading") => Some("Loading plugins…"),
+            _ => None,
+        }
+    }
+    pub fn start_label(&self, s: &State) -> &'static str {
+        if s.offline_failure(self.id).is_some() {
+            "Recover and restart…"
+        } else if self.restart_required {
+            "Restart…"
+        } else {
+            "Start…"
+        }
+    }
+}
+impl State {
+    pub fn offline_failure(&self, id: Id) -> Option<&str> {
+        if !self.data["live_studio"].is_object() {
+            return None;
+        }
+        self.data["studio"]["faults"][id.to_string()].as_str()
+    }
 }
 
 pub struct Racks {

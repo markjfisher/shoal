@@ -253,7 +253,9 @@ def launch(conf, foreground=False):
             print(time.ctime(), "Starting", p, doc["uuid"], file=output, flush=True)
         proc = subprocess.Popen(
             [*base(conf), "serve-live", str(peer), digest],
-            env=environment(conf),
+            env=dict(
+                environment(conf), SHOAL_AUTO_ACTIVATE="1" if conf["restore"] else "0"
+            ),
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=output,
@@ -293,7 +295,10 @@ def launch(conf, foreground=False):
                 and all(
                     w["state"] != "starting"
                     and (
-                        not w["render_permitted"]
+                        # Readiness covers service activation and bindings.
+                        # Supervised initial loads have individual deadlines.
+                        w.get("plugin_startup")
+                        or not w["render_permitted"]
                         or not w["callbacks"]
                         or w["applied_sequence"] == w["requested_sequence"]
                     )
@@ -381,12 +386,13 @@ def status(item, machine):
         over = [str(i) for i, lane in enumerate(outputs, 1) if lane.get("over_range")]
         print(
             w["name"],
-            w["state"],
+            w.get("plugin_startup", w["state"]),
             "render enabled" if w["render_permitted"] else "inhibited",
             f"48000 Hz / {quantum} frames" if quantum else "no clock observation",
             "peak hold > 0 dBFS on output " + ",".join(over) if over else "",
-            w["fault"] or "",
-            "review then restart rack" if w["restart_required"] else "",
+            s["studio"]["faults"].get(w["id"]) or w["fault"] or "",
+            "recover and restart rack" if w["id"] in s["studio"]["faults"]
+            else "review then restart rack" if w["restart_required"] else "",
             "applied",
             w["applied_sequence"],
             "/",

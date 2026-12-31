@@ -50,3 +50,34 @@ The required isolated X11 wrapper was unavailable, so native-editor testing stop
 1. Export a rollback copy. On Pads with Pigments, check stopped and running edits, the sound of a sidechain-sensitive patch, MIDI, pins, aliases, mix and restart recall after removing the pair. Repeat during pending native verification and confirm retained editors on internal changes.
 2. Add a second output pair, review the muted sends, then remove the pair with and without removing unused returns. Confirm connected removals identify dependencies.
 3. Insert two copies of a reusable rack. Add a sidechain to one, wire and reorder it. Check independent monitoring, immediate parent pins, grouping and recall after reopening the GUI.
+
+## Desktop follow-up · startup contention and recovery
+
+Five instrument racks started bridged plugins within about 260 ms on the
+owner desktop. Three workers missed their eight-second deadline. The service
+then launched three offline copies together. All three timed out and saved
+separate offline failures that blocked the ordinary Restart action. Timing
+suggests contention during shared Wine startup. The logs do not isolate
+which part of plugin initialisation took the time.
+
+Automatic activation now defers offline previews until activation. Initial
+large-bank or bridged VST3 loads run one rack at a time per supervisor.
+The waiting workers publish their ports with output inhibited. The
+eight-second allowance starts on dispatch. Other racks start independently.
+Readiness can precede completion of the queue. Loading, failure or retirement
+of one worker cannot leave a reservation behind. Existing callback and
+steady-state control watchdogs remain in force.
+
+A live failure no longer immediately triggers offline loading. A saved
+offline failure requires explicit recovery. **Recover and restart…** checks
+the plugin bindings and publication size before clearing that rack's offline
+fault and trying the saved graph once. Automatic activation cannot clear it.
+The same reviewed action is available from the rack toolbar and Inspector.
+
+Run `python -Bu tests/owner/startup.py` with the staged kit, Bubblewrap and
+ZamAutoSat VST3. The private test uses a delayed Linux plugin with a
+synthetic bridge companion. It checks two waiting racks, immediate ordinary
+rack startup, a forced timeout, queue progress, absence of automatic offline
+retry and a saved offline fault across service restart. One explicit retry
+restored all workers with byte-identical session JSON. Real simultaneous
+Arturia startup remains a desktop acceptance check.

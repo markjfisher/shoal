@@ -475,8 +475,10 @@ impl Panel {
         if !self.message.is_empty() {
             main.colored_label(GOLD, &self.message);
         }
-        if let Some(e) = s["faults"][&k].as_str() {
-            main.horizontal_wrapped(|ui| {
+        if state.offline_failure(rack).is_none()
+            && let Some(e) = s["faults"][&k].as_str()
+        {
+            main.horizontal(|ui| {
                 ui.colored_label(Color32::LIGHT_RED, format!("Output unavailable   /   {e}"));
                 if p.clicked(
                     ui.add_enabled(ready && s["scanning"] == false, Button::new("Recover")),

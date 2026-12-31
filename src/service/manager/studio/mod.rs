@@ -61,6 +61,7 @@ pub(super) struct Studio {
     pub(super) capture: Option<Capture>,
     #[cfg(feature = "production")]
     handoff: Option<handoff::Pending>,
+    awaiting_activation: bool,
     scan: discovery::Scan,
     generation: u64,
     jobs: HashMap<Id, Runner>,
@@ -86,6 +87,7 @@ impl Studio {
             capture: None,
             #[cfg(feature = "production")]
             handoff: None,
+            awaiting_activation: std::env::var("SHOAL_AUTO_ACTIVATE").as_deref() == Ok("1"),
             scan: discovery::Scan::new(path, session)?,
             jobs: HashMap::new(),
             temporary: HashMap::new(),
@@ -144,6 +146,10 @@ impl Studio {
         if self.faults.contains_key(&c.rack) {
             return Err("Plugin unavailable".into());
         }
+        self.check_publication(c, plan)
+    }
+    #[cfg(feature = "private-d5")]
+    fn check_publication(&self, c: &Chain, plan: &shoal::dsp::Rack) -> Result<()> {
         // A compact edit still has to fit a complete publication after
         // worker replacement. Check maximum-width counters before commit.
         let request = shoal::plugins::diagnostic::Request {
@@ -171,6 +177,44 @@ impl Studio {
         }
         Ok(())
     }
+    #[cfg(feature = "private-d5")]
+    pub(in crate::service::manager) fn slow_start(&self, c: &Chain) -> bool {
+        c.processors.iter().any(|p| {
+            p.plugin.format == "VST3"
+                && self
+                    .scan
+                    .catalog
+                    .resolve(&p.plugin)
+                    .is_ok_and(|path| p.plugin.slow_lifecycle(&path))
+        })
+    }
+    #[cfg(feature = "private-d5")]
+    pub(in crate::service::manager) fn offline_starting(&self) -> bool {
+        self.jobs.values().any(Runner::starting)
+    }
+    #[cfg(feature = "production")]
+    pub(in crate::service::manager) fn retry_live(
+        &mut self,
+        c: &Chain,
+        plan: &shoal::dsp::Rack,
+    ) -> Result<()> {
+        if self.faults.contains_key(&c.rack) {
+            self.check_publication(c, plan)?;
+            self.recover_offline(c)?;
+        }
+        Ok(())
+    }
+    fn recover_offline(&mut self, c: &Chain) -> Result<()> {
+        if self.scan.busy() || !self.faults.contains_key(&c.rack) {
+            return Err("Wait for discovery or no failure".into());
+        }
+        self.paths(c)?;
+        let mut remaining = self.faults.clone();
+        remaining.remove(&c.rack);
+        discovery::persist(&self.holds, &remaining)?;
+        self.faults = remaining;
+        Ok(())
+    }
     fn paths(&self, c: &Chain) -> Result<Vec<PathBuf>> {
         c.processors
             .iter()
@@ -180,7 +224,9 @@ impl Studio {
     #[cfg(feature = "private-d5")]
     pub(super) fn prepare_native(&self, c: &Chain, job: &mut shoal::plugins::Job) -> Result<()> {
         if self.faults.contains_key(&c.rack) {
-            return Err("Resolve offline plugin fault before restart".into());
+            return Err(
+                "Offline plugin failure · review the rack and choose Recover and restart".into(),
+            );
         }
         job.paths = self.paths(c)?;
         job.network = c.network.clone();
@@ -212,6 +258,9 @@ impl Manager {
         let Some(st) = &mut self.studio else { return };
         let mut changed = self.sequence != before;
         let scanned = st.scan.poll();
+        // The launcher waits for discovery before activating. Don't race it
+        // by instantiating a second, offline copy of every instrument.
+        st.awaiting_activation &= !self.active;
         let base = &self.editor.base;
         let chains = base.chains.as_ref().unwrap();
         let exists = |id: &Id| chains.iter().any(|c| c.rack == *id);
@@ -231,7 +280,11 @@ impl Manager {
         for c in chains {
             let id = c.rack;
             #[cfg(feature = "private-d5")]
-            if self.muted.as_ref().is_some_and(|s| s.player(id)) {
+            if self
+                .muted
+                .as_ref()
+                .is_some_and(|s| s.player(id) || s.live_failure(id))
+            {
                 st.jobs.remove(&id);
                 continue;
             }
@@ -257,7 +310,14 @@ impl Manager {
                     changed = true;
                 }
                 if !st.jobs.contains_key(&id) {
-                    if st.scan.busy() {
+                    if st.scan.busy() || st.awaiting_activation {
+                        return Ok(());
+                    }
+                    #[cfg(feature = "private-d5")]
+                    if self.muted.as_ref().is_some_and(|s| {
+                        s.production() && (s.initializing() || st.offline_starting())
+                    }) && st.slow_start(c)
+                    {
                         return Ok(());
                     }
                     st.start(c, boundary().collect())?;
@@ -692,14 +752,7 @@ impl Manager {
                 return Ok("Restored saved target".into());
             }
             Edit::Recover { .. } => {
-                if st.scan.busy() || !st.faults.contains_key(&id) {
-                    return Err("Wait for discovery or no failure".into());
-                }
-                st.paths(c)?;
-                let mut remaining = st.faults.clone();
-                remaining.remove(&id);
-                discovery::persist(&st.holds, &remaining)?;
-                st.faults = remaining;
+                st.recover_offline(c)?;
                 return Ok("Offline restart requested".into());
             }
             Edit::Insert {

@@ -430,6 +430,11 @@ impl Supervisor {
                 let id = serde_json::from_value::<Id>(row["id"].clone()).unwrap();
                 if let Some(link) = self.workers.get(&id).and_then(|w| w.native.as_ref()) {
                     row["native"] = link.feedback.clone();
+                    if link.queued {
+                        row["plugin_startup"] = json!("queued");
+                    } else if link.initializing() {
+                        row["plugin_startup"] = json!("loading");
+                    }
                     #[cfg(feature = "production")]
                     {
                         let p = link.patch_report();
@@ -775,6 +780,10 @@ impl Worker {
             #[cfg(not(feature = "private-d5"))]
             let loading = false;
             if !loading {
+                #[cfg(feature = "private-d5")]
+                if let Some(link) = &self.native {
+                    return Err(link.watchdog("Control watchdog"));
+                }
                 return Err("Control watchdog".into());
             }
         }
@@ -932,7 +941,23 @@ impl Manager {
         for d in requested {
             let generation = sup.next + children.len() as u64 + 1;
             match Worker::spawn(self, d, generation, pid) {
-                Ok(w) => children.push((d.plan.id, w)),
+                Ok(w) => {
+                    // Only an explicit single-rack retry can clear a saved
+                    // offline failure. No offline helper is launched here.
+                    #[cfg(feature = "production")]
+                    if sup.production()
+                        && msg.op == "rack-restart"
+                        && id == Some(d.plan.id)
+                        && let Some(c) = session
+                            .chains
+                            .iter()
+                            .flatten()
+                            .find(|c| c.rack == d.plan.id)
+                    {
+                        self.studio.as_mut().unwrap().retry_live(c, &d.plan)?;
+                    }
+                    children.push((d.plan.id, w))
+                }
                 Err(e) if automatic => isolated.push((d.plan.id, e)),
                 Err(e) => return Err(e),
             }

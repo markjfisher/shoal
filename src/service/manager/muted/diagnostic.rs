@@ -92,6 +92,15 @@ impl Supervisor {
             v["racks"][id.to_string()] = json!({"stamp":stamp,"report":frame});
         }
     }
+    pub(in crate::service::manager) fn live_failure(&self, id: Id) -> bool {
+        self.production() && self.failures.contains_key(&id)
+    }
+    pub(in crate::service::manager) fn initializing(&self) -> bool {
+        self.workers
+            .values()
+            .filter_map(|w| w.native.as_ref())
+            .any(|l| l.queued || l.initializing())
+    }
     pub(in crate::service::manager) fn player(&self, id: Id) -> bool {
         self.diagnostic && self.workers.contains_key(&id)
     }
@@ -101,6 +110,7 @@ pub(super) struct Link {
     patch: patch::Patch,
     io: Channel,
     plan: Option<Job>,
+    pub(super) queued: bool,
     pub(super) sent: u64,
     pub(super) feedback: Value,
     last: Option<(u64, u64, u64)>,
@@ -118,6 +128,7 @@ impl Link {
         Ok(Self {
             io: Channel::new(parent)?,
             plan: None,
+            queued: false,
             sent: 0,
             feedback: Value::Null,
             #[cfg(feature = "production")]
@@ -129,6 +140,16 @@ impl Link {
             retiring: false,
             deferred_retirement: false,
         })
+    }
+    pub(super) fn initializing(&self) -> bool {
+        self.sent == 1 && self.loading_until.is_some()
+    }
+    pub(super) fn watchdog(&self, reason: &str) -> String {
+        if self.initializing() {
+            "Plugin initialisation timed out · 8 s · review plugins and restart rack".into()
+        } else {
+            reason.into()
+        }
     }
     pub(super) fn loading(&self) -> bool {
         self.loading_until
@@ -145,7 +166,7 @@ impl Link {
         self.feedback["received"].as_u64().is_some()
     }
     pub(super) fn pump(&mut self, generation: u64) -> Result<bool> {
-        let old = self.ready();
+        let old = (self.ready(), self.initializing());
         #[allow(unused_mut)]
         let mut changed = false;
         if !self.io.flush()? && self.progress.elapsed() > CONTROL {
@@ -214,9 +235,9 @@ impl Link {
             self.progress = Instant::now();
         }
         if self.sent > 0 && self.progress.elapsed() > CONTROL && !self.loading() {
-            return Err("Native telemetry watchdog".into());
+            return Err(self.watchdog("Native telemetry watchdog"));
         }
-        Ok(changed || old != self.ready())
+        Ok(changed || old != (self.ready(), self.initializing()))
     }
 }
 
@@ -282,9 +303,52 @@ impl Manager {
         // port. Live cables can disappear before the registry event arrives.
         // The callback zeroes absent inputs and queues only borrowed outputs.
         let required = if sup.production() { None } else { graph };
+        // Queue only the initial expensive publication. Workers already
+        // own their ports and keep reporting heartbeats while output is
+        // inhibited. The slot belongs to the worker generation, so death,
+        // stop or replacement cannot orphan it.
+        if sup.production() {
+            let busy = sup
+                .workers
+                .values()
+                .filter_map(|w| w.native.as_ref())
+                .any(Link::initializing)
+                || st.offline_starting();
+            let mut next = None;
+            for (id, w) in &mut sup.workers {
+                let Some(link) = w.native.as_mut() else {
+                    continue;
+                };
+                if w.binding.is_none() || link.sent != 0 {
+                    continue;
+                }
+                link.queued = link.queued
+                    || base
+                        .chains
+                        .iter()
+                        .flatten()
+                        .find(|c| c.rack == *id)
+                        .is_some_and(|c| st.slow_start(c));
+                if link.queued && !busy && next.is_none_or(|(g, _)| w.generation < g) {
+                    next = Some((w.generation, *id));
+                }
+            }
+            if let Some((_, id)) = next {
+                sup.workers
+                    .get_mut(&id)
+                    .unwrap()
+                    .native
+                    .as_mut()
+                    .unwrap()
+                    .queued = false;
+                self.dirty = true;
+            }
+        }
         sup.workers.retain(|id, w| {
             let result = if !safe || risks.iter().any(|(rack, _)| rack == id) {
                 Err("Unsafe topology or lost authority".to_string())
+            } else if w.native.as_ref().is_some_and(|l| l.queued) {
+                return true;
             } else {
                 w.dispatch(*id, base, required, st, self.sequence, {
                     #[cfg(feature = "production")]

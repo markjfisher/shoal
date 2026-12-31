@@ -67,6 +67,19 @@ Confirm the expected studio, five healthy racks unless deliberately stopped, sav
 
 ## Recover stalled racks
 
+On automatic startup, **Waiting to load plugins…** and **Loading plugins…**
+are normal for large or bridged instruments. The service can be ready while
+these racks finish one at a time. Check **Racks** or `shoal status` for progress.
+
+For a single plugin timeout, lower monitoring first. Enable **Managed Edit**,
+open the affected rack and choose **Restart…** beside the fault. If a
+previous offline attempt also failed, choose **Recover and restart…** there
+or in the rack Inspector. Review the saved routes before confirming. This
+retries the live rack once and may restore sound at saved levels. There is
+no need to delete files, remove the instrument or restart the service.
+If it fails again, keep the rack held and check the named failure and
+**Folders & scan notes** before retrying.
+
 Run `shoal status`. A single **Callback watchdog** failure calls for checking
 that rack and its plugins. If several racks stall together, check `pw-top`
 for a shared driver with rising ERR counts. Press Q to quit. Shoal holds
