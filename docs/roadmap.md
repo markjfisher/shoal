@@ -9,7 +9,8 @@
 [Discovery, live structural edits and concurrent editors accepted](delivered/014-discovery.md) · [Stage 2 IPC accepted](delivered/015-studio-ipc.md) · [Stage 3 session capacity awaiting desktop acceptance](delivered/016-session-capacity.md)
 
 - **Now · [Performance monitoring](delivered/017-performance.md)** · ready for desktop review after Stage 3 and before Stage 4. Keep an independent Performance window across navigation, with 15 minutes of in-memory samples, pause and inspection, markers and CSV export. Repeat the isolated overhead comparison on the studio desktop before qualification.
-- Stage 4 after review. Qualify responsiveness with the six-instrument workload. Measure synchronous publication, memory including undo history, slow subscribers and unrelated mute/volume latency during browsing and recovery. Follow with the Stage 5 failure and compatibility checks.
+- **Design review · [Universal rack ports](design/universal-racks.md)** · R03, R04, R06, R08–R10, R12. Templates set initial values only. Separate audio inputs, mixer returns and outputs, then unify top-level and nested port editing with identity-safe remapping, verified handoff and legacy recall. Implementation awaits review.
+- Stage 4 performance qualification remains pending after review. Qualify responsiveness with the six-instrument workload. Measure synchronous publication, memory including undo history, slow subscribers and unrelated mute/volume latency during browsing and recovery. Follow with the Stage 5 failure and compatibility checks.
 - Retain Zstandard-compressed JSON as a future storage option for its size savings, even without faster saves. Bound decompression and preserve recovery.
 - Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.
 
@@ -45,7 +46,7 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 
 - [Parameter follow-ups](design/parameters.md) include native editor learning, reusable control layout templates, value feedback and separately reviewed transport and persistence work.
 
-- Extend [instrument racks](delivered/011-instruments.md) with independent event wiring, plugin MIDI output, and additional event protocols.
+- Extend [instrument racks](delivered/011-instruments.md) with multiple MIDI inputs and outputs, explicit event routing across subrack boundaries, plugin MIDI output and additional event protocols. Separate from [universal audio ports](design/universal-racks.md).
 - [Musical timing, transport and external synchronisation](design/musical-timing.md). Investigate a shared standalone clock for hosted instruments and effects, optional external sync and a separate NSM client study. Stopping transport must keep live audio and MIDI flowing.
 
 - **Native Arch Linux packaging and eventual AUR distribution.** Maintain a Shoal `PKGBUILD` declaring `ladspa-host`, `lv2-host`, `vst3-host` and `clap-host` in `provides`. Verify that pacman and yay recognise installed Shoal as satisfying these virtual dependencies without pulling in Reaper or Qtractor. Use `surge-xt-clap` as a dependency-resolution example and check instrument compatibility separately.
