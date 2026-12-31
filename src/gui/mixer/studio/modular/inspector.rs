@@ -232,9 +232,8 @@ impl Editor {
                     peak,
                 );
                 if p.clicked(button, &format!("graph_mute{i}")) {
-                    let arg = json!({"address":{"rack":r.id,"processor":o.port.id,"key":"mute"},"values":[!o.mute]});
-                    p.managed.as_mut().unwrap().action =
-                        Some(("rack-commit", arg.to_string(), false))
+                    let arg = crate::gui::mixer::output_command(r.id, o);
+                    p.managed.as_mut().unwrap().action = Some(("rack-commit", arg, false))
                 }
             }
         }
@@ -271,12 +270,14 @@ fn output_row(
         };
     let button = ui
         .horizontal(|ui| {
-            ui.add_sized(label_size, Label::new(name).truncate().halign(Align::Min))
-                .on_hover_text(name);
-            let button = ui.add_enabled(
-                enabled,
-                Button::new(if muted { "Unmute" } else { "Mute" }).min_size(vec2(86., height)),
-            );
+            ui.add_sized(
+                label_size,
+                Label::new(RichText::new(name).color(if muted { DIM } else { TEXT }))
+                    .truncate()
+                    .halign(Align::Min),
+            )
+            .on_hover_text(name);
+            let button = crate::gui::mixer::output_switch(ui, name, !muted, enabled);
             if inline {
                 status(ui);
             }
@@ -315,7 +316,7 @@ fn output_labels_and_mute_buttons_share_centres() {
                 })
                 .unwrap()
         };
-        for (label, button) in [("Output", "Unmute"), ("Left", "Mute")] {
+        for (label, button) in [("Output", "Off"), ("Left", "On")] {
             assert!(
                 (centre(label) - centre(button)).abs() <= 1.,
                 "{width} {label} {} {}",

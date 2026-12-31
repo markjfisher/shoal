@@ -248,6 +248,11 @@ To send a quarter of Left 2 Return to Right, click their intersection, type
 `0.25` and press **Enter**. The Inspector identifies both ends and flags
 mute or bypass. Changing a send leaves those switches alone.
 
+- Under **Outputs / Output mix**, click the switch or its **On** or **Off**
+  label to change one output. **On** enables that output. **Off** dims its
+  name and mix and silences it, including bypass audio. The switch saves
+  immediately and leaves the rack master and other outputs alone. The same
+  switches appear under **Rack outputs** in the Graph Inspector.
 - **Arrow keys** move between cells. **Home** and **End** jump to the corners.
 - Double-click an empty cell for unity (+1). **Delete** disconnects a send.
   A connected zero is silent and remains adjustable. A dash means no send.

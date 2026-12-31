@@ -434,7 +434,10 @@ impl Navigation {
             &mut focus,
             &mut page.sends,
         );
-        outputs(&mut main, patch, plan, &sources, &mut focus);
+        let editable = page.sends.output_editable() && patch.available();
+        if let Some(arg) = outputs(&mut main, patch, plan, &sources, &mut focus, editable) {
+            page.controls.send(patch, "rack-commit", arg);
+        }
         if page.controls.busy() || page.sends.locked_focus() {
             focus = before;
         } else if focus != before {
@@ -744,7 +747,7 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
                 ui,
                 [
                     ("Output".into(), destination(r, index)),
-                    ("Mute".into(), switch(o.mute).into()),
+                    ("Output enabled".into(), switch(!o.mute).into()),
                     ("Output mix".into(), mix_description(s, &o.sends)),
                     ("Trim".into(), format!("{} dB", o.trim_db)),
                     ("Bypass".into(), switch(o.bypass).into()),
@@ -917,7 +920,63 @@ fn matrix(
         }
     }
 }
-fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
+// The saved output switch is independent of master mute and signal presence.
+fn output_switch(ui: &mut Ui, name: &str, on: bool, editable: bool) -> Response {
+    ui.add_enabled(editable, |ui: &mut Ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(86., 34.), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(
+                Role::Switch,
+                ui.is_enabled(),
+                on,
+                format!("Enable output {name}"),
+            )
+        });
+        let track = Rect::from_center_size(rect.left_center() + vec2(23., 0.), vec2(38., 20.));
+        let t = ui.ctx().animate_bool(response.id, on);
+        let color = if on { MINT } else { DIM };
+        let p = ui.painter();
+        p.rect_filled(
+            track,
+            10,
+            if on {
+                Color32::from_rgb(25, 87, 86)
+            } else {
+                Color32::from_rgb(47, 68, 85)
+            },
+        );
+        if response.hovered() || response.has_focus() {
+            p.rect_stroke(track, 10, Stroke::new(1., color), StrokeKind::Inside);
+        }
+        p.circle_filled(track.center() + vec2(18. * (t - 0.5), 0.), 7., color);
+        p.text(
+            track.right_center() + vec2(9., 0.),
+            Align2::LEFT_CENTER,
+            if on { "On" } else { "Off" },
+            FontSelection::Default.resolve(ui.style()),
+            color,
+        );
+        response
+    })
+    .on_hover_text(format!(
+        "{} output {name} only · keeps the mix and rack master unchanged",
+        if on { "Disable" } else { "Enable" }
+    ))
+}
+
+fn output_command(rack: KeyId, out: &shoal::dsp::Outlet) -> String {
+    serde_json::json!({"address":{"rack":rack,"processor":out.port.id,"key":"mute"},"values":[!out.mute]}).to_string()
+}
+
+fn outputs(
+    ui: &mut Ui,
+    patch: &mut Patchbay,
+    r: &Rack,
+    s: &Sources,
+    focus: &mut Focus,
+    editable: bool,
+) -> Option<String> {
+    let mut command = None;
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(DIM, "Outputs   /   Output mix");
         if r.has_audio_outputs() {
@@ -942,30 +1001,48 @@ fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut
             } else {
                 "Output mix".into()
             };
-            let mute = if out.mute { "Muted" } else { "Unmuted" };
+
             let rect = ui.allocate_space(vec2(ui.available_width(), 68.)).1;
             if !ui.is_rect_visible(rect) {
                 continue;
             }
             ui.painter().rect_filled(rect, 7, PANEL);
             let name = rect.with_max_x(rect.left() + (rect.width() * 0.25).min(256.));
-            let color = channel_color(out.port.channel.as_deref());
-            let button = item(ui, name, &destination(r, i), color, key == *focus);
+            let color = if out.mute {
+                DIM
+            } else {
+                channel_color(out.port.channel.as_deref())
+            };
+            let label = destination(r, i);
+            let button = item(ui, name, &label, color, key == *focus);
             if patch.clicked(button, &format!("output{i}")) {
                 *focus = key;
             }
-            let mut line = pane(
-                ui,
-                rect.with_min_x(name.right() + 8.).shrink(7.),
-                ("sum", i),
-            );
+            let toggle = Rect::from_min_size(rect.right_center() - vec2(96., 17.), vec2(86., 34.));
+            let mut switch_ui = pane(ui, toggle, ("enable-output", out.port.id));
+            let switch = output_switch(&mut switch_ui, &label, !out.mute, editable);
+            if patch.clicked(switch, &format!("output_enabled{i}")) && editable {
+                command = Some(output_command(r.id, out));
+            }
+            let details = rect
+                .with_min_x(name.right() + 8.)
+                .with_max_x(toggle.left())
+                .shrink(7.);
+            if details.width() < 1. {
+                continue;
+            }
+            let mut line = pane(ui, details, ("sum", i));
             line.spacing_mut().item_spacing.y = 3.;
             let sum = s.sum(&out.sends);
-            line.add(Label::new(&sum).truncate()).on_hover_text(&sum);
-            let status = format!("Trim  {} dB   ·   {mode}   ·   {mute}", out.trim_db);
+            line.add(
+                Label::new(RichText::new(&sum).color(if out.mute { DIM } else { TEXT })).truncate(),
+            )
+            .on_hover_text(&sum);
+            let status = format!("Trim  {} dB   ·   {mode}", out.trim_db);
             line.add(Label::new(RichText::new(status).color(DIM)).truncate());
         }
     });
+    command
 }
 
 #[cfg(test)]
@@ -1005,4 +1082,86 @@ fn rack_inspector_drag_resize_and_reset() {
         draw(1600., vec![click(end, false)]);
     }
     assert_eq!(draw(1600., vec![]), initial);
+}
+
+#[test]
+fn mixer_output_switches_only_commit_the_clicked_strip() {
+    use shoal::dsp::{Outlet, Port};
+    let mut r = Rack {
+        id: KeyId(100),
+        master: Default::default(),
+        inputs: vec![],
+        midi: None,
+        returns: Some(vec![]),
+        outputs: (1..=4)
+            .map(|i| {
+                Outlet::muted(Port {
+                    id: KeyId(i),
+                    label: format!("Channel {i}"),
+                    channel: None,
+                })
+            })
+            .collect(),
+        stages: vec![],
+    };
+    r.outputs[0].mute = false;
+    r.master.mute = true;
+    let sources = Sources::new(&r);
+    for width in [380., 1040.] {
+        let ctx = Context::default();
+        let mut patch = Patchbay::default();
+        let mut draw = |editable, events| {
+            let mut cmd = None;
+            let mut focus = Focus::Output(KeyId(2));
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 500.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    cmd = outputs(ui, &mut patch, &r, &sources, &mut focus, editable);
+                },
+            );
+            out.textures_delta.clear();
+            assert!(focus == Focus::Output(KeyId(2)));
+            (out, cmd)
+        };
+        let (initial, _) = draw(true, vec![]);
+        let switches: Vec<_> = initial
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(t) if matches!(t.galley.text(), "On" | "Off") => {
+                    Some((t.galley.text(), t.pos + t.galley.rect.center().to_vec2()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(switches.len(), 4);
+        for (i, (label, pos)) in switches.into_iter().enumerate() {
+            assert_eq!(label, if i == 0 { "On" } else { "Off" });
+            let pos = if i == 0 { pos - vec2(38., 0.) } else { pos };
+            let click = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            for editable in [true, false] {
+                draw(editable, vec![]);
+                draw(editable, vec![Event::PointerMoved(pos), click(true)]);
+                let (_, cmd) = draw(editable, vec![click(false)]);
+                if editable {
+                    let v: serde_json::Value = serde_json::from_str(&cmd.unwrap()).unwrap();
+                    assert_eq!(
+                        v,
+                        serde_json::json!({"address":{"rack":r.id,"processor":r.outputs[i].port.id,"key":"mute"},"values":[i==0]})
+                    );
+                } else {
+                    assert!(cmd.is_none());
+                }
+            }
+        }
+    }
 }

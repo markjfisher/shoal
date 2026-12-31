@@ -196,7 +196,7 @@ impl Editor {
         discard
     }
 
-    fn send(&mut self, p: &mut Patchbay, op: &'static str, arg: String) {
+    pub(super) fn send(&mut self, p: &mut Patchbay, op: &'static str, arg: String) {
         p.managed.as_mut().unwrap().action = Some((op, arg, false));
         self.pending = Some(p.sequence + 1);
         self.feedback = None;

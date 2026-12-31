@@ -141,6 +141,9 @@ impl Editor {
             || self.saving.is_some()
             || self.request.is_some()
     }
+    pub fn output_editable(&self) -> bool {
+        self.enabled && !self.busy() && !self.typing()
+    }
     pub fn routing_busy(&self, worker: &Worker) -> bool {
         // A cancelled preview can still appear in the last worker snapshot.
         // Keep the same row until it clears, without hiding other clients' previews.

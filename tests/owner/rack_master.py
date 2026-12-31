@@ -58,7 +58,9 @@ with ExitStack() as stack:
         m = w["native"]["meters"]
         signal = m["inputs"][0]["peak"]
         assert signal > 0.001, m
-        for out, level in zip(m["outputs"], [1, 10**-0.3, 1, 0], strict=True):
+        for out, strip, level in zip(m["outputs"], strips, [1, 10**-0.3, 1, 1], strict=True):
+            if strip["mute"]:
+                level = 0
             assert abs(out["peak"] - signal * level * gain) < 1e-5, m
         assert plan()["outputs"] == strips
         print("PASS", f.pid, [o["peak"] for o in m["outputs"]])
@@ -71,6 +73,13 @@ with ExitStack() as stack:
     check(1)
     master("trim", -12)
     check(10**-0.6)
+    # Direct Mixer switches use the individual port even on a four-output rack.
+    last = strips[3]
+    for muted in (False, True):
+        address = dict(rack=f.rack, processor=last["port"]["id"], key="mute")
+        f.edit("rack-commit", json.dumps(dict(address=address, values=[muted])))
+        last["mute"] = muted
+        check(10**-0.6)
     master("mute", True)
     check(0)
     f.stop()

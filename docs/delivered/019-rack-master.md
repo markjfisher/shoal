@@ -19,3 +19,14 @@ Older sessions start at 0 dB with master mute off. A previous card adjustment re
 - Production tests cover master selection through four outputs, independent trims and mutes, stale previews, invalid levels, ramping, inverted polarity, dry bypass, session round trips and the real-time allocation audit.
 - The private PipeWire test in `tests/owner/rack_master.py` measured four peaks of 1.000, 0.501, 1.000 and 0.000. At −12 dB these became 0.251, 0.126, 0.251 and 0.000. Master mute silenced all four and survived service restart. Unmuting restored the reduced levels. The same worker handled each set of live adjustments and the output definitions stayed identical.
 - Desktop check remaining · on Pads, set different output trims, mute one strip, drag the card gain and toggle **M**. Confirm the Inspector and Mixer agree and the same balance returns after restart.
+
+## Individual output switches
+
+Each Mixer output row now has a right-aligned **On / Off** switch. Off dims
+the output name and mix. The Graph Inspector uses the same control. On means
+the strip is enabled. Rack master mute can still silence it. Selecting the
+output name remains a separate action for inspecting its mix.
+
+Headless GUI tests click all four rows at two widths, checking the targeted
+port, unchanged selection and disabled controls. The private audio check also
+switches the fourth output on and off with master gain at −12 dB.
