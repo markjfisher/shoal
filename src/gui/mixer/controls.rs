@@ -202,6 +202,7 @@ impl Editor {
         self.feedback = None;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -210,6 +211,7 @@ impl Editor {
         w: &Worker,
         focus: Focus,
         s: &Sources,
+        levels: &mut sends::Editor,
     ) {
         let r = &state
             .doc
@@ -220,12 +222,10 @@ impl Editor {
             .unwrap()
             .plan;
         let list = entries(r, s, focus);
-        if self.pending.is_some() {
-            ui.colored_label(GOLD, "Pending · waiting for manager");
-        } else if let Some((color, text)) = &self.feedback {
-            ui.colored_label(*color, text);
-        }
-        if let Some(tmp) = &w.transient {
+        let trimming = levels.trimming();
+        if let Some(tmp) = &w.transient
+            && !trimming
+        {
             let addr = tmp.address;
             let target = if tmp.peer.is_some() {
                 "FL + FR".to_owned()
@@ -265,10 +265,15 @@ impl Editor {
             return;
         }
         if editable
-            && w.transient.is_none()
-            && !self.busy()
-            && !p.status.pending
-            && routing_button(ui, p, true)
+            && routing_button(
+                ui,
+                p,
+                w.transient.is_none()
+                    && !self.busy()
+                    && !p.status.pending
+                    && !levels.busy()
+                    && !levels.typing(),
+            )
         {
             self.feedback = None;
             self.map = Some(mapping::Draft::new(r, focus, state.token()));
@@ -285,13 +290,14 @@ impl Editor {
             }
             return;
         }
-        let locked = self.busy();
+        let locked = self.busy() || levels.busy();
         if list.len() > 1 {
             ui.horizontal_wrapped(|ui| {
                 for (i, e) in list.iter().enumerate() {
                     let button = Button::new(&e.label)
                         .selected(self.selected.map_or(i == 0, |a| a == e.address));
                     if p.clicked(ui.add_enabled(!locked, button), &format!("parameter{i}")) {
+                        levels.clear_entry();
                         self.selected = Some(e.address);
                         self.feedback = None;
                     }
@@ -312,12 +318,12 @@ impl Editor {
         self.selected = Some(entry.address);
         let link_key = (r.id, entry.address.key);
         let other = crate::session::racks::stereo_peer(r, entry.address);
-        if other.is_some() && w.transient.is_none() {
+        if other.is_some() && (w.transient.is_none() || trimming) {
             let mut linked = self.linked.contains(&link_key);
-            if ui
-                .add_enabled(!locked, Checkbox::new(&mut linked, "Link FL and FR"))
-                .changed()
-            {
+            let link = ui.add_enabled(!locked, Checkbox::new(&mut linked, "Link FL and FR"));
+            p.clicked(link.clone(), "link_pair");
+            if link.changed() {
+                levels.clear_entry();
                 if linked {
                     self.linked.insert(link_key);
                 } else {
@@ -327,6 +333,19 @@ impl Editor {
             if linked {
                 ui.small("Apply the same value to both channels.");
             }
+        }
+        if entry.address.key == Parameter::Trim
+            && (w.transient.is_none() || trimming)
+            && self.lease.is_none()
+        {
+            let peer = other
+                .filter(|_| self.linked.contains(&link_key))
+                .map(|a| a.processor);
+            levels.trim(ui, p, r, entry.address.processor, peer);
+            if levels.busy() || levels.typing() {
+                self.feedback = None;
+            }
+            return;
         }
         let meta = Metadata::new(entry.address);
         ui.colored_label(
@@ -479,6 +498,14 @@ impl Editor {
             meta.adjustable && w.binding.is_some(),
             false,
         );
+    }
+
+    pub fn status(&self, ui: &mut Ui) {
+        if self.pending.is_some() {
+            ui.colored_label(GOLD, "Pending · waiting for manager");
+        } else if let Some((color, text)) = &self.feedback {
+            ui.colored_label(*color, text);
+        }
     }
 
     fn buttons(

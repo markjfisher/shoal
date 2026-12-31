@@ -9,31 +9,62 @@ use shoal::dsp::{Address, Key as Parameter, Metadata, Value};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) struct Cell(pub KeyId, pub KeyId);
+pub(super) enum Level {
+    Send(KeyId, KeyId),
+    Trim(KeyId, Option<KeyId>),
+}
+pub(super) use Level::Send as Cell;
 
-impl Cell {
+impl Level {
     fn address(self, r: &Rack) -> Address {
+        let (processor, key) = match self {
+            Self::Send(source, out) => (out, Parameter::Send(source)),
+            Self::Trim(out, _) => (out, Parameter::Trim),
+        };
         Address {
             rack: r.id,
-            processor: self.1,
-            key: Parameter::Send(self.0),
+            processor,
+            key,
         }
     }
-    fn saved(self, r: &Rack) -> Option<(usize, f32)> {
+    fn peer(self, r: &Rack) -> Option<Address> {
+        let Self::Trim(_, Some(processor)) = self else {
+            return None;
+        };
+        Some(Address {
+            processor,
+            ..self.address(r)
+        })
+    }
+    fn peer_level(self, r: &Rack) -> Option<f32> {
+        let peer = self.peer(r)?;
         r.outputs
             .iter()
-            .find(|o| o.port.id == self.1)?
-            .sends
+            .find(|o| o.port.id == peer.processor)
+            .map(|o| o.trim_db)
+    }
+    fn saved(self, r: &Rack) -> Option<(usize, f32)> {
+        let id = self.address(r).processor;
+        let (i, out) = r
+            .outputs
             .iter()
             .enumerate()
-            .find(|(_, s)| s.source == self.0)
-            .map(|(i, s)| (i, s.coefficient))
+            .find(|(_, o)| o.port.id == id)?;
+        match self {
+            Self::Trim(..) => Some((i, out.trim_db)),
+            Self::Send(src, _) => out
+                .sends
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.source == src)
+                .map(|(i, s)| (i, s.coefficient)),
+        }
     }
     fn level(self, r: &Rack) -> Option<f32> {
         self.saved(r).map(|(_, n)| n)
     }
-    fn scalar(self, r: &Rack, n: f32, ticket: Option<&str>) -> String {
-        serde_json::json!({"address":self.address(r),"values":[n],"continuation":ticket})
+    fn scalar(self, r: &Rack, n: f32, ticket: Option<&str>, peer_trim_db: Option<f32>) -> String {
+        serde_json::json!({"address":self.address(r),"values":[n],"continuation":ticket,"peer":self.peer(r),"peer_trim_db":peer_trim_db})
             .to_string()
     }
     fn change(self, r: &Rack, value: Option<f32>, index: Option<usize>) -> Change {
@@ -42,22 +73,46 @@ impl Cell {
             value,
             index,
             previous: self.saved(r),
+            previous_peer: self.peer_level(r),
+            peer_trim_db: None,
         }
     }
 }
 
 #[derive(Clone, Copy)]
 struct Change {
-    cell: Cell,
+    cell: Level,
     value: Option<f32>,
     index: Option<usize>,
     previous: Option<(usize, f32)>,
+    previous_peer: Option<f32>,
+    peer_trim_db: Option<f32>,
 }
 impl Change {
+    fn inverse(self, r: &Rack) -> Option<Self> {
+        if self.cell.level(r) != self.value
+            || self.cell.peer_level(r) != self.previous_peer.and(self.peer_trim_db.or(self.value))
+        {
+            return None;
+        }
+        let mut inverse = self.cell.change(
+            r,
+            self.previous.map(|(_, n)| n),
+            self.previous.map(|(i, _)| i),
+        );
+        inverse.peer_trim_db = self.previous_peer;
+        Some(inverse)
+    }
     fn command(self, r: &Rack, ticket: Option<&str>) -> Option<(&'static str, String)> {
         let c = self.cell;
         let old = c.saved(r);
-        if old != self.previous || old.map(|(_, n)| n) == self.value {
+        if old != self.previous
+            || c.peer_level(r) != self.previous_peer
+            || (old.map(|(_, n)| n) == self.value
+                && self
+                    .previous_peer
+                    .is_none_or(|v| Some(v) == self.peer_trim_db.or(self.value)))
+        {
             return None;
         }
         if let Some(n) = self.value {
@@ -65,10 +120,11 @@ impl Change {
                 .validate(Value::Number(n))
                 .ok()?;
             if old.is_some() {
-                return Some(("rack-commit", c.scalar(r, n, ticket)));
+                return Some(("rack-commit", c.scalar(r, n, ticket, self.peer_trim_db)));
             }
         }
-        let mut row = OutputMap::from(r.outputs.iter().find(|o| o.port.id == c.1)?);
+        let Cell(source, out) = c else { return None };
+        let mut row = OutputMap::from(r.outputs.iter().find(|o| o.port.id == out)?);
         if let Some(n) = self.value {
             let at = self.index.unwrap_or(row.sends.len());
             if at > row.sends.len() {
@@ -77,7 +133,7 @@ impl Change {
             row.sends.insert(
                 at,
                 Send {
-                    source: c.0,
+                    source,
                     coefficient: n,
                 },
             );
@@ -93,14 +149,14 @@ impl Change {
 }
 
 struct Entry {
-    cell: Cell,
+    cell: Level,
     inline: bool,
     text: String,
     token: String,
 }
 
 struct Drag {
-    cell: Cell,
+    cell: Level,
     value: f32,
     revision: u64,
     generation: Option<u64>,
@@ -143,6 +199,68 @@ impl Editor {
     }
     pub fn output_editable(&self) -> bool {
         self.enabled && !self.busy() && !self.typing()
+    }
+    pub fn trimming(&self) -> bool {
+        self.drag
+            .as_ref()
+            .is_some_and(|d| matches!(d.cell, Level::Trim(..)))
+            || self
+                .saving
+                .as_ref()
+                .is_some_and(|s| matches!(s.change.cell, Level::Trim(..)))
+            || self
+                .request
+                .is_some_and(|(c, _)| matches!(c.cell, Level::Trim(..)))
+    }
+    pub fn trim(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Patchbay,
+        r: &Rack,
+        out: KeyId,
+        peer: Option<KeyId>,
+    ) {
+        let target = Level::Trim(out, peer);
+        let Some(mut db) = self.displayed(target, r) else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label("Trim");
+            self.field(ui, p, r, target, None);
+            ui.label("dB");
+        });
+        ui.spacing_mut().slider_width = (ui.available_width() - 10.).max(80.);
+        let dragging = self
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.cell == target && !d.cancelled);
+        let slider = ui.add_enabled(
+            self.enabled || dragging,
+            Slider::new(&mut db, -90.0..=24.0)
+                .show_value(false)
+                .max_decimals(3)
+                .clamping(SliderClamping::Edits),
+        );
+        p.clicked(slider.clone(), "slider");
+        if slider.changed() {
+            if ui.input(|i| i.pointer.primary_down()) || dragging {
+                self.adjust(target, db);
+            } else {
+                self.submit(target, r, Some(db));
+            }
+        }
+        if p.clicked(
+            ui.add_enabled(self.enabled, Button::new("Reset to 0 dB")),
+            "default",
+        ) {
+            self.submit(target, r, Some(0.));
+        }
+        if r.outputs
+            .iter()
+            .any(|o| (o.port.id == out || Some(o.port.id) == peer) && o.bypass)
+        {
+            ui.colored_label(GOLD, "Bypassed outputs skip trim.");
+        }
     }
     pub fn routing_busy(&self, worker: &Worker) -> bool {
         // A cancelled preview can still appear in the last worker snapshot.
@@ -216,16 +334,8 @@ impl Editor {
             && let Some(save) = &self.saving
         {
             if revision != save.revision {
-                let c = save.change;
-                self.undo = if !save.undo
-                    && revision == save.revision + 1
-                    && c.cell.level(r) == c.value
-                {
-                    Some((
-                        revision,
-                        c.cell
-                            .change(r, c.previous.map(|(_, n)| n), c.previous.map(|(i, _)| i)),
-                    ))
+                self.undo = if !save.undo && revision == save.revision + 1 {
+                    save.change.inverse(r).map(|change| (revision, change))
                 } else {
                     None
                 };
@@ -307,7 +417,7 @@ impl Editor {
                 if w.binding.is_some()
                     && d.preview.as_ref().map(|v| v.1).or_else(|| d.cell.level(r)) != Some(d.value)
                 {
-                    a.action = Some(("rack-adjust", d.cell.scalar(r, d.value, held), false));
+                    a.action = Some(("rack-adjust", d.cell.scalar(r, d.value, held, None), false));
                     d.preview = Some((self.token.clone(), d.value));
                     self.flight = Some(p.sequence + 1);
                 }
@@ -340,12 +450,12 @@ impl Editor {
             }
         }
     }
-    fn submit(&mut self, c: Cell, r: &Rack, value: Option<f32>) {
+    fn submit(&mut self, c: Level, r: &Rack, value: Option<f32>) {
         if self.enabled {
             self.request = Some((c.change(r, value, None), false));
         }
     }
-    fn displayed(&self, c: Cell, r: &Rack) -> Option<f32> {
+    fn displayed(&self, c: Level, r: &Rack) -> Option<f32> {
         if let Some(d) = &self.drag
             && d.cell == c
         {
@@ -360,13 +470,19 @@ impl Editor {
     }
     pub fn tools(&mut self, ui: &mut Ui, p: &mut Patchbay) {
         let can_undo = self.enabled && self.undo.is_some();
+        let trim = self
+            .undo
+            .is_some_and(|(_, c)| matches!(c.cell, Level::Trim(..)));
         let shortcut = can_undo
             && !self.typing()
             && !ui.ctx().egui_wants_keyboard_input()
             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
         let undo = ui
-            .add_enabled(can_undo, Button::new("Undo send"))
-            .on_hover_text("Undo the last send edit · Ctrl+Z");
+            .add_enabled(
+                can_undo,
+                Button::new(if trim { "Undo trim" } else { "Undo send" }),
+            )
+            .on_hover_text("Undo the last send or trim edit · Ctrl+Z");
         if (p.clicked(undo, "undo_send") || shortcut)
             && let Some((_, change)) = self.undo
         {
@@ -376,9 +492,9 @@ impl Editor {
         let (color, text) = if let Some(error) = &self.error {
             (GOLD, error.as_str())
         } else if self.saving.is_some() {
-            (DIM, "Saving send…")
+            (DIM, "Saving…")
         } else if !p.enabled {
-            (DIM, "Enable Managed Edit to change sends")
+            (DIM, "Enable Managed Edit to change levels")
         } else {
             return;
         };
@@ -397,7 +513,7 @@ impl Editor {
                 ("Double-click", "Add a unity send"),
                 ("Drag sideways", "Hold Shift to fine-tune"),
                 ("Delete", "Remove a send"),
-                ("Ctrl+Z", "Undo the last send edit"),
+                ("Ctrl+Z", "Undo the last send or trim edit"),
                 ("Arrow keys", "Move between cells"),
                 ("Home / End", "First or last cell"),
             ],
@@ -432,7 +548,8 @@ impl Editor {
             ui.memory_mut(|m| m.request_focus(Id::unique(("level", c, true))));
         }
     }
-    fn field(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack, c: Cell, rect: Option<Rect>) {
+    fn field(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack, c: Level, rect: Option<Rect>) {
+        let trim = matches!(c, Level::Trim(..));
         let inline = rect.is_some();
         let active = self
             .entry
@@ -449,7 +566,7 @@ impl Editor {
             .id(Id::unique(("level", c, inline)))
             .char_limit(24)
             .desired_width(105.)
-            .hint_text("No send");
+            .hint_text(if trim { "dB" } else { "No send" });
         let response = if let Some(rect) = rect {
             ui.put(rect, field)
         } else {
@@ -457,14 +574,20 @@ impl Editor {
         };
         p.clicked(
             response.clone(),
-            if inline { "inline_send" } else { "send_value" },
+            if trim {
+                "value"
+            } else if inline {
+                "inline_send"
+            } else {
+                "send_value"
+            },
         );
         if active || response.gained_focus() || response.changed() {
-            let n = text
-                .trim()
-                .parse::<f32>()
-                .ok()
-                .filter(|n| (-1. ..=1.).contains(n));
+            let n = text.trim().parse::<f32>().ok().filter(|n| {
+                Metadata::new(c.address(r))
+                    .validate(Value::Number(*n))
+                    .is_ok()
+            });
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.entry = None;
                 self.error = None;
@@ -474,7 +597,14 @@ impl Editor {
                     self.submit(c, r, Some(n));
                     response.surrender_focus();
                 } else {
-                    self.error = Some("Enter a number from -1 to +1".into());
+                    self.error = Some(
+                        if trim {
+                            "Enter -90 to +24 dB"
+                        } else {
+                            "Enter a number from -1 to +1"
+                        }
+                        .into(),
+                    );
                     response.request_focus();
                     self.entry = Some(Entry {
                         cell: c,
@@ -496,7 +626,7 @@ impl Editor {
             }
         }
     }
-    fn adjust(&mut self, c: Cell, n: f32) {
+    fn adjust(&mut self, c: Level, n: f32) {
         if let Some(d) = &mut self.drag {
             if d.cell == c && !d.cancelled {
                 d.value = n
@@ -586,10 +716,10 @@ impl Editor {
         p: &mut Patchbay,
         r: &Rack,
         focus: &mut Focus,
-        cell: Cell,
+        cell: Level,
         (rect, name): (Rect, &str),
     ) {
-        let Cell(src, out) = cell;
+        let Cell(src, out) = cell else { return };
         let key = Focus::Cell(src, out);
         let selected = *focus == key;
         let level = self.displayed(cell, r);
@@ -628,7 +758,7 @@ impl Editor {
         if level.is_some() && (self.enabled || self.drag.is_some()) {
             b = b.sense(Sense::click_and_drag())
         }
-        let resp = ui.push_id((cell.0, cell.1), |ui| ui.put(rect, b)).inner;
+        let resp = ui.push_id((src, out), |ui| ui.put(rect, b)).inner;
         let resp = match level {
             None => resp.on_hover_text("No send · double-click to add unity"),
             Some(0.) => resp.on_hover_text("Connected · silent"),
@@ -656,7 +786,7 @@ impl Editor {
             }
         }
     }
-    pub fn inspector(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack, c: Cell) {
+    pub fn inspector(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack, c: Level) {
         let level = self.displayed(c, r);
         let mut n = level.unwrap_or_default();
         ui.scope(|ui| {

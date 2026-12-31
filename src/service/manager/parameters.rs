@@ -11,6 +11,9 @@ pub(super) struct Change {
     pub values: Vec<Target>,
     #[serde(default)]
     pub peer: Option<Address>,
+    // Linked trim undo can restore unequal starting levels in one publication.
+    #[serde(default)]
+    pub peer_trim_db: Option<f32>,
     // An in-flight fader may only replace its own last accepted preview.
     #[serde(default)]
     pub continuation: Option<String>,
@@ -23,6 +26,14 @@ impl Change {
     pub fn apply(&self, rack: &mut Rack, transient: bool, held: Option<&Lease>) -> Result<()> {
         if self.peer.is_some() && session::racks::stereo_peer(rack, self.address) != self.peer {
             return Err("Stereo pair changed".into());
+        }
+        if self.peer_trim_db.is_some()
+            && (transient
+                || held.is_some()
+                || self.peer.is_none()
+                || self.address.key != shoal::dsp::Key::Trim)
+        {
+            return Err("Independent peer value requires a saved stereo trim pair".into());
         }
         let previewable = if self.address.processor == rack.id {
             self.address.key == shoal::dsp::Key::Trim && rack.has_audio_outputs()
@@ -54,8 +65,14 @@ impl Change {
                 .map_err(|e| format!("Parameter · {e:?}"))?;
         }
         if let Some(peer) = self.peer {
-            rack.set_target(peer, *self.values.last().unwrap(), transient)
-                .map_err(|e| format!("Stereo parameter · {e:?}"))?;
+            rack.set_target(
+                peer,
+                self.peer_trim_db
+                    .map(Target::Number)
+                    .unwrap_or(*self.values.last().unwrap()),
+                transient,
+            )
+            .map_err(|e| format!("Stereo parameter · {e:?}"))?;
         }
         Ok(())
     }
@@ -182,6 +199,20 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
                 started: Instant::now(),
                 ticket: "previous".into(),
             };
+            let mut undo = Change::parse(&arg).unwrap();
+            undo.peer_trim_db = Some(-11.);
+            let mut pair = rack.clone();
+            assert!(undo.apply(&mut pair, true, None).is_err());
+            assert!(undo.apply(&mut pair, false, Some(&lease)).is_err());
+            undo.apply(&mut pair, false, None).unwrap();
+            assert_eq!(
+                (pair.outputs[0].trim_db, pair.outputs[1].trim_db),
+                (-11., -6.)
+            );
+            undo.peer_trim_db = Some(25.);
+            assert!(undo.apply(&mut pair, false, None).is_err());
+            undo.peer = None;
+            assert!(undo.apply(&mut pair, false, None).is_err());
             let master = Address {
                 processor: rack.id,
                 ..address
@@ -199,6 +230,7 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
                 address: master,
                 values: vec![Target::Number(-9.)],
                 peer: None,
+                peer_trim_db: None,
                 continuation: Some(held.ticket.clone()),
             };
             let mut plan = rack.clone();

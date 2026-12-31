@@ -51,14 +51,14 @@ with ExitStack() as stack:
 
     strips = plan()["outputs"]
 
-    def check(gain):
+    def check(gain, left=1):
         time.sleep(0.4)
         w = f.wait()["muted_workers"][0]
         assert w["pid"] == f.pid and w["state"] == "bound", w["fault"]
         m = w["native"]["meters"]
         signal = m["inputs"][0]["peak"]
         assert signal > 0.001, m
-        for out, strip, level in zip(m["outputs"], strips, [1, 10**-0.3, 1, 1], strict=True):
+        for out, strip, level in zip(m["outputs"], strips, [left, 10**-0.3, 1, 1], strict=True):
             if strip["mute"]:
                 level = 0
             assert abs(out["peak"] - signal * level * gain) < 1e-5, m
@@ -70,6 +70,21 @@ with ExitStack() as stack:
         f.edit("rack-commit", json.dumps(dict(address=address, values=[value])))
 
     connect()
+    check(1)
+    # Preview an output trim on a live worker without touching the saved mix.
+    address = dict(rack=f.rack, processor=strips[0]["port"]["id"], key="trim")
+    before = f.session.read_bytes()
+    ticket = f.call("rack-preview")["expect"]
+    preview = f.start(*f.base, "rack-adjust", json.dumps(dict(address=address, values=[-6])),
+                      "--edit", "--expect", ticket, "--json")
+    assert json.loads(preview.stdout.readline())["code"] == 0
+    check(1, 10**-0.3)
+    assert f.session.read_bytes() == before
+    f.edit("rack-commit", json.dumps(dict(address=address, values=[-9], continuation=ticket)))
+    strips[0]["trim_db"] = -9
+    check(1, 10**-0.45)
+    f.edit("rack-commit", json.dumps(dict(address=address, values=[0])))
+    strips[0]["trim_db"] = 0
     check(1)
     master("trim", -12)
     check(10**-0.6)

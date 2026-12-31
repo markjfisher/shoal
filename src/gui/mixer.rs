@@ -456,11 +456,12 @@ impl Navigation {
                 ui.separator();
                 if !current {
                     ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
-                } else if page.sends.routing_busy(worker) {
+                } else if page.sends.routing_busy(worker) && !page.sends.trimming() {
                     controls::routing_button(ui, patch, false);
                 } else {
                     page.controls
-                        .show(ui, patch, state, worker, focus, &sources);
+                        .show(ui, patch, state, worker, focus, &sources, &mut page.sends);
+                    page.controls.status(ui);
                 }
                 ui.separator();
                 let diagnostics = CollapsingHeader::new("Diagnostics").show_unindented(ui, |ui| {

@@ -30,3 +30,27 @@ output name remains a separate action for inspecting its mix.
 Headless GUI tests click all four rows at two widths, checking the targeted
 port, unchanged selection and disabled controls. The private audio check also
 switches the fourth output on and off with master gain at −12 dB.
+
+## Direct Mixer trim
+
+Choose an output and drag **Trim** for live preview and one save on release.
+Escape cancels a drag. Numeric entry commits on Enter. Reset and slider edits
+share the matrix’s single-step undo and revision checks. Advanced output
+routing stays in place during edits and feedback appears below the controls.
+Bypass source review remains in effect.
+
+The service accepts an optional second dB value on a committed stereo trim
+so one undo can restore unequal starting levels atomically. This requires
+a validated stereo peer, range checks and no active preview. The saved
+rack format is unchanged by this follow-up.
+
+Private graphical tests in `tests/m3/matrix.py` checked three successive
+preview updates with stable widget positions and unchanged files, a single
+release save, cancellation, direct entry and linked undo from equal to
+unequal trims. `tests/m3/d3b.py` covered invalid input, reset, stopped
+editing, previous saves and reopening in View mode.
+
+With a unit test tone on private PipeWire, the packaged engine measured
+0.501 on the selected output during a −6 dB preview while the session file
+remained byte-identical. Committing −9 dB produced 0.355. Reset restored
+1.000. The other three outputs and worker identity stayed unchanged.

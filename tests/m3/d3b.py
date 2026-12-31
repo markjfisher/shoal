@@ -66,6 +66,7 @@ def graphical(stack):
     f.audit()
     baseline = snapshot(f)
     d.shot("trim")
+    d.button("source0")
     d.text("value", "-11")
     d.send("enter")
     d.send("frame")
@@ -79,14 +80,16 @@ def graphical(stack):
     d.action("cancel_target")
     d.wait(lambda v: not transient(v))
     assert snapshot(f) == baseline
+    d.button("output0")
     d.text("value", "-10")
-    d.action("save_target")
+    d.send("enter")
+    d.wait(lambda v: not v["pending"] and disk(f)["racks"][2]["plan"]["outputs"][0]["trim_db"] == -10)
     d.shot("saved")
     assert disk(f)["racks"][2]["plan"]["outputs"][0]["trim_db"] == -10
 
-    def save():
+    def save(button="save_target"):
         previous = disk(f)
-        d.action("save_target")
+        d.action(button)
         saved = disk(f)
         assert saved["revision"] == previous["revision"] + 1
         assert (
@@ -101,11 +104,12 @@ def graphical(stack):
 
     for bad in ["25", "NaN", "-91"]:
         d.text("value", bad)
+        previous = snapshot(f)
+        d.send("enter")
         d.send("frame")
-        assert "save_target" in d.view["disabled"], d.view["disabled"]
-        d.button("cancel_target")
-    d.button("default")
-    assert save()["outputs"][0]["trim_db"] == 0
+        assert snapshot(f) == previous and not d.view["pending"]
+        d.send("escape")
+    assert save("default")["outputs"][0]["trim_db"] == 0
     d.button("parameter1")
     d.button("switch")
     d.send("frame")
@@ -171,6 +175,7 @@ def graphical(stack):
         "PASS GUI all kinds, slider, Enter, default, dry review, backups, cancel, navigation, layout"
     )
     d.button("inspect_open")
+    d.button("source0")
     d.text("value", "-7")
     before = snapshot(f)
     d.action("temporary")
@@ -311,6 +316,7 @@ def concurrent(stack):
     initial = f.settled(3)
     d.wait(lambda v: v["ports"] == 98)
     d.button("open_rack2")
+    d.button("source0")
     d.text("value", "-11")
     f.audit()
     rev = initial["revision"]
@@ -449,13 +455,14 @@ def stopped(stack):
     d.text("value", "-12")
     d.send("frame")
     assert "temporary" not in d.view["buttons"]
-    d.action("save_target")
-    assert disk(f)["racks"][2]["plan"]["outputs"][0]["trim_db"] == -12
+    d.send("enter")
+    d.wait(lambda v: not v["pending"] and disk(f)["racks"][2]["plan"]["outputs"][0]["trim_db"] == -12)
     assert not any(w["pid"] for w in f.wait()["muted_workers"])
     f.edit("activate")
     f.settled(3)
     d.wait(lambda v: v["ports"] == 98)
     before = snapshot(f)
+    d.button("source0")
     d.text("value", "-6")
     d.action("temporary")
     d.wait(lambda v: transient(v))

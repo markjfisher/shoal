@@ -264,8 +264,9 @@ mute or bypass. Changing a send leaves those switches alone.
   polarity. The **Linear / dB** switch changes how the matrix displays levels.
   Click either label or the switch. **Mixer help** stays at the bottom of the
   Inspector while you scroll. Choose **Hide** to give the controls more room.
-- **Undo send** or **Ctrl+Z** reverses the last confirmed matrix or Inspector
-  send edit while the same rack is open and the saved revision still matches.
+- **Undo send**, **Undo trim** or **Ctrl+Z** reverses the most recent
+  confirmed send or trim edit while the rack is open and the saved revision
+  still matches.
 - Use **Advanced output routing…** for source order and bypass routing.
   Review changes to the bypass source before saving. Enabling bypass sends
   that input or silence directly to the output, skipping processing and trim.
@@ -294,7 +295,9 @@ For any running rack with audio outputs, enable editing and drag the card’s dB
 
 A red **M** means the rack master is muted. Amber means the master is open but every individual output is muted. Use **Mixer** to unmute the desired outputs. Mono and stereo racks also have **Output trim** in the Inspector with optional FL/FR linking. Existing sessions keep their original output trims and mutes, so the new master can read **0 dB** even if the previous card showed a different level.
 
-For explicit audition and cancellation, open **Master → Mixer**, select **To / Out FL** and **Trim**, then check **Link FL and FR**. Choose **Set temporary** to audition, then **Cancel** to revert or **Save target** to keep both values. Return gain and output mute have their own link toggles. Mute is a saved switch. Rack percentages describe linear signal amplitude, so use dB to compare with desktop volume.
+For an individual output, open **Mixer**, choose the output name and drag **Trim**. A running rack previews the level as you drag. Release to save once or press **Escape** during the drag to cancel. For an exact value, enter dB and press **Enter**. **Reset to 0 dB** restores unity. Bypassed outputs skip trim.
+
+With **Link FL and FR** checked, a trim edit sets both channels to the same level. **Undo trim** restores both original levels, even if they differed. Return gain and output mute have their own link toggles.
 
 When simplifying a mix, pause playback and move each stereo feed off the old path before connecting it to Master. Parallel paths can double the signal. Account for gain on any bypassed buses and keep independent monitoring sends intact.
 

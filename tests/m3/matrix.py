@@ -32,6 +32,41 @@ with ExitStack() as stack:
     original = row()
     d.button("output0")
     d.shot("output-inspector")
+
+    def trim_positions():
+        return [d.view["buttons"][k] for k in ("edit_map", "parameter0", "slider")]
+
+    positions_before = trim_positions()
+    sx, sy = positions_before[-1]
+    before = snapshot(f)
+    d.pointer("move", (sx, sy))
+    d.pointer("down", (sx, sy))
+    d.wait(transient)
+    for dx in (20, 40, 60):
+        old = transient(d.view)["target"]
+        d.pointer("move", (sx + dx, sy))
+        d.wait(lambda v: transient(v) and transient(v)["target"] > old)
+        assert snapshot(f) == before and trim_positions() == positions_before
+        assert "edit_map" in d.view["disabled"]
+    target = transient(d.view)["target"]
+    saved(lambda: d.pointer("up", (sx + 60, sy)))
+    assert row()["trim_db"] == target and trim_positions() == positions_before
+    saved(lambda: d.send("undo"))
+    assert row() == original
+    before = snapshot(f)
+    d.pointer("move", (sx, sy))
+    d.pointer("down", (sx, sy))
+    d.wait(transient)
+    d.send("escape")
+    d.pointer("up", (sx, sy))
+    d.wait(lambda v: not transient(v))
+    assert snapshot(f) == before and trim_positions() == positions_before
+    d.text("value", "-12.5")
+    saved(lambda: d.send("enter"))
+    assert row()["trim_db"] == -12.5
+    saved(lambda: d.button("undo_send"))
+    assert row() == original
+    print("PASS stable Trim drag, live previews, release save, Escape, entry and undo")
     d.button("cell0_0")
     before = snapshot(f)
     d.send("text 0.5")
@@ -150,5 +185,43 @@ with ExitStack() as stack:
     assert row()["trim_db"] == -7 and row()["sends"] == original["sends"]
     print("PASS advanced mix without bypass change and stale draft rejection")
     assert identity(f.wait()) == initial
+    d.close()
+    f.stop()
+
+with ExitStack() as stack:
+    f, d, _ = setup(stack)
+    f.edit("activate")
+    initial = identity(f.settled(3))
+    d.wait(lambda v: v["ports"] == 98)
+    d.button("open_rack1")
+    d.wait(lambda v: "link_pair" in v["buttons"])
+
+    def levels():
+        return [o["trim_db"] for o in disk(f)["racks"][1]["plan"]["outputs"]]
+
+    def stereo_save(op):
+        rev = disk(f)["revision"]
+        op()
+        d.wait(lambda v: v["racks"]["revision"] == rev + 1 and not v["pending"])
+        d.send("frame")
+
+    d.text("value", "-9")
+    stereo_save(lambda: d.send("enter"))
+    assert levels() == [-9, -6]
+    d.button("link_pair")
+    d.send("frame")
+    x, y = d.view["buttons"]["slider"]
+    d.pointer("move", (x, y))
+    d.pointer("down", (x, y))
+    d.wait(lambda v: v["racks"]["workers"][1]["transient"])
+    assert d.view["racks"]["workers"][1]["transient"]["peer"]
+    assert d.view["buttons"]["slider"] == [x, y] and levels() == [-9, -6]
+    stereo_save(lambda: d.pointer("up", (x, y)))
+    left, right = levels()
+    assert left == right and left < -9
+    stereo_save(lambda: d.send("undo"))
+    assert levels() == [-9, -6]
+    assert identity(f.wait()) == initial
+    print("PASS linked preview and single-revision undo to unequal trims")
     d.close()
     f.stop()
