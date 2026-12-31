@@ -20,6 +20,16 @@ pub(super) const GOLD: Color32 = Color32::from_rgb(255, 190, 108);
 const LILAC: Color32 = Color32::from_rgb(189, 162, 255);
 const RED: Color32 = Color32::from_rgb(255, 136, 123);
 
+// Use the physical horizontal axis, including the first pixel event of a
+// Wayland gesture. Keep movement in logical screen points at every zoom.
+pub(super) fn wheel_pan(unit: MouseWheelUnit, x: f32, line: f32, width: f32) -> f32 {
+    match unit {
+        MouseWheelUnit::Point => x,
+        MouseWheelUnit::Line => x * line,
+        MouseWheelUnit::Page => x * width,
+    }
+}
+
 fn label(p: &Painter, at: Pos2, align: Align2, value: impl ToString, size: f32, color: Color32) {
     p.text(at, align, value, FontId::proportional(size), color);
 }

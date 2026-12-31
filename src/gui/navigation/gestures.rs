@@ -508,9 +508,11 @@ impl Navigation {
                         MouseWheelUnit::Line => delta.y * 0.15,
                         MouseWheelUnit::Page => delta.y,
                     };
-                    self.zoom(ui, clip, units.exp());
+                    let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
+                    let pan_x = crate::gui::canvas::wheel_pan(unit, delta.x, line, clip.width());
+                    self.scroll_camera(ui, clip, pan_x, units.exp());
                 }
-                Event::Zoom(factor) => self.zoom(ui, clip, factor),
+                Event::Zoom(factor) => self.scroll_camera(ui, clip, 0., factor),
                 _ => {}
             }
         }

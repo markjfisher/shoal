@@ -517,15 +517,18 @@ impl Navigation {
         }
     }
 
-    fn zoom(&mut self, ui: &Ui, clip: Rect, factor: f32) {
+    fn scroll_camera(&mut self, ui: &Ui, clip: Rect, pan_x: f32, factor: f32) {
         if self.press.is_none()
             && let Some(p) = ui.input(|i| i.pointer.hover_pos())
             && clip.contains(p)
         {
             self.manual_camera = true;
-            self.ws
-                .camera
-                .zoom((p - self.origin).into(), self.ws.camera.scale * factor);
+            if factor != 1. {
+                self.ws
+                    .camera
+                    .zoom((p - self.origin).into(), self.ws.camera.scale * factor);
+            }
+            self.ws.camera.offset[0] += pan_x;
         }
     }
 }

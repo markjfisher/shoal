@@ -116,11 +116,23 @@ impl Driver {
         match action {
             "pause" => std::thread::sleep(std::time::Duration::from_secs(2)),
             "frame" => {}
-            "wheel" => events.push(Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Line,
-                phase: egui::TouchPhase::Move,
+            "wheel" | "hwheel" | "hstart" => events.push(Event::MouseWheel {
+                unit: if action == "hstart" {
+                    egui::MouseWheelUnit::Point
+                } else {
+                    egui::MouseWheelUnit::Line
+                },
+                phase: if action == "hstart" {
+                    egui::TouchPhase::Start
+                } else {
+                    egui::TouchPhase::Move
+                },
                 source: egui::MouseWheelSource::Unknown,
-                delta: egui::vec2(0., number()),
+                delta: if action != "wheel" {
+                    egui::vec2(number(), 0.)
+                } else {
+                    egui::vec2(0., number())
+                },
                 modifiers,
             }),
             "move" | "down" | "up" | "add" | "unadd" | "pan" | "end" | "right" | "release"

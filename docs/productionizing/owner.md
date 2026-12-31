@@ -332,6 +332,8 @@ With the transparent recovery build, use **shoal start** as usual after verifyin
 
 ## System graph shortcuts
 
+On the System Graph and inside racks, use the horizontal wheel to pan left or right, the vertical wheel to zoom around the pointer, or middle-drag to pan in any direction.
+
 Right-click empty space for **New rack…** or **New virtual device…**, even with a selection or no existing racks. In View mode choose **Enable editing** first. The **Native racks** toolbar button also opens the rack list with **+ New rack**.
 
 New racks and virtual devices appear near the right-click, or near the centre of the visible graph when created from a panel. Shoal looks for room nearby and leaves the other cards in place. Press **Ctrl+S** to save positions.

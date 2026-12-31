@@ -335,7 +335,18 @@ impl Editor {
         if v.camera.scale == 0. || !v.manual {
             fit(v)
         }
+        let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
         let (pointer, mods, scroll, esc, del, focus) = ui.input(|i| {
+            let horizontal = i
+                .events
+                .iter()
+                .map(|event| match event {
+                    Event::MouseWheel { unit, delta, .. } => {
+                        crate::gui::canvas::wheel_pan(*unit, delta.x, line, area.width())
+                    }
+                    _ => 0.,
+                })
+                .sum();
             (
                 i.pointer.clone(),
                 i.events
@@ -348,7 +359,7 @@ impl Editor {
                         }
                     })
                     .unwrap_or(i.modifiers),
-                i.smooth_scroll_delta.y,
+                vec2(horizontal, i.smooth_scroll_delta.y),
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::Delete),
                 i.key_pressed(Key::F),
@@ -360,11 +371,14 @@ impl Editor {
             .layer_id_at(mouse)
             .is_some_and(|layer| layer != ui.layer_id());
         let over = !covered && area.contains(mouse) && ui.rect_contains_pointer(area);
-        if over && scroll != 0. {
-            v.camera.zoom(
-                (mouse - area.min).into(),
-                v.camera.scale * (scroll * 0.003).exp(),
-            );
+        if over && scroll != Vec2::ZERO {
+            if scroll.y != 0. {
+                v.camera.zoom(
+                    (mouse - area.min).into(),
+                    v.camera.scale * (scroll.y * 0.003).exp(),
+                );
+            }
+            v.camera.offset[0] += scroll.x;
             v.manual = true;
         }
         if !covered && ui.memory(|m| m.focused().is_none()) {

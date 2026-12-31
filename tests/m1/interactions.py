@@ -192,6 +192,15 @@ def functional(d, cmd, run, dump, rows):
                 d.capture("zoom")
             assert z != s
             err.append(math.hypot((x - a) * z / s + c - x, (y - b) * z / s + e - y))
+        before = d.view["positions"]
+        d.send("hstart -15")
+        assert d.view["camera"] == [z, c - 15, e]
+        d.send("hstart 15")
+        d.send("hwheel -1")
+        scale, left, top = d.view["camera"]
+        assert scale == z and left < c and top == e
+        d.send("hwheel 1")
+        assert abs(d.view["camera"][1] - c) < 0.01 and d.view["positions"] == before
         d.pointer("pan", (x, y))
         d.pointer("move", (x + 5, y + 3))
         d.pointer("end", (x + 5, y + 3))
