@@ -122,6 +122,7 @@ fn midi_settings(ui: &mut Ui, m: &mut shoal::dsp::Midi) {
 fn blank(id: Key, preset: Preset) -> Result<Rack> {
     let stereo = !matches!(preset, Preset::Mono | Preset::Custom);
     let mut r = Rack {
+        master: Default::default(),
         returns: None,
         midi: matches!(preset, Preset::Instrument | Preset::Processor)
             .then(|| midi_bus(true, preset == Preset::Processor))

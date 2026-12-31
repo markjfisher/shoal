@@ -38,6 +38,9 @@ pub extern "C" fn prepare_rack(id: u32, ni: u32, no: u32, rate: u32) -> Handles 
         channel: None,
     };
     let declaration = Rack {
+        master: Default::default(),
+        midi: None,
+        returns: None,
         id: Id(base),
         inputs: (0..ni)
             .map(|i| Inlet {

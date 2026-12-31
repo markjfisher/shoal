@@ -9,6 +9,7 @@ pub fn port(n: u128) -> Port {
 }
 pub fn rack(inputs: usize, outputs: usize) -> Rack {
     Rack {
+        master: Default::default(),
         returns: None,
         midi: None,
         id: Id(999),

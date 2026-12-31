@@ -118,7 +118,7 @@ fn max_rack() {
     }
     let whole = Region::new(GLOBAL);
     let (mut c, mut e) = prepare(&r, 96000).unwrap();
-    assert_eq!(c.metadata().len(), 1408);
+    assert_eq!(c.metadata().len(), 1410);
     let input = [1.; MAX_FRAMES];
     let ins: [Input; MAX_PORTS] = std::array::from_fn(|_| Input::Audio(&input));
     let mut out = [0.; MAX_FRAMES];
@@ -141,7 +141,7 @@ fn max_rack() {
     let s = whole.change();
     assert_eq!(s.bytes_allocated, s.bytes_deallocated);
     println!(
-        "64x64, 128 stages, 1024 sends, 1408 parameters, 2048 frames, full rings: retained {retained} bytes, inline Renderer={} Control={}",
+        "64x64, 128 stages, 1024 sends, 1410 parameters, 2048 frames, full rings: retained {retained} bytes, inline Renderer={} Control={}",
         size_of::<Renderer>(),
         size_of::<Control>()
     );

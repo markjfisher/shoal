@@ -285,7 +285,9 @@ On writable mono and linked stereo cards such as **Chrome Audio**, drag the dB v
 
 For a stereo node with matching levels, **Link FL and FR** starts on. Uncheck it for separate sliders. Linking unequal channels leaves them unchanged until the next adjustment sets them to the same value. Multichannel devices keep individual sliders.
 
-For **Master** or another running mono or linked stereo rack, enable editing and drag the dB readout horizontally on the system graph. Double-click the dB value to reset it to **0.0 dB** and save immediately. Click **M** to mute or unmute. Select the rack for **Output volume**, a **0 dB** reset and separate or linked FL and FR controls. The fader previews as you drag and saves the output trim once on release. Mute saves immediately. These controls use the existing mixer outputs. Any Gain processors in the rack still contribute their own gain.
+For any running rack with audio outputs, enable editing and drag the card’s dB value horizontally or use **Rack master** in the Inspector. The level previews while dragging and saves on release. Double-click the readout to reset the master to **0 dB**. Click **M** to mute all audio outputs, including bypassed signals. Click again to restore the previous balance. MIDI continues through either setting.
+
+A red **M** means the rack master is muted. Amber means the master is open but every individual output is muted. Use **Mixer** to unmute the desired outputs. Mono and stereo racks also have **Output trim** in the Inspector with optional FL/FR linking. Existing sessions keep their original output trims and mutes, so the new master can read **0 dB** even if the previous card showed a different level.
 
 For explicit audition and cancellation, open **Master → Mixer**, select **To / Out FL** and **Trim**, then check **Link FL and FR**. Choose **Set temporary** to audition, then **Cancel** to revert or **Save target** to keep both values. Return gain and output mute have their own link toggles. Mute is a saved switch. Rack percentages describe linear signal amplitude, so use dB to compare with desktop volume.
 

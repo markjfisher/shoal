@@ -130,9 +130,23 @@ pub struct Midi {
     pub send: u8,
     pub transpose: i8,
 }
+#[derive(Debug, Default, PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Master {
+    pub gain_db: f32,
+    pub mute: bool,
+}
+impl Master {
+    fn neutral(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Rack {
+    #[serde(default, skip_serializing_if = "Master::neutral")]
+    pub master: Master,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi: Option<Midi>,
     pub id: Id,
@@ -166,6 +180,10 @@ impl Rack {
                 .as_ref()
                 .is_none_or(|m| !m.instrument || m.audio_inputs)
     }
+    pub fn has_audio_outputs(&self) -> bool {
+        !self.outputs.is_empty()
+            && (self.returns.is_some() || self.midi.as_ref().is_none_or(|m| m.output.is_none()))
+    }
     pub fn external(&self, out: bool) -> impl Iterator<Item = &Port> {
         let event = self.midi.as_ref().and_then(|m| {
             if out {
@@ -175,7 +193,7 @@ impl Rack {
             }
         });
         let audio = if out {
-            self.returns.is_some() || self.midi.as_ref().is_none_or(|m| m.output.is_none())
+            self.has_audio_outputs()
         } else {
             self.has_audio_inputs()
         };
@@ -267,6 +285,15 @@ impl Rack {
         }
         meta.validate(value)?;
         let id = address.processor;
+        // Rack and strip IDs are disjoint. A master never has a stereo peer.
+        if id == self.id && self.has_audio_outputs() {
+            match (address.key, value) {
+                (Key::Trim, Value::Number(x)) => self.master.gain_db = x,
+                (Key::Mute, Value::Switch(x)) => self.master.mute = x,
+                _ => return Err(Error::UnknownParameter),
+            }
+            return Ok(());
+        }
         let send = |sends: &mut [Send], source: Id, x: f32| {
             sends
                 .iter_mut()
@@ -370,9 +397,11 @@ impl Metadata {
         let (unit, range, default) = match address.key {
             Key::Gain | Key::Trim => (Unit::Decibels, Some((-90., 24.)), Value::Number(0.)),
             Key::Send(_) => (Unit::Linear, Some((-1., 1.)), Value::Number(0.)),
-            Key::Mute | Key::Bypass => {
-                (Unit::Boolean, None, Value::Switch(address.key == Key::Mute))
-            }
+            Key::Mute | Key::Bypass => (
+                Unit::Boolean,
+                None,
+                Value::Switch(address.key == Key::Mute && address.processor != address.rack),
+            ),
         };
         Self {
             address,
@@ -521,6 +550,7 @@ mod mapping_tests {
             channel: (!channel.is_empty()).then(|| channel.into()),
         };
         Rack {
+            master: Default::default(),
             returns: None,
             midi: None,
             id: Id(500),

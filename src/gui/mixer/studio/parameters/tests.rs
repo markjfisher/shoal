@@ -59,6 +59,7 @@ fn fixture(plugin: Descriptor) -> (State, Rack) {
         inputs: vec![],
         stages: vec![],
         outputs: vec![],
+        master: Default::default(),
         returns: None,
         midi: None,
     };

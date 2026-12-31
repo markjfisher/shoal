@@ -24,16 +24,19 @@ impl Change {
         if self.peer.is_some() && session::racks::stereo_peer(rack, self.address) != self.peer {
             return Err("Stereo pair changed".into());
         }
+        let previewable = if self.address.processor == rack.id {
+            self.address.key == shoal::dsp::Key::Trim && rack.has_audio_outputs()
+        } else {
+            matches!(
+                self.address.key,
+                shoal::dsp::Key::Trim | shoal::dsp::Key::Send(_)
+            ) && rack
+                .outputs
+                .iter()
+                .any(|o| o.port.id == self.address.processor)
+        };
         if (self.continuation.is_some() || transient && held.is_some())
-            && (self.continuation.as_deref() != held.map(|l| l.ticket.as_str())
-                || !matches!(
-                    self.address.key,
-                    shoal::dsp::Key::Trim | shoal::dsp::Key::Send(_)
-                )
-                || !rack
-                    .outputs
-                    .iter()
-                    .any(|o| o.port.id == self.address.processor))
+            && (self.continuation.as_deref() != held.map(|l| l.ticket.as_str()) || !previewable)
         {
             return Err("Preview changed · check the current level".into());
         }
@@ -133,6 +136,7 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
         channel: Some(c.into()),
     };
     let mut rack = Rack {
+        master: Default::default(),
         returns: None,
         midi: None,
         id: Id(1),
@@ -178,6 +182,32 @@ fn stereo_edits_validate_both_addresses_and_leave_other_channels_alone() {
                 started: Instant::now(),
                 ticket: "previous".into(),
             };
+            let master = Address {
+                processor: rack.id,
+                ..address
+            };
+            let held = Lease {
+                address: master,
+                peer: None,
+                client: Default::default(),
+                _hold: std::sync::mpsc::sync_channel(1).0,
+                target: Target::Number(-6.),
+                started: Instant::now(),
+                ticket: "master".into(),
+            };
+            let mut next = Change {
+                address: master,
+                values: vec![Target::Number(-9.)],
+                peer: None,
+                continuation: Some(held.ticket.clone()),
+            };
+            let mut plan = rack.clone();
+            assert!(next.apply(&mut plan, true, Some(&lease)).is_err());
+            next.apply(&mut plan, true, Some(&held)).unwrap();
+            assert_eq!(plan.master.gain_db, -9.);
+            assert_eq!(plan.outputs, rack.outputs);
+            next.continuation = Some("stale".into());
+            assert!(next.apply(&mut plan, false, Some(&held)).is_err());
             let mut refresh = Change::parse(&arg).unwrap();
             refresh.values = vec![Target::Number(3.)];
             let mut preview = rack.clone();

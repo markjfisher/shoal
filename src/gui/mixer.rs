@@ -918,7 +918,21 @@ fn matrix(
     }
 }
 fn outputs(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut Focus) {
-    ui.colored_label(DIM, "Outputs   /   Output mix");
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(DIM, "Outputs   /   Output mix");
+        if r.has_audio_outputs() {
+            ui.separator();
+            ui.colored_label(
+                if r.master.mute { GOLD } else { DIM },
+                format!(
+                    "Rack master {:+.1} dB{}",
+                    r.master.gain_db,
+                    if r.master.mute { " · Muted" } else { "" }
+                ),
+            )
+            .on_hover_text("Adjust the rack master on the System graph");
+        }
+    });
     let scroll = ScrollArea::vertical().id_salt(("sums", r.id));
     scroll.show(ui, |ui| {
         for (i, out) in r.outputs.iter().enumerate() {

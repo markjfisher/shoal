@@ -22,5 +22,6 @@
 | [016 · Session capacity](016-session-capacity.md) | Stage 3 ready for desktop acceptance. |
 | [017 · Performance monitoring](017-performance.md) | Independent native window, rolling history, markers and CSV. Desktop review pending. |
 | [018 · Universal rack ports](018-universal-racks.md) | Independent audio inputs, returns and outputs, MIDI Thru and nested boundary editing. Desktop review pending. |
+| [019 · Rack master gain and mute](019-rack-master.md) | System graph controls for all live audio racks, preserving individual output settings. Desktop review pending. |
 
 Append one record per delivery in completion order. Use the next free number and a short name, for example `010-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

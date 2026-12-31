@@ -39,6 +39,8 @@ pub(super) struct Program {
     pub stages: Box<[Instruction]>,
     pub taps: Box<[Tap]>,
     pub outputs: Box<[Strip]>,
+    pub master_gain: usize,
+    pub master_mute: usize,
 }
 struct Compiler {
     rack: Id,
@@ -217,6 +219,9 @@ pub(super) fn compile(r: &Rack) -> Result<(Boundary, Catalog, Program), Error> {
             mute: c.parameter(id, Key::Mute, Value::Switch(o.mute))?,
         });
     }
+    // Append after the strip parameters so the return gain slots stay first.
+    let master_gain = c.parameter(r.id, Key::Trim, Value::Number(r.master.gain_db))?;
+    let master_mute = c.parameter(r.id, Key::Mute, Value::Switch(r.master.mute))?;
     let boundary = Boundary {
         returns: r.returns().iter().map(|i| i.port.id).collect(),
         rack: r.id,
@@ -237,6 +242,8 @@ pub(super) fn compile(r: &Rack) -> Result<(Boundary, Catalog, Program), Error> {
         committed: c.values,
     };
     let program = Program {
+        master_gain,
+        master_mute,
         stages: stages.into_boxed_slice(),
         taps: c.taps.into_boxed_slice(),
         outputs: outputs.into_boxed_slice(),
@@ -263,6 +270,7 @@ mod ownership {
             channel: None,
         };
         let rack = Rack {
+            master: Default::default(),
             returns: None,
             midi: None,
             id: Id(1),

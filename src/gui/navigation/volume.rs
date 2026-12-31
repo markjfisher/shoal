@@ -1,4 +1,4 @@
-//! System graph faders use rack output trim or the live desktop node volume.
+//! System graph faders use rack master gain or the live desktop node volume.
 use super::*;
 use crate::gui::{canvas::GOLD, managed::State, racks::Worker};
 use crate::{
@@ -34,7 +34,7 @@ impl Strip {
 }
 
 fn outputs(r: &Rack) -> Option<(&Outlet, Option<&Outlet>)> {
-    if r.returns.is_none() && r.midi.as_ref().is_some_and(|m| m.output.is_some()) {
+    if !r.has_audio_outputs() {
         return None;
     }
     match r.outputs.as_slice() {
@@ -97,16 +97,35 @@ impl Volume {
             d.seen = true;
         }
     }
-    fn strips(&self, state: &State, w: &Worker, r: &Rack) -> Option<(Strip, Option<Strip>)> {
+    fn master(state: &State, w: &Worker, r: &Rack) -> Option<Strip> {
         let node = w.binding.as_ref()?.node;
         if !state.data["live_studio"].is_object() || w.state != "bound" || w.restart_required {
             return None;
         }
-        let (a, b) = outputs(r)?;
-        let make = |o: &Outlet| Strip {
+        Self::master_strip(node, state.doc.revision, r)
+    }
+    fn master_strip(node: Token, revision: u64, r: &Rack) -> Option<Strip> {
+        r.has_audio_outputs().then_some(Strip {
             node,
             address: Address {
-                rack: w.id,
+                rack: r.id,
+                processor: r.id,
+                key: Parameter::Trim,
+            },
+            peer: None,
+            db: r.master.gain_db,
+            muted: r.master.mute,
+            bypass: false,
+            unequal: false,
+            revision,
+        })
+    }
+    fn trims(&self, master: Strip, r: &Rack) -> Option<(Strip, Option<Strip>)> {
+        let (a, b) = outputs(r)?;
+        let make = |o: &Outlet| Strip {
+            node: master.node,
+            address: Address {
+                rack: r.id,
                 processor: o.port.id,
                 key: Parameter::Trim,
             },
@@ -115,7 +134,7 @@ impl Volume {
             muted: o.mute,
             bypass: o.bypass,
             unequal: false,
-            revision: state.doc.revision,
+            revision: master.revision,
         };
         let mut left = make(a);
         if let Some(b) = b {
@@ -158,12 +177,32 @@ impl Navigation {
     }
 
     pub(super) fn level_inspector(&mut self, ui: &mut Ui, state: &State, w: &Worker, r: &Rack) {
-        if self.volume.strips(state, w, r).is_none() {
+        let Some(master) = Volume::master(state, w, r) else {
             return;
+        };
+        ui.separator();
+        ui.strong("Rack master");
+        self.rack_slider(ui, w, master, None);
+        if r.outputs.iter().all(|o| o.mute) {
+            ui.colored_label(
+                GOLD,
+                "All outputs muted · unmute individual outputs in Mixer.",
+            );
+        }
+        if !self.patch.enabled {
+            ui.small("Enable editing to adjust volume.");
+        } else if self.volume.drag.is_none() && w.transient.is_some() {
+            ui.small("Temporary mixer adjustment active.");
+        } else {
+            ui.small("All audio outputs · saves on release");
         }
         ui.separator();
+        if outputs(r).is_none() {
+            return;
+        }
+
         ui.horizontal(|ui| {
-            ui.strong("Output volume");
+            ui.strong("Output trim");
             if let Some((a, Some(b))) = outputs(r) {
                 let mut linked = self.volume.linked(r.id, a, b);
                 if ui
@@ -177,7 +216,7 @@ impl Navigation {
                 }
             }
         });
-        let (first, other) = self.volume.strips(state, w, r).unwrap();
+        let (first, other) = self.volume.trims(master, r).unwrap();
         if first.peer.is_some()
             && let Some((a, Some(b))) = outputs(r)
             && (a.trim_db != b.trim_db || a.mute != b.mute)
@@ -185,59 +224,56 @@ impl Navigation {
             ui.small("Different levels or mute states. The next adjustment sets both channels.");
         }
         for (i, s) in std::iter::once(first).chain(other).enumerate() {
-            let enabled = self.writable(s, w);
-            let mut db = self.volume.current(s);
-            ui.push_id(s.address, |ui| {
-                ui.horizontal(|ui| {
-                    if other.is_some() {
-                        ui.label(if i == 0 { "FL" } else { "FR" });
-                    }
-                    ui.spacing_mut().slider_width = (ui.available_width() - 178.).max(50.);
-                    let slider = ui.add_enabled(
-                        enabled && !s.bypass,
-                        Slider::new(&mut db, -90.0..=24.0)
-                            .step_by(0.1)
-                            .clamping(SliderClamping::Edits)
-                            .show_value(false),
-                    );
-                    if slider.changed() || slider.drag_stopped() {
-                        self.volume.set(s, db, !slider.dragged());
-                    } else if slider.dragged()
-                        && let Some(d) = &mut self.volume.drag
-                    {
-                        d.seen = true;
-                    }
-                    ui.colored_label(if db > 0. { GOLD } else { TEXT }, format!("{db:+.1} dB"));
-                    let idle = enabled && self.volume.drag.is_none();
-                    if ui
-                        .add_enabled(idle && !s.bypass, Button::new("0 dB"))
-                        .on_hover_text("Reset output trim to unity")
-                        .clicked()
-                    {
-                        self.volume.set(s, 0., true)
-                    }
-                    if ui
-                        .add_enabled(
-                            idle,
-                            Button::new(if s.muted { "Unmute" } else { "Mute" }).selected(s.muted),
-                        )
-                        .clicked()
-                    {
-                        self.mute(s)
-                    }
-                });
-            });
+            self.rack_slider(ui, w, s, other.map(|_| if i == 0 { "FL" } else { "FR" }));
         }
         if first.bypass || other.is_some_and(|s| s.bypass) {
             ui.small("Bypassed outputs skip trim. Check bypass in Mixer.");
-        } else if !self.patch.enabled {
-            ui.small("Enable editing to adjust volume.");
-        } else if self.volume.drag.is_none() && w.transient.is_some() {
-            ui.small("Temporary mixer adjustment active.");
-        } else {
-            ui.small("Output trim · saves on release");
         }
         ui.separator();
+    }
+    fn rack_slider(&mut self, ui: &mut Ui, w: &Worker, s: Strip, channel: Option<&str>) {
+        let enabled = self.writable(s, w);
+        let mut db = self.volume.current(s);
+        ui.push_id(s.address, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(channel) = channel {
+                    ui.label(channel);
+                }
+                ui.spacing_mut().slider_width = (ui.available_width() - 178.).max(50.);
+                let slider = ui.add_enabled(
+                    enabled && !s.bypass,
+                    Slider::new(&mut db, -90.0..=24.0)
+                        .step_by(0.1)
+                        .clamping(SliderClamping::Edits)
+                        .show_value(false),
+                );
+                if slider.changed() || slider.drag_stopped() {
+                    self.volume.set(s, db, !slider.dragged());
+                } else if slider.dragged()
+                    && let Some(d) = &mut self.volume.drag
+                {
+                    d.seen = true;
+                }
+                ui.colored_label(if db > 0. { GOLD } else { TEXT }, format!("{db:+.1} dB"));
+                let idle = enabled && self.volume.drag.is_none();
+                if ui
+                    .add_enabled(idle && !s.bypass, Button::new("0 dB"))
+                    .on_hover_text("Reset to unity")
+                    .clicked()
+                {
+                    self.volume.set(s, 0., true)
+                }
+                if ui
+                    .add_enabled(
+                        idle,
+                        Button::new(if s.muted { "Unmute" } else { "Mute" }).selected(s.muted),
+                    )
+                    .clicked()
+                {
+                    self.mute(s)
+                }
+            });
+        });
     }
 
     // An idle or cancelled gesture drops its preview socket, restoring the
@@ -464,7 +500,7 @@ impl Navigation {
                 let Some(r) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
                     continue;
                 };
-                let Some((_, None)) = self.volume.strips(state, w, &r.plan) else {
+                let Some(_) = Volume::master(state, w, &r.plan) else {
                     continue;
                 };
             } else if !state
@@ -508,18 +544,19 @@ impl Navigation {
         for i in 0..self.volume.cards.len() {
             let (node, rect) = self.volume.cards[i];
             let rack = state.racks.as_ref().and_then(|rs| rs.worker(node));
-            let (output, enabled, muted, bypass) = if let Some(w) = rack {
+            let mut strips_muted = false;
+            let (output, enabled, muted) = if let Some(w) = rack {
                 let Some(def) = state.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
                     continue;
                 };
-                let Some((s, None)) = self.volume.strips(&state, w, &def.plan) else {
+                let Some(s) = Volume::master(&state, w, &def.plan) else {
                     continue;
                 };
+                strips_muted = def.plan.outputs.iter().all(|o| o.mute);
                 (
                     CardOutput::Rack(s),
                     self.writable(s, w) && self.idle(),
                     Some(s.muted),
-                    s.bypass,
                 )
             } else {
                 let Some(l) = state.volumes.get(&node) else {
@@ -532,7 +569,6 @@ impl Navigation {
                         && state.active()
                         && self.volume.drag.is_none(),
                     l.mute,
-                    false,
                 )
             };
             let mute = rect.with_min_x(rect.right() - rect.height() * 1.3);
@@ -545,7 +581,7 @@ impl Navigation {
             let response = ui.interact(
                 level,
                 id,
-                if enabled && !bypass {
+                if enabled {
                     Sense::click_and_drag()
                 } else {
                     Sense::hover()
@@ -554,7 +590,6 @@ impl Navigation {
             let db = match output {
                 CardOutput::Rack(s) => {
                     if enabled
-                        && !bypass
                         && let Some((db, commit)) =
                             card_adjustment(&response, s.db, self.volume.current(s))
                     {
@@ -575,11 +610,11 @@ impl Navigation {
                     }
                 }
             };
-            if enabled && !bypass {
+            if enabled {
                 response.on_hover_cursor(CursorIcon::ResizeHorizontal).on_hover_text(
                     match output {
                         CardOutput::Desktop(_) => "Drag horizontally to change desktop volume on release. Double-click to reset to 100% (0.0 dB).",
-                        CardOutput::Rack(_) => "Drag horizontally to adjust output trim. Double-click to reset to 0.0 dB.",
+                        CardOutput::Rack(_) => "Drag horizontally to adjust rack master gain for all audio outputs. Double-click to reset to 0.0 dB.",
                     });
             }
             let font = FontId::proportional((rect.height() * 0.5).max(10.));
@@ -618,8 +653,26 @@ impl Navigation {
                     }),
                 }
             }
-            let ink = if muted { Color32::LIGHT_RED } else { TEXT };
-            button.on_hover_text(if muted { "Unmute" } else { "Mute" });
+            let ink = if muted {
+                Color32::LIGHT_RED
+            } else if strips_muted {
+                GOLD
+            } else {
+                TEXT
+            };
+            button.on_hover_text(if strips_muted {
+                "Rack master · all individual outputs are muted in Mixer"
+            } else if rack.is_some() {
+                if muted {
+                    "Unmute rack master · keep individual output mutes"
+                } else {
+                    "Mute rack master · all audio outputs"
+                }
+            } else if muted {
+                "Unmute"
+            } else {
+                "Mute"
+            });
             p.rect_filled(
                 mute,
                 rect.height() / 7.,
@@ -631,6 +684,42 @@ impl Navigation {
             );
             p.text(mute.center(), Align2::CENTER_CENTER, "M", font, ink);
         }
+    }
+}
+
+#[test]
+fn card_master_is_independent_of_channel_count_and_linkage() {
+    use shoal::dsp::{Id as Key, Port};
+    let node = crate::model::Inventory::new(1).announce(42);
+    let mut r = Rack {
+        id: Key(1),
+        master: Default::default(),
+        midi: None,
+        inputs: vec![],
+        returns: Some(vec![]),
+        stages: vec![],
+        outputs: vec![],
+    };
+    assert!(Volume::master_strip(node, 2, &r).is_none());
+    r.master.gain_db = -7.;
+    for (i, channel) in ["FL", "FR", "FL", "FR"].into_iter().enumerate() {
+        let mut o = Outlet::muted(Port {
+            id: Key(i as u128 + 2),
+            label: channel.into(),
+            channel: Some(channel.into()),
+        });
+        o.trim_db = i as f32;
+        o.mute = i % 2 == 0;
+        o.bypass = true;
+        r.outputs.push(o);
+        let s = Volume::master_strip(node, 2, &r).unwrap();
+        assert_eq!(s.db, -7.);
+        assert!(!s.muted && !s.bypass && s.peer.is_none());
+        assert_eq!(s.address.processor, r.id);
+        let cmd: serde_json::Value =
+            serde_json::from_str(&s.command(Value::Switch(true), None)).unwrap();
+        assert_eq!(cmd["address"]["key"], "mute");
+        assert_eq!(cmd["address"]["processor"], cmd["address"]["rack"]);
     }
 }
 

@@ -1,0 +1,21 @@
+# 019 · Rack master gain and mute
+
+31 December 2026 · R03, R04, R10 · [Operating guide](../productionizing/owner.md#live-volume-and-rack-gain) · [Roadmap](../roadmap.md)
+
+**Ready for desktop review.** The four-output Pads rack exposed a limitation in the System graph. Its meter could report peaks across all outputs, but the card controls needed a single strip or a linked FL/FR pair.
+
+## Behaviour
+
+Every bound, healthy live rack with audio outputs now has one master on its card and in the Inspector. Drag for a live preview, release to save, double-click for unity or click **M** to toggle master mute. The Mixer shows the master setting beside Output mix. Desktop nodes retain their existing controls.
+
+The master scales every audio output after strip trim, dry bypass selection and individual mute, before output metering. MIDI and raw input meters are unaffected. Turning off master mute restores the previous balance, including any channels still muted in the Mixer. Red **M** indicates master mute. Amber **M** with the master open means all strips are muted.
+
+Rack identity selects the master independently of strip order. Gain uses the existing −90 to +24 dB range, preview ownership and commit path. Both parameters use existing smoothing. The maximum plan now has 1,410 ramps. The real-time allocation and memory limits are unchanged.
+
+Older sessions start at 0 dB with master mute off. A previous card adjustment remains on the corresponding output trims. This can change the displayed card value while preserving the sound. Neutral settings omit the optional JSON field. Older builds reject plans carrying a non-neutral master.
+
+## Verification
+
+- Production tests cover master selection through four outputs, independent trims and mutes, stale previews, invalid levels, ramping, inverted polarity, dry bypass, session round trips and the real-time allocation audit.
+- The private PipeWire test in `tests/owner/rack_master.py` measured four peaks of 1.000, 0.501, 1.000 and 0.000. At −12 dB these became 0.251, 0.126, 0.251 and 0.000. Master mute silenced all four and survived service restart. Unmuting restored the reduced levels. The same worker handled each set of live adjustments and the output definitions stayed identical.
+- Desktop check remaining · on Pads, set different output trims, mute one strip, drag the card gain and toggle **M**. Confirm the Inspector and Mixer agree and the same balance returns after restart.

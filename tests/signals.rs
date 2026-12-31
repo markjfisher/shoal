@@ -429,3 +429,67 @@ fn detect_channel_swap_lost_block_and_offset() {
         );
     }
 }
+
+#[test]
+fn rack_master_preserves_output_balance_bypass_and_individual_mutes() {
+    let mut r = rack(1, 4);
+    r.outputs[1].trim_db = -6.;
+    r.outputs[1].sends[0].coefficient = -1.;
+    r.outputs[2].dry_input = Some(Id(1));
+    r.outputs[2].bypass = true;
+    r.outputs[2].trim_db = -24.;
+    r.outputs[3].mute = true;
+    let old = serde_json::to_value(&r).unwrap();
+    assert!(old.get("master").is_none());
+    let mut plan: Rack = serde_json::from_value(old).unwrap();
+    let (mut control, mut renderer) = prepare(&plan, 48000).unwrap();
+    let mut block = || {
+        let mut audio = [[0.; 1024]; 4];
+        let mut outs = audio.each_mut().map(|buf| Output::Audio(buf));
+        renderer
+            .render(48000, 1024, true, &[Input::Audio(&[1.; 1024])], &mut outs)
+            .unwrap();
+        audio
+    };
+    let check = |audio: [[f32; 1024]; 4], gain: f32| {
+        for (out, expected) in audio.iter().zip([1., -10_f32.powf(-0.3), 1., 0.]) {
+            assert!(
+                (out[1023] - expected * gain).abs() < 1e-6,
+                "actual {} expected {expected} * {gain}",
+                out[1023]
+            );
+        }
+    };
+    check(block(), 1.);
+    let target = |key| Address {
+        processor: r.id,
+        ..addr(key)
+    };
+    assert!(
+        plan.set_target(target(Key::Trim), Value::Number(25.), false)
+            .is_err()
+    );
+    assert!(
+        plan.set_target(target(Key::Mute), Value::Switch(true), true)
+            .is_err()
+    );
+    plan.set_target(target(Key::Trim), Value::Number(-12.), true)
+        .unwrap();
+    control.retarget(&plan).unwrap();
+    let audio = block();
+    assert!(audio[0][0] > 0.9 && audio[0].windows(2).all(|p| p[0] >= p[1]));
+    let gain = 10_f32.powf(-0.6);
+    check(audio, gain);
+    for muted in [true, false] {
+        control.collect();
+        plan.set_target(target(Key::Mute), Value::Switch(muted), false)
+            .unwrap();
+        control.retarget(&plan).unwrap();
+        check(block(), if muted { 0. } else { gain });
+        assert_eq!(plan.outputs, r.outputs);
+        assert_eq!(
+            serde_json::from_slice::<Rack>(&serde_json::to_vec(&plan).unwrap()).unwrap(),
+            plan
+        );
+    }
+}

@@ -126,19 +126,21 @@ impl Engine {
             dry
         };
         let wet = self.sum(&o.wet, timing) * self.params[o.trim].current;
-        if mute == 1. {
+        let master_mute = self.params[self.program.master_mute].current;
+        if mute == 1. || master_mute == 1. {
             return 0.;
         }
         let bypass = self.params[o.bypass].current;
 
+        let master = self.params[self.program.master_gain].current * (1. - master_mute);
         if bypass == 1. {
-            return dry * (1. - mute);
+            return dry * (1. - mute) * master;
         }
 
         if !wet.is_finite() || wet.abs() > f64::from(f32::MAX) {
             return f64::NAN;
         }
-        (wet * (1. - bypass) + dry * bypass) * (1. - mute)
+        (wet * (1. - bypass) + dry * bypass) * (1. - mute) * master
     }
 }
 

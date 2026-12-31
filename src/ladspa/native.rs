@@ -832,6 +832,7 @@ fn simple_request(sequence: u64) -> Request {
         channel: None,
     };
     let plan = Rack {
+        master: Default::default(),
         returns: None,
         midi: None,
         id: Id(1),

@@ -44,6 +44,7 @@ fn effect(id: u128) -> Instance {
 }
 fn studio() -> (Rack, Network, Vec<Instance>) {
     let mut r = Rack {
+        master: Default::default(),
         returns: None,
         midi: None,
         id: Id(1),

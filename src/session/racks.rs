@@ -462,6 +462,18 @@ pub(crate) fn configure(
     create: bool,
 ) -> Result<(Session, bool)> {
     if let Some(d) = &replacement
+        && d.plan.master
+            != base
+                .racks
+                .iter()
+                .flatten()
+                .find(|r| r.plan.id == id)
+                .map(|r| r.plan.master)
+                .unwrap_or_default()
+    {
+        return Err("Rack master changed · refresh before editing ports".into());
+    }
+    if let Some(d) = &replacement
         && (d.plan.returns.is_some()
             || base
                 .racks
@@ -588,6 +600,7 @@ mod tests {
         let d = Definition {
             name: "Split".into(),
             plan: Rack {
+                master: Default::default(),
                 returns: None,
                 midi: None,
                 id,
