@@ -453,31 +453,40 @@ impl Navigation {
                     ui.colored_label(GOLD, "No confirmation · reconnect and verify saved targets");
                 }
                 ui.separator();
-                ui.collapsing("Diagnostics", |ui| {
-                    ui.label(if state.diagnostic() {
+                let diagnostics = CollapsingHeader::new("Diagnostics").show_unindented(ui, |ui| {
+                    ui.spacing_mut().button_padding = vec2(5., 2.);
+                    ui.spacing_mut().item_spacing = vec2(6., 2.);
+                    let mode = if state.diagnostic() {
                         state.native_label()
                     } else {
                         "Safety mute enforced"
-                    });
-                    ui.label(if current {
-                        format!("Worker · {}", worker.state)
+                    };
+                    let status = if current {
+                        worker.state.as_str()
                     } else {
-                        "Worker status unknown".into()
-                    });
+                        "Unknown"
+                    };
+                    super::navigation::inspector_table(
+                        ui,
+                        [
+                            ("Mode".into(), mode.to_owned()),
+                            ("Worker".into(), status.to_owned()),
+                        ],
+                        false,
+                    );
                     if let Some(fault) = &worker.fault {
                         ui.colored_label(Color32::LIGHT_RED, fault);
                     }
-                    ui.label("Rack ID");
-                    super::copyable(ui, id.to_string());
+                    let mut ids = vec![("Rack ID".into(), id.to_string())];
                     if let Focus::Source(src) | Focus::Cell(src, _) = focus {
-                        ui.label("Source ID");
-                        super::copyable(ui, src.to_string());
+                        ids.push(("Source ID".into(), src.to_string()));
                     }
                     if let Focus::Output(out) | Focus::Cell(_, out) = focus {
-                        ui.label("Output ID");
-                        super::copyable(ui, out.to_string());
+                        ids.push(("Output ID".into(), out.to_string()));
                     }
+                    super::navigation::inspector_table(ui, ids, true);
                 });
+                patch.clicked(diagnostics.header_response, "mix_diagnostics");
             });
         page.sends.finish(ui.ctx(), patch, state, worker, plan);
         back &= !page.sends.busy();

@@ -87,7 +87,10 @@ with ExitStack() as stack:
     assert snapshot(f) == before
     saved(lambda: d.pointer("up", (sx - 50, sy)))
     assert row()["sends"][-1]["coefficient"] < 0
+    d.button("mix_diagnostics")
+    time.sleep(0.3)
     d.shot("matrix")
+    d.button("mix_diagnostics")
     saved(lambda: d.button("send_remove"))
     assert row() == original
     time.sleep(0.55)  # Separate the prior Remove click from the double-click.

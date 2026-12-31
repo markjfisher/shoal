@@ -18,7 +18,7 @@ fn stripe(ui: &mut Ui, index: usize, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-pub(super) fn table(
+pub(in crate::gui) fn table(
     ui: &mut Ui,
     rows: impl IntoIterator<Item = (String, String)>,
     identifiers: bool,

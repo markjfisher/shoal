@@ -569,12 +569,18 @@ impl Editor {
     pub fn inspector(&mut self, ui: &mut Ui, p: &mut Patchbay, r: &Rack, c: Cell) {
         let level = self.displayed(c, r);
         let mut n = level.unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Send level");
-            self.field(ui, p, r, c, None);
-            if let Some(n) = level {
-                ui.colored_label(if n < 0. { GOLD } else { DIM }, level_label(n, true));
-            }
+        ui.scope(|ui| {
+            // Reserve the text field's padded height before placing the first label.
+            let font = FontSelection::Default.resolve(ui.style());
+            ui.spacing_mut().interact_size.y =
+                ui.fonts_mut(|fonts| fonts.row_height(&font)) + 2. * ui.spacing().button_padding.y;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Send level");
+                self.field(ui, p, r, c, None);
+                if let Some(n) = level {
+                    ui.colored_label(if n < 0. { GOLD } else { DIM }, level_label(n, true));
+                }
+            });
         });
         ui.spacing_mut().slider_width = (ui.available_width() - 10.).max(80.);
         let slider = ui.add_enabled(

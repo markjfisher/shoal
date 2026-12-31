@@ -18,6 +18,7 @@ pub(super) use virtual_audio::device_labels;
 mod gestures;
 mod inspector;
 use inspector::details;
+pub(super) use inspector::table as inspector_table;
 mod menu;
 mod meters;
 mod performance;
