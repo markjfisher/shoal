@@ -34,7 +34,7 @@ impl Navigation {
             hit: Hit::Declaration(id),
         });
     }
-    fn creation_menu(&mut self, ui: &mut Ui) -> bool {
+    fn creation_menu(&mut self, ui: &mut Ui, at: Pos2) -> bool {
         let Some(state) = self.patch.managed.as_ref().and_then(|a| a.state.clone()) else {
             return false;
         };
@@ -51,15 +51,14 @@ impl Navigation {
                 .on_disabled_hover_text("Requires Managed Edit and no pending operation")
                 .clicked()
         {
-            self.rack_list = true;
-            self.rack_detail = None;
-            self.inspector = false;
-            self.search = false;
             self.patch
                 .open_boundary(&state, "rack-create", None, ui.ctx());
+            if let Some(dialog) = &mut self.patch.boundary {
+                dialog.anchor = Some(at);
+            }
             return true;
         }
-        if devices && self.devices.audio.new_from_menu(ui, &state, edit) {
+        if devices && self.devices.audio.new_from_menu(ui, &state, edit, at) {
             self.devices.open = true;
             return true;
         }
@@ -284,7 +283,7 @@ impl Navigation {
         if let Hit::Declaration(id) = menu.hit {
             return !self.rack_menu(ui, id, true, true);
         }
-        if menu.hit == Hit::Canvas && self.creation_menu(ui) {
+        if menu.hit == Hit::Canvas && self.creation_menu(ui, menu.at) {
             return false;
         }
         if let Hit::Card(t) = menu.hit

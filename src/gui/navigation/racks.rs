@@ -64,15 +64,6 @@ impl Navigation {
         };
         let Some(racks) = &state.racks else { return };
         let defs = state.doc.racks.as_deref().unwrap();
-        if let Some(id) = self.patch.created {
-            if defs.iter().any(|d| d.plan.id == id) {
-                self.rack_list = false;
-                self.rack_detail = Some(id);
-                self.patch.created = None;
-            } else if !self.patch.status.pending {
-                self.patch.created = None;
-            }
-        }
         let mut jump = None;
         ScrollArea::vertical()
             .id_salt(("racks", self.rack_detail))

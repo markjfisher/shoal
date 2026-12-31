@@ -92,6 +92,7 @@ impl Navigation {
         self.patch.enabled = false;
         self.patch.stereo = false;
         self.defs = Default::default();
+        self.patch.created = None;
         self.devices = Default::default();
         if restore {
             self.revision = None;

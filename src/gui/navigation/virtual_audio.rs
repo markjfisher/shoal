@@ -59,6 +59,8 @@ enum Form {
 #[derive(Default)]
 pub(super) struct Panel {
     tab: Tab,
+    anchor: Option<Pos2>,
+    created: Option<(String, Option<Pos2>, std::time::Instant)>,
     pub(super) locate: Option<Target>,
     selected: BTreeSet<String>,
     form: Form,
@@ -143,20 +145,19 @@ fn impact(ui: &mut Ui, g: &Graph, s: &State, d: &Value) {
 }
 
 impl Panel {
-    pub(super) fn show(&mut self, ui: &mut Ui, g: &Graph, patch: &Patchbay) -> bool {
-        let Some(a) = &patch.managed else {
-            return false;
-        };
-        let Some(s) = a.state.as_deref() else {
-            return false;
-        };
+    // Poll independently of the Devices window. It may already have
+    // closed when PipeWire publishes the card and its ownership proof.
+    pub(super) fn arrival(&mut self, g: &Graph, s: &State) -> Option<(Token, Option<Pos2>)> {
         let data = &s.data["virtual_devices"];
-        let Some(devices) = data["devices"].as_array() else {
-            return false;
-        };
+        let devices = data["devices"].as_array()?;
         if let Some(rx) = &self.result {
             match rx.try_recv() {
-                Ok(Ok(v)) => {
+                Ok(Ok(mut reply)) => {
+                    if let Some(id) = reply["created"].as_str() {
+                        self.created =
+                            Some((id.to_owned(), self.anchor.take(), std::time::Instant::now()));
+                    }
+                    let v = reply["value"].take();
                     self.form = if v.is_object() {
                         self.selected = available(&v, devices);
                         Form::Import(v)
@@ -182,6 +183,29 @@ impl Panel {
                 }
             }
         }
+
+        let (id, anchor, start) = self.created.as_ref()?;
+        if start.elapsed().as_secs() >= 30 {
+            self.created = None;
+            return None;
+        }
+        let d = devices.iter().find(|d| d["uuid"] == *id)?;
+        let c = g.cards.iter().find(|c| owned(&c.node.record, d, data))?;
+        let result = (c.node.key, *anchor);
+        self.created = None;
+        Some(result)
+    }
+    pub(super) fn show(&mut self, ui: &mut Ui, g: &Graph, patch: &Patchbay) -> bool {
+        let Some(a) = &patch.managed else {
+            return false;
+        };
+        let Some(s) = a.state.as_deref() else {
+            return false;
+        };
+        let data = &s.data["virtual_devices"];
+        let Some(devices) = data["devices"].as_array() else {
+            return false;
+        };
         let mut send = None;
         if let Some(mut browser) = self.browser.take() {
             match browser.poll(ui.ctx()) {
@@ -300,7 +324,7 @@ impl Panel {
             self.notice = None;
             let ctx = ui.ctx().clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Authority::call(msg).map(|mut v| v["value"].take()));
+                let _ = tx.send(Authority::call(msg));
                 ctx.request_repaint();
             });
         }
@@ -428,6 +452,7 @@ impl Panel {
         self.notice = None;
     }
     fn create(&mut self) {
+        self.anchor = None;
         self.tab = Tab::Audio;
         self.label.clear();
         self.name.clear();
@@ -442,19 +467,20 @@ impl Panel {
         self.label = label.into();
         self.form = Form::Rename(id.into());
     }
-    fn idle(&self, s: &State) -> bool {
-        matches!(self.form, Form::List)
-            && self.result.is_none()
-            && self.browser.is_none()
-            && s.data["virtual_devices"]["busy"] != true
+    pub(super) fn showing_list(&self) -> bool {
+        matches!(self.form, Form::List) && self.result.is_none() && self.browser.is_none()
     }
-    pub(super) fn new_from_menu(&mut self, ui: &mut Ui, s: &State, edit: bool) -> bool {
+    fn idle(&self, s: &State) -> bool {
+        self.showing_list() && s.data["virtual_devices"]["busy"] != true
+    }
+    pub(super) fn new_from_menu(&mut self, ui: &mut Ui, s: &State, edit: bool, at: Pos2) -> bool {
         if ui
             .add_enabled(edit && self.idle(s), Button::new("New virtual device…"))
             .on_disabled_hover_text("Requires Managed Edit and no pending device operation")
             .clicked()
         {
             self.create();
+            self.anchor = Some(at);
             return true;
         }
         false

@@ -34,7 +34,86 @@ impl Definitions {
         Ok(())
     }
 }
+// Work in graph coordinates so zoom changes the visible bounds, not the
+// clearance between cards. Keep the header accessible even on a tiny canvas.
+fn place(view: Rect, center: Pos2, size: Vec2, occupied: &[Rect]) -> Pos2 {
+    let room = (view.size() - size).max(Vec2::ZERO);
+    let bounds = Rect::from_min_size(view.min, room);
+    let preferred = bounds.clamp(center - size * 0.5);
+    let clear = |at| {
+        !occupied
+            .iter()
+            .any(|other| Rect::from_min_size(at, size).expand(16.).intersects(*other))
+    };
+    if clear(preferred) {
+        return preferred;
+    }
+    // Bounded search around the click. If the view is full, overlap here
+    // and raise the new card rather than pushing it outside the viewport.
+    let mut best = preferred;
+    let mut distance = f32::INFINITY;
+    for y in -10..=10 {
+        for x in -6..=6 {
+            let at = bounds.clamp(preferred + vec2(size.x * x as f32 / 3., size.y * y as f32 / 3.));
+            let d = at.distance_sq(preferred);
+            if d < distance && clear(at) {
+                best = at;
+                distance = d;
+            }
+        }
+    }
+    best
+}
+
 impl Navigation {
+    fn place_created(
+        &mut self,
+        g: &Graph,
+        anchor: Option<Pos2>,
+        rack: Option<Id>,
+        node: Option<Token>,
+        size: Vec2,
+    ) {
+        let camera = self.ws.camera;
+        let view = Rect::from_min_max(
+            camera.world([0., 0.]).into(),
+            camera.world(self.size).into(),
+        );
+        let center = anchor
+            .map(|p| Pos2::from(camera.world((p - self.origin).into())))
+            .unwrap_or(view.center());
+        let cards = g.cards.iter().filter_map(|c| {
+            let k = c.node.key;
+            if Some(k) == node {
+                return None;
+            }
+            Some(Rect::from_min_size(
+                (*self.ws.positions.get(&k)?).into(),
+                vec2(CARD_WIDTH, height(c)),
+            ))
+        });
+        let stopped = self
+            .defs
+            .slots
+            .iter()
+            .filter(|(id, s)| Some(**id) != rack && s.bound.is_none())
+            .map(|(_, s)| Rect::from_min_size(s.at, s.size));
+        let occupied = cards
+            .chain(stopped)
+            .filter(|r| r.expand(16.).intersects(view))
+            .collect::<Vec<_>>();
+        let at = place(view, center, size, &occupied);
+        if let Some(id) = rack {
+            self.defs.slots.get_mut(&id).unwrap().at = at;
+            self.defs.moved.set(Some(id));
+        }
+        if let Some(k) = node {
+            self.ws.positions.insert(k, at.into());
+            self.ws.raise(k);
+        }
+        self.ws.edit += 1;
+    }
+
     pub(super) fn fit_all(&mut self, g: &Graph) {
         self.ws.fit(g, self.size);
         let mut rect = Rect::NOTHING;
@@ -62,6 +141,7 @@ impl Navigation {
         let Some(state) = self.patch.rack_state() else {
             return;
         };
+        let device = self.devices.audio.arrival(g, state);
         let mut bottom = 0f32;
         for card in &g.cards {
             if let Some(&pos) = self.ws.positions.get(&card.node.key) {
@@ -126,8 +206,33 @@ impl Navigation {
         if changed {
             self.defs.drag = None
         }
-        if slots.len() != n && !self.manual_camera {
-            self.fit_all(g)
+        let refit = slots.len() != n && !self.manual_camera;
+        if let Some((id, anchor)) = self.patch.created
+            && let Some(slot) = slots.get(&id)
+        {
+            let (node, size) = (slot.bound, slot.size);
+            self.patch.created = None;
+            if anchor.is_none() {
+                self.rack_list = false;
+                self.rack_detail = Some(id);
+            }
+            self.place_created(g, anchor, Some(id), node, size);
+        } else if refit {
+            self.fit_all(g);
+        }
+        if let Some((key, anchor)) = device {
+            // Reserve space for stereo playback and monitor ports even
+            // when the node arrives one graph update ahead of its ports.
+            self.place_created(
+                g,
+                anchor,
+                None,
+                Some(key),
+                vec2(CARD_WIDTH, 60. + 2. * crate::graph::ROW_STEP),
+            );
+            if anchor.is_some() && self.devices.audio.showing_list() {
+                self.devices.close();
+            }
         }
     }
     pub(in crate::gui) fn definition_input(&mut self, ui: &Ui, clip: Rect) -> bool {
@@ -297,5 +402,52 @@ impl Navigation {
                 .insert(format!("definition{i}"), rect.center().into());
             let _ = i;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_card_tracks_pointer_or_center_across_pan_and_zoom() {
+        let mut nav = Navigation {
+            origin: pos2(34., 130.),
+            size: [1400., 800.],
+            ..Default::default()
+        };
+        let g = Graph::default();
+        let id = Id(3);
+        let size = vec2(CARD_WIDTH, 126.);
+        nav.defs.slots.insert(
+            id,
+            Slot {
+                at: Pos2::ZERO,
+                size,
+                bound: None,
+            },
+        );
+        for zoom in [0.12, 1., 2.2] {
+            nav.ws.camera.scale = zoom;
+            nav.ws.camera.offset = [-2120., 1160.];
+            for anchor in [Some(pos2(530., 400.)), None] {
+                nav.place_created(&g, anchor, Some(id), None, size);
+                let center = nav.defs.slots[&id].at + size * 0.5;
+                let screen = nav.origin + Vec2::from(nav.ws.camera.screen(center.into()));
+                assert!(screen.distance(anchor.unwrap_or(nav.origin + vec2(700., 400.))) < 0.01);
+                assert_eq!(nav.defs.moved.get(), Some(id));
+            }
+        }
+    }
+    #[test]
+    fn placement_prefers_clear_space_and_keeps_the_header_visible() {
+        let view = Rect::from_min_size(pos2(4000., -2000.), vec2(900., 620.));
+        let size = vec2(CARD_WIDTH, 108.);
+        let busy = Rect::from_center_size(view.center(), size);
+        let next = Rect::from_min_size(place(view, view.center(), size, &[busy]), size);
+        assert!(view.contains_rect(next));
+        assert!(!next.intersects(busy));
+        assert_eq!(place(view, view.max, size, &[view]), view.max - size);
+        assert_eq!(place(view, view.min, view.size() * 2., &[]), view.min);
     }
 }

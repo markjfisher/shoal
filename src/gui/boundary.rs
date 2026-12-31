@@ -271,6 +271,7 @@ fn summary(ui: &mut Ui, r: &Rack) {
 }
 
 pub struct Dialog {
+    pub(super) anchor: Option<Pos2>,
     stopping_for_removal: bool,
     form: Form,
     token: String,
@@ -291,6 +292,7 @@ impl Dialog {
             _ => None,
         };
         Ok(Self {
+            anchor: None,
             stopping_for_removal: false,
             form: Form::default(),
             token: s.token(),
@@ -749,7 +751,7 @@ impl Patchbay {
                     dialog.key.map(|k| k.to_string()).unwrap_or_default()
                 };
                 if create {
-                    self.created = dialog.key;
+                    self.created = dialog.key.map(|id| (id, dialog.anchor));
                 }
                 if stop_first {
                     self.managed.as_mut().unwrap().action = Some(("rack-stop", arg, true));

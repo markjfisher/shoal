@@ -463,6 +463,7 @@ impl Manager {
         if !msg.edit && !matches!(edit, Edit::Inspect { .. }) {
             return error(2, "Enable editing");
         }
+        let creating = matches!(&edit, Edit::Create { .. });
         match self
             .devices
             .edit(edit, self.view.graph.as_ref().unwrap(), sup, &self.remote)
@@ -472,7 +473,13 @@ impl Manager {
                 if msg.edit {
                     self.sequence += 1;
                 }
-                json!({"version":1,"code":0,"value":result})
+                let mut reply = json!({"version":1,"code":0,"value":result});
+                // A successful Create appends exactly one definition. Its
+                // PipeWire node may arrive before or after this reply.
+                if creating && let Some(device) = self.devices.library.devices.last() {
+                    reply["created"] = json!(device.uuid);
+                }
+                reply
             }
         }
     }

@@ -48,7 +48,7 @@ impl CableDrag {
 pub struct Patchbay {
     #[cfg(feature = "lv2")]
     pub(super) native: super::mixer::Windows,
-    pub created: Option<shoal::dsp::Id>,
+    pub created: Option<(shoal::dsp::Id, Option<Pos2>)>,
     pub boundary: Option<super::boundary::Dialog>,
     pub managed: Option<super::managed::Attachment>,
     pub enabled: bool,

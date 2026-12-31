@@ -281,6 +281,8 @@ With the transparent recovery build, use **shoal start** as usual after verifyin
 
 Right-click empty space for **New rack…** or **New virtual device…**, even with a selection or no existing racks. In View mode choose **Enable editing** first. The **Native racks** toolbar button also opens the rack list with **+ New rack**.
 
+New racks and virtual devices appear near the right-click, or near the centre of the visible graph when created from a panel. Shoal looks for room nearby and leaves the other cards in place. Press **Ctrl+S** to save positions.
+
 Right-click a rack for **Open rack**, **Name and ports…**, and **Duplicate rack** where supported. A duplicate starts muted. Right-click a Shoal virtual device to rename it. Hardware and external applications cannot be removed here.
 
 **Remove “name”…** only appears when you right-click that card directly. Other selected cards and wires are never deletion targets. Check the review for connections affected by removing the card. For a running rack, **Stop and review removal** stops audio and releases its live connections. Confirm **Remove rack** separately to delete the saved rack. Cancelling at this point leaves the rack stopped. Right-click the dashed card to restart it.
