@@ -59,7 +59,12 @@ fn layout(s: &Session) -> Session {
 }
 
 fn key<T: Serialize>(v: &T) -> String {
-    format!("{:x}", Sha256::digest(serde_json::to_vec(v).unwrap()))
+    fingerprint(v).0
+}
+
+fn fingerprint<T: Serialize>(v: &T) -> (String, usize) {
+    let bytes = serde_json::to_vec(v).unwrap();
+    (format!("{:x}", Sha256::digest(&bytes)), bytes.len())
 }
 
 fn project(c: &Chain) -> RackView {
@@ -118,6 +123,17 @@ enum Part<D = Box<Descriptor>, S = State, P = Controls> {
     Shared(Property),
 }
 impl Part {
+    // Charge the compact payload itself. Enum wrappers are wire metadata
+    // absent from the persisted document. Repeated uses are charged below.
+    fn fingerprint(&self) -> (String, usize) {
+        match self {
+            Self::Descriptor(v) => fingerprint(v),
+            Self::State(v) => fingerprint(v),
+            Self::Controls(v) => fingerprint(v),
+            Self::Shared(_) => unreachable!(),
+        }
+    }
+
     fn expanded(self) -> Self {
         match self {
             Self::Shared(prop) => Self::State(BTreeMap::from([
@@ -125,14 +141,6 @@ impl Part {
                 ("controller".into(), prop),
             ])),
             other => other,
-        }
-    }
-    fn digest(&self) -> String {
-        match self {
-            Self::Descriptor(v) => key(v),
-            Self::State(v) => key(v),
-            Self::Controls(v) => key(v),
-            Self::Shared(_) => unreachable!(),
         }
     }
 }
@@ -147,7 +155,12 @@ struct Query {
 
 // Read from the verified session, never the current discovery catalogue.
 // A rescan or a missing plugin cannot substitute another build.
-pub fn details(s: &Session, instance: &str, msg: &ipc::Message) -> Result<Value> {
+pub fn details(
+    s: &Session,
+    projection: &Value,
+    instance: &str,
+    msg: &ipc::Message,
+) -> Result<Value> {
     let q: Query =
         serde_json::from_str(msg.argument.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
     if msg.edit || instance != q.instance {
@@ -159,8 +172,10 @@ pub fn details(s: &Session, instance: &str, msg: &ipc::Message) -> Result<Value>
     let mut wanted = q.keys;
     let mut page = vec![];
     let mut bytes = 128;
-    let mut add = |id: String, part: Part<&Descriptor, &State, &Controls>| -> Result<bool> {
-        if wanted.remove(&id) {
+    let mut add = |id: &Value, part: Part<&Descriptor, &State, &Controls>| -> Result<bool> {
+        if let Some(id) = id.as_str()
+            && wanted.remove(id)
+        {
             let part = match part {
                 Part::State(s)
                     if s.len() == 2
@@ -184,18 +199,23 @@ pub fn details(s: &Session, instance: &str, msg: &ipc::Message) -> Result<Value>
         }
         Ok(wanted.is_empty())
     };
-    'all: for p in s.chains.iter().flatten().flat_map(|c| &c.processors) {
-        if add(key(&p.plugin), Part::Descriptor(&p.plugin))?
-            || (!p.state.is_empty() && add(key(&p.state), Part::State(&p.state))?)
-        {
-            break;
-        }
-        for preset in p.presets.values() {
-            if add(key(&preset.controls), Part::Controls(&preset.controls))?
-                || (!preset.state.is_empty()
-                    && add(key(&preset.state), Part::State(&preset.state))?)
+    // Use the manager's exact committed projection. Rehashing every
+    // preceding bank on every page would make cold attachment quadratic.
+    'all: for (i, c) in s.chains.iter().flatten().enumerate() {
+        for (j, p) in c.processors.iter().enumerate() {
+            let refs = &projection["chains"][i]["processors"][j];
+            if add(&refs["descriptor"], Part::Descriptor(&p.plugin))?
+                || add(&refs["state"], Part::State(&p.state))?
             {
                 break 'all;
+            }
+            for (name, preset) in &p.presets {
+                let r = &refs["presets"][name];
+                if add(&r["controls"], Part::Controls(&preset.controls))?
+                    || add(&r["state"], Part::State(&preset.state))?
+                {
+                    break 'all;
+                }
             }
         }
     }
@@ -215,6 +235,37 @@ fn state<'a>(
     match get(&id)? {
         Part::State(s) => Ok(s.clone()),
         _ => Err("Invalid state reference".into()),
+    }
+}
+
+// Reuse only the exact validated view within a single service connection.
+// Meter frames must not revalidate or clone tens of MiB of preset banks.
+#[cfg(feature = "gui")]
+#[derive(Default)]
+pub struct Subscription {
+    parts: Cache,
+    current: Option<(Value, Arc<Session>)>,
+}
+#[cfg(feature = "gui")]
+impl Subscription {
+    pub fn resolve(
+        &mut self,
+        view: Value,
+        instance: &str,
+        fetch: impl FnMut(String) -> Result<Value>,
+    ) -> Result<Option<Arc<Session>>> {
+        if let Some((previous, doc)) = &self.current
+            && previous == &view
+        {
+            return Ok(Some(doc.clone()));
+        }
+        let Some(doc) = self.parts.resolve(view.clone(), instance, fetch)? else {
+            return Ok(None);
+        };
+        doc.validate()?;
+        let doc = Arc::new(doc);
+        self.current = Some((view, doc.clone()));
+        Ok(Some(doc))
     }
 }
 
@@ -251,14 +302,16 @@ impl Cache {
             .flat_map(|c| &c.processors)
             .filter(|p| !p.presets.is_empty())
         {
-            let digest = key(&p.controls);
+            let (digest, len) = fingerprint(&p.controls);
             if wanted.remove(&digest) {
                 let part = Part::Controls(p.controls.clone());
-                let len = serde_json::to_vec(&part).unwrap().len();
                 self.0.insert(digest, (part, len));
             }
         }
         let mut bytes = self.0.values().map(|(_, len)| len).sum::<usize>();
+        if bytes > session::BYTES {
+            return Err("Canvas detail budget exceeded".into());
+        }
         while !wanted.is_empty() {
             let query = Query {
                 instance: instance.into(),
@@ -284,8 +337,7 @@ impl Cache {
             }
             for part in parts {
                 let part = part.expanded();
-                let digest = part.digest();
-                let len = serde_json::to_vec(&part).unwrap().len();
+                let (digest, len) = part.fingerprint();
                 bytes += len;
                 if bytes > session::BYTES || !wanted.remove(&digest) {
                     return Err("Invalid canvas detail or size".into());

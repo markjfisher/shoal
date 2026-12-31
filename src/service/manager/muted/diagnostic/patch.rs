@@ -13,7 +13,7 @@ pub(in crate::service::manager) fn enabled() -> bool {
 }
 // Encoded payload budget across owners, plus at most one in-flight
 // candidate. Recovery has a separate bounded sidecar.
-pub(in crate::service::manager::muted) const BUDGET: usize = 4 * shoal::plugins::EFFECT_BYTES;
+pub(in crate::service::manager::muted) const BUDGET: usize = 8 * 1024 * 1024;
 const QUIET: Duration = Duration::from_millis(120);
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct Revision {

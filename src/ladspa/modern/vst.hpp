@@ -572,12 +572,12 @@ struct VstHost : Host,
     Stream s, t;
     if (stateful) {
       auto result = c->getState(&s);
-      check(!s.overflow, "VST3 component state exceeds 384 KiB");
+      check(!s.overflow, "VST3 component state exceeds 512 KiB");
       check(result == kResultOk, "VST3 state failed");
       s.save(o, "component");
     }
     auto r = ctl->getState(&t);
-    check(!t.overflow, "VST3 controller state exceeds 384 KiB");
+    check(!t.overflow, "VST3 controller state exceeds 512 KiB");
     if (r == kResultOk && t.data.size())
       t.save(o, "controller");
     else if (program && midi && separate && !s.data.empty() &&

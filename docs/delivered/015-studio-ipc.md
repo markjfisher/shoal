@@ -2,7 +2,9 @@
 
 30 December 2026 · R05, R08, R12 · [Capacity design](../design/studio-capacity.md) · [Roadmap](../roadmap.md)
 
-**Stage 2 ready for desktop acceptance.** The 4 MiB IPC frame ceiling, 2 MiB aggregate modern plugin limit, session files, recovery policy and live patch capability gate are unchanged. Use matching GUI and service binaries for the new canvas protocol.
+**Stage 2 accepted on 31 December 2026.** The owner installed and tested the kit on the desktop and confirmed normal operation. [Stage 3](016-session-capacity.md) supersedes the storage and reconstruction limits below.
+
+During Stage 2 the 4 MiB IPC frame ceiling, 2 MiB aggregate modern plugin limit, session files, recovery policy and live patch capability gate stayed unchanged. Use matching GUI and service binaries for the new canvas protocol.
 
 ## What travels over IPC
 
@@ -66,7 +68,7 @@ The production library and binary suites passed 161 tests with ten ignored by de
 
 A debug GUI driver measured receive, egui work and dispatch over 1,094 frames per build with three native editors. Median / p95 went from 1.246 / 2.425 ms to 1.203 / 2.515 ms. Peak driver RSS went from 38,452 to 38,140 KiB. Frame sleep, compositing, GPU and plugin processes are excluded. GUI times were similar and varied with machine load.
 
-Repeat these isolated checks on the desktop for acceptance.
+The following workflows formed the desktop checklist.
 
 1. Open Pigments, adjust a pinned control, save and apply a preset. Reconnect and check parameter details, presets and layout.
 2. Change a Jun-6 V patch, adjust volume during verification and insert Chorus JUN-6 then Rev PLATE-140. Rewire and remove effects back to the instrument. Private checks retained the worker, sustained voice, acknowledged volume and external links. An invalid cable left the graph intact.

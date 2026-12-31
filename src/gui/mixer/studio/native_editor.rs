@@ -834,7 +834,7 @@ mod tests {
             }],
         }]);
         State {
-            doc,
+            doc: doc.into(),
             volumes: Default::default(),
             data: Value::Null,
             racks: None,
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn editors_drain_across_racks_and_only_the_submitting_editor_handles_refusal() {
         let mut s = fixture();
-        let chains = s.doc.chains.as_mut().unwrap();
+        let chains = Arc::make_mut(&mut s.doc).chains.as_mut().unwrap();
         let mut other = chains[0].clone();
         other.rack = KeyId(3);
         other.processors[0].id = KeyId(4);
@@ -916,14 +916,16 @@ mod tests {
         windows.poll(&ctx, &mut p, true, true);
         assert_eq!(take(&mut p), (KeyId(3), KeyId(4)));
         let s = Arc::get_mut(p.managed.as_mut().unwrap().state.as_mut().unwrap()).unwrap();
-        let chains = s.doc.chains.as_mut().unwrap();
+        let chains = Arc::make_mut(&mut s.doc).chains.as_mut().unwrap();
         chains.remove(0);
         chains[0].processors[0].controls.insert("gain".into(), 0.25);
         windows.poll(&ctx, &mut p, true, true);
         assert_eq!(windows.open.len(), 1);
         assert!(windows.in_rack(KeyId(3)) && !windows.pending(KeyId(4), 0));
         let s = Arc::get_mut(p.managed.as_mut().unwrap().state.as_mut().unwrap()).unwrap();
-        s.doc.chains.as_mut().unwrap()[0].processors.clear();
+        Arc::make_mut(&mut s.doc).chains.as_mut().unwrap()[0]
+            .processors
+            .clear();
         windows.poll(&ctx, &mut p, true, true);
         assert!(!windows.is_open());
     }
@@ -974,7 +976,7 @@ mod tests {
         e.saving = Some((snap, Instant::now()));
         e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();
         assert!(e.syncing());
-        s.doc.chains.as_mut().unwrap()[0].processors[0]
+        Arc::make_mut(&mut s.doc).chains.as_mut().unwrap()[0].processors[0]
             .controls
             .insert("gain".into(), 0.8);
         e.poll(&s, &mut p, rack, true, &Value::Null).unwrap();

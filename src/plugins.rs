@@ -31,10 +31,9 @@ pub fn patch_timing(stage: &'static str, start: std::time::Instant) {
     }
 }
 
-/// Allow one full session's modern plugin budget plus protocol framing.
-pub const EFFECT_BYTES: usize = 2 * 1024 * 1024;
-pub const EDITOR_BYTES: usize = EFFECT_BYTES + 4096;
-pub const STREAM_BYTES: usize = 384 * 1024;
+/// Independent transfer ceiling, including both hex streams and controls.
+pub const EDITOR_BYTES: usize = 2 * 1024 * 1024 + 4096;
+pub const STREAM_BYTES: usize = 512 * 1024;
 pub const VST3_PARAMETERS: usize = 4096;
 pub const RENDER_FEEDBACK: usize = 256 * 1024;
 pub const RATE: u32 = 48000;
@@ -265,15 +264,20 @@ impl Descriptor {
                     "VST3" => matches!(key.as_str(), "component" | "controller"),
                     _ => key == "clap",
                 };
+                if prop
+                    .value
+                    .as_str()
+                    .is_some_and(|v| v.len() > STREAM_BYTES * 2)
+                {
+                    return Err("Plugin state exceeds 512 KiB per stream".into());
+                }
                 if !ok
                     || !prop
                         .kind
                         .strip_prefix("bytes-v1:")
                         .is_some_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
                     || !prop.value.as_str().is_some_and(|v| {
-                        v.len() <= STREAM_BYTES * 2
-                            && v.len() % 2 == 0
-                            && v.bytes().all(|c| c.is_ascii_hexdigit())
+                        v.len() % 2 == 0 && v.bytes().all(|c| c.is_ascii_hexdigit())
                     })
                 {
                     return Err("Invalid plugin state stream".into());

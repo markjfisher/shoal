@@ -110,7 +110,7 @@ struct Update {
     state: Arc<State>,
 }
 pub struct State {
-    pub doc: Session,
+    pub doc: Arc<Session>,
     pub volumes: std::collections::HashMap<crate::model::Token, crate::patch::volume::Level>,
     pub data: Value,
     pub racks: Option<super::racks::Racks>,
@@ -133,7 +133,7 @@ impl State {
     fn decode(mut v: Value) -> Result<Update> {
         Self::read(&mut v, None)
     }
-    fn read(v: &mut Value, hydrated: Option<Session>) -> Result<Update> {
+    fn read(v: &mut Value, hydrated: Option<Arc<Session>>) -> Result<Update> {
         if !v["expect"].is_string() || v["code"].as_u64().unwrap_or(4) > 1 {
             return Err(v["message"]
                 .as_str()
@@ -147,10 +147,14 @@ impl State {
         }
         let doc = match hydrated {
             Some(s) => s,
-            None => serde_json::from_value(v["document"].take())
-                .map_err(|e| format!("Invalid session · check service and GUI versions · {e}"))?,
+            None => {
+                let doc: Session = serde_json::from_value(v["document"].take()).map_err(|e| {
+                    format!("Invalid session · check service and GUI versions · {e}")
+                })?;
+                doc.validate()?;
+                Arc::new(doc)
+            }
         };
-        doc.validate()?;
         let mut graph = protocol::decode(v["projection"].take())?;
         super::navigation::device_labels(&mut graph, &v["virtual_devices"]);
         let racks = super::racks::Racks::decode(v, &doc, &graph)?;
@@ -215,7 +219,7 @@ impl Attachment {
         thread::spawn(move || {
             let mut instance = None;
             #[cfg(feature = "studio")]
-            let mut cache = crate::service::transfer::Cache::default();
+            let mut cache = crate::service::transfer::Subscription::default();
             let result = ipc::exchange(msg, |v| {
                 if let Some(id) = v["instance"].as_str()
                     && instance.get_or_insert_with(|| id.to_owned()) != id

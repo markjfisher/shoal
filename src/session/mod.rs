@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub const BYTES: usize = 8 * 1024 * 1024;
+pub const BYTES: usize = 80 * 1024 * 1024;
+const MODERN_BYTES: usize = 64 * 1024 * 1024;
 const ITEMS: usize = 16384;
 pub fn text(s: &str) -> Result<()> {
     if s.trim().is_empty() || s.len() > 4096 || s.chars().any(char::is_control) {
@@ -350,8 +351,8 @@ impl Session {
             for i in &chain.processors {
                 if i.plugin.modern() {
                     effect_bytes += serde_json::to_vec(i).map_err(|e| e.to_string())?.len();
-                    if effect_bytes > shoal::plugins::EFFECT_BYTES {
-                        return Err("VST3 and CLAP session data exceeds 2 MiB".into());
+                    if effect_bytes > MODERN_BYTES {
+                        return Err("VST3 and CLAP session data exceeds 64 MiB".into());
                     }
                 }
                 if !processors.insert(i.id)
@@ -386,7 +387,7 @@ impl Session {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() > BYTES {
-            return Err("Session exceeds 8 MiB".into());
+            return Err("Session exceeds 80 MiB".into());
         }
         let s: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         s.validate()?;
@@ -394,9 +395,15 @@ impl Session {
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        // Preserve readable small saves. Avoid pretty-print expansion for large banks.
+        let compact = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let bytes = if compact.len() <= 1024 * 1024 {
+            serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?
+        } else {
+            compact
+        };
         if bytes.len() > BYTES {
-            return Err("Session exceeds 8 MiB".into());
+            return Err("Session exceeds 80 MiB".into());
         }
         Ok(bytes)
     }
@@ -509,7 +516,7 @@ fn large_vst3_bank_round_trips_with_state_and_checked_bounds() {
 }
 
 #[cfg(all(test, feature = "studio"))]
-fn effect_session() -> Session {
+pub(crate) fn effect_session() -> Session {
     use serde_json::json;
     use shoal::plugins::*;
     let mut doc = Session::decode(include_bytes!("../../tests/m3/sessions/studio.json")).unwrap();
@@ -618,4 +625,57 @@ fn portable_effect_states_and_presets_are_self_contained() {
         .unwrap()
         .value = json!("00ff");
     assert!(imported.encode().is_err());
+}
+
+#[cfg(all(test, feature = "studio"))]
+#[test]
+fn modern_budget_counts_all_presets_at_exact_limit() {
+    use shoal::plugins::*;
+    let mut s = effect_session();
+    let ps = &mut s.chains.as_mut().unwrap()[0].processors;
+    let mut p = ps.remove(0);
+    for v in p.state.values_mut() {
+        v.kind = "bytes-v1".into();
+        v.value = serde_json::json!("ab".repeat(STREAM_BYTES));
+    }
+    seal_streams(&mut p.state);
+    p.validate_controls().unwrap();
+    let mut bad = p.state.clone();
+    let prop = bad.get_mut("controller").unwrap();
+    prop.kind = "bytes-v1".into();
+    prop.value = serde_json::json!("ab".repeat(STREAM_BYTES + 1));
+    seal_streams(&mut bad);
+    assert!(
+        p.plugin
+            .check_snapshot(&p.controls, &bad)
+            .unwrap_err()
+            .contains("512 KiB")
+    );
+    let snap = Snapshot {
+        controls: p.controls.clone(),
+        state: p.state.clone(),
+    };
+    p.presets = (0..15).map(|n| (n.to_string(), snap.clone())).collect();
+    *ps = vec![p.clone(), p];
+    ps[1].id = shoal::dsp::Id(913);
+    let charge = |ps: &[Instance]| {
+        ps.iter()
+            .map(|p| serde_json::to_vec(p).unwrap().len())
+            .sum::<usize>()
+    };
+    let excess = charge(ps) - MODERN_BYTES;
+    let prop = ps[1].state.get_mut("component").unwrap();
+    prop.value = serde_json::json!("ab".repeat(STREAM_BYTES - excess.div_ceil(2)));
+    prop.kind = "bytes-v1".into();
+    seal_streams(&mut ps[1].state);
+    if excess % 2 == 1 {
+        ps[1].plugin.name.push('x');
+    }
+    assert_eq!(charge(ps), 64 * 1024 * 1024);
+    s.validate().unwrap();
+    s.chains.as_mut().unwrap()[0].processors[1]
+        .plugin
+        .name
+        .push('x');
+    assert!(s.validate().unwrap_err().contains("64 MiB"));
 }

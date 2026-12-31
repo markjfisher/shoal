@@ -153,7 +153,7 @@ impl Library {
     pub fn observe(&mut self, a: &Authority, state: &State, ws: &mut crate::workspace::Workspace) {
         self.attached = true;
         let remote = Some((a.clone(), state.token()));
-        let next = &state.doc;
+        let next = state.doc.as_ref();
         if let Some(d) = &mut self.active {
             let old = &d.editor.base;
             if old.uuid == next.uuid && old.revision > next.revision {

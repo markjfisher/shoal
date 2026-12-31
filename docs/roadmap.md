@@ -6,9 +6,9 @@
 
 [Approved sequence and measurements](design/studio-capacity.md) · [Original investigation](design/session-capacity.md) · [Surge restoration accepted](design/surge-restore.md)
 
-[Discovery, live structural edits and concurrent editors accepted](delivered/014-discovery.md) · [Stage 2 IPC awaiting desktop acceptance](delivered/015-studio-ipc.md)
+[Discovery, live structural edits and concurrent editors accepted](delivered/014-discovery.md) · [Stage 2 IPC accepted](delivered/015-studio-ipc.md) · [Stage 3 session capacity awaiting desktop acceptance](delivered/016-session-capacity.md)
 
-- Stage 3 after review. Trial storage for four Pigments, two Surge XT, ten modern effects and ten presets per instrument, including the 446,100-byte Surge component. Verify responsiveness, compatibility and recovery separately from DSP capacity.
+- Stage 4 after review. Qualify responsiveness with the six-instrument workload. Measure synchronous publication, memory including undo history, slow subscribers and unrelated mute/volume latency during browsing and recovery. Follow with the Stage 5 failure and compatibility checks.
 - Retain Zstandard-compressed JSON as a future storage option for its size savings, even without faster saves. Bound decompression and preserve recovery.
 - Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.
 

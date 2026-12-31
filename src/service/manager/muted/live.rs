@@ -30,7 +30,7 @@ impl Supervisor {
         digest: &str,
         s: &Session,
     ) -> Result<()> {
-        let data = store::read(path)?;
+        let data = store::document(path)?;
         if format!("{:x}", Sha256::digest(&data)) != digest || Session::decode(&data)? != *s {
             return Err("Review the current session digest".into());
         }

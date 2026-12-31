@@ -77,7 +77,7 @@ fn fixture(plugin: Descriptor) -> (State, Rack) {
     }]);
     (
         State {
-            doc,
+            doc: doc.into(),
             volumes: Default::default(),
             data: Value::Null,
             racks: None,
@@ -130,7 +130,7 @@ fn preferences_follow_identity_preserve_sound_and_refuse_wrong_build() {
     let tmp = Temp::new();
     let (mut s, _) = fixture(plugin(3));
     let t = first(&s);
-    let original = serde_json::to_vec(&s.doc).unwrap();
+    let original = serde_json::to_vec(s.doc.as_ref()).unwrap();
     let mut p = tmp.patch();
     let mut pins = vec![pin("p0", "Filter"), pin("p3", "Meter")];
     reorder(&mut pins, 1, 0);
@@ -142,7 +142,7 @@ fn preferences_follow_identity_preserve_sound_and_refuse_wrong_build() {
         .pins
         .set(&s.doc.uuid, t.id, &pins::signature(t), pins);
     assert!(p.managed.unwrap().action.is_none());
-    assert_eq!(serde_json::to_vec(&s.doc).unwrap(), original);
+    assert_eq!(serde_json::to_vec(s.doc.as_ref()).unwrap(), original);
     let mut p = tmp.patch();
     let mut panel = Panel::default();
     let b = panel.parameters.bank(&mut p, &s, t);
@@ -155,8 +155,8 @@ fn preferences_follow_identity_preserve_sound_and_refuse_wrong_build() {
     w.query = "METer".into();
     w.filter(&b);
     assert_eq!(w.matches, [3]);
-    s.doc.revision += 1;
-    s.doc.chains.as_mut().unwrap()[0].processors[0]
+    Arc::make_mut(&mut s.doc).revision += 1;
+    Arc::make_mut(&mut s.doc).chains.as_mut().unwrap()[0].processors[0]
         .plugin
         .sha256 = "b".repeat(64);
     let other = panel.parameters.bank(&mut p, &s, first(&s));
@@ -196,7 +196,7 @@ fn duplicate_snapshot_waits_for_success_and_is_independent() {
         queue(store, &s.doc);
         store.set(&s.doc.uuid, id, &sig, vec![]);
         store.observe(&s.doc, rack, false);
-        let chains = s.doc.chains.as_mut().unwrap();
+        let chains = Arc::make_mut(&mut s.doc).chains.as_mut().unwrap();
         if rack {
             chains.push(Chain {
                 rack: KeyId(4),
@@ -206,7 +206,7 @@ fn duplicate_snapshot_waits_for_success_and_is_independent() {
         } else {
             chains[0].processors.push(copy);
         }
-        s.doc.revision += 1;
+        Arc::make_mut(&mut s.doc).revision += 1;
         store.observe(&s.doc, !rack, false);
         assert_eq!(store.get(&s.doc.uuid, dest, &sig).0, layout);
         assert!(store.get(&s.doc.uuid, id, &sig).0.is_empty());
@@ -542,9 +542,9 @@ fn close_on_session_or_processor_loss() {
         let b = panel.parameters.bank(&mut p, &s, t);
         panel.parameters.window = Some(Browser::new(t, &b));
         if change_session {
-            s.doc.uuid = crate::session::uuid().unwrap();
+            Arc::make_mut(&mut s.doc).uuid = crate::session::uuid().unwrap();
         } else {
-            s.doc.chains = None;
+            Arc::make_mut(&mut s.doc).chains = None;
         }
         panel.parameter_window(&Context::default(), &mut p, &s, &r, "Keys", true, false);
         assert!(!panel.browsing_parameters());
@@ -684,7 +684,7 @@ fn preset_preview_aligns_columns_and_limits_long_banks() {
         d.ports[1].toggle = true;
         d.ports[1].default = 0.;
         let (mut s, r) = fixture(d);
-        let t = &mut s.doc.chains.as_mut().unwrap()[0].processors[0];
+        let t = &mut Arc::make_mut(&mut s.doc).chains.as_mut().unwrap()[0].processors[0];
         let mut controls = t.controls.clone();
         controls.insert("p0".into(), 0.125);
         controls.insert("p1".into(), 1.);

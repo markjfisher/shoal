@@ -66,7 +66,7 @@ impl Manager {
         if path.is_symlink() {
             return Err("Choose the original session".into());
         }
-        let hash = format!("{:x}", Sha256::digest(store::read(&path)?));
+        let hash = format!("{:x}", Sha256::digest(store::document(&path)?));
         let mut next = prepare(
             self.remote.clone(),
             &name,

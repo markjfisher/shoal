@@ -1526,7 +1526,14 @@ impl Manager {
             if msg.session != self.name {
                 return error(3, "Session changed");
             }
-            return transfer::details(&self.editor.base, &self.instance, &msg)
+            let cache = self.canvas_view.borrow();
+            let Some((_, view)) = cache
+                .as_ref()
+                .filter(|(revision, _)| *revision == self.editor.base.revision)
+            else {
+                return error(3, "Session changed");
+            };
+            return transfer::details(&self.editor.base, view, &self.instance, &msg)
                 .unwrap_or_else(|e| error(2, &e));
         }
         if msg.remote != self.remote || msg.session != self.name {

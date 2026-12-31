@@ -22,7 +22,7 @@ fn reply(s: &Session, q: String) -> Result<Value> {
         remote: Default::default(),
         expect: None,
     };
-    let v = details(s, "test", &m)?;
+    let v = details(s, &view(s), "test", &m)?;
     let bytes = ipc::frame(&v);
     assert!(bytes.len() <= ipc::FRAME);
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
@@ -247,4 +247,47 @@ fn exact_stream_sharing_and_paged_presets_round_trip() {
         .unwrap();
     assert_eq!(pages, 2);
     assert_eq!(got, s);
+}
+
+#[test]
+fn complete_large_bank_reconnects_and_reuses_only_validated_views() {
+    let mut s = session::effect_session();
+    let t = &mut s.chains.as_mut().unwrap()[0].processors[0];
+    for n in 0..10 {
+        let mut state = t.state.clone();
+        let prop = state.get_mut("component").unwrap();
+        prop.kind = "bytes-v1".into();
+        prop.value = json!(format!("{n:02x}{}", "ab".repeat(446099)));
+        shoal::plugins::seal_streams(&mut state);
+        t.presets.insert(
+            n.to_string(),
+            Snapshot {
+                controls: t.controls.clone(),
+                state,
+            },
+        );
+    }
+    assert!(s.encode().unwrap().len() > 8 * 1024 * 1024);
+    let projection = view(&s);
+    for _ in 0..2 {
+        let mut cache = Subscription::default();
+        let mut pages = 0;
+        let got = cache
+            .resolve(projection.clone(), "test", |q| {
+                pages += 1;
+                reply(&s, q)
+            })
+            .unwrap()
+            .unwrap();
+        assert!(pages >= 3);
+        assert_eq!(*got, s);
+        let warm = cache
+            .resolve(projection.clone(), "test", |_| panic!("unchanged snapshot"))
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&got, &warm));
+        let mut changed = projection.clone();
+        changed["layout"]["uuid"] = json!("invalid");
+        assert!(cache.resolve(changed, "test", |_| panic!()).is_err());
+    }
 }

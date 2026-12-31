@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Sidecars, preferences, checkpoints and rack templates retain their old limit.
+const AUX_BYTES: usize = 8 * 1024 * 1024;
 fn root(state: bool) -> Result<PathBuf> {
     let (key, fallback) = if state {
         ("XDG_STATE_HOME", ".local/state")
@@ -80,13 +82,19 @@ fn directory(path: &Path) -> Result<()> {
 }
 #[cfg(feature = "production")]
 pub(crate) fn checkpoint(path: &Path, bytes: &[u8]) -> Result<()> {
-    if bytes.len() > BYTES {
+    if bytes.len() > AUX_BYTES {
         return Err("Patch recovery budget full".into());
     }
     publish(path, bytes, false, false, |_| Ok(())).map_err(String::from)
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
+    read_bounded(path, AUX_BYTES)
+}
+pub(crate) fn document(path: &Path) -> Result<Vec<u8>> {
+    read_bounded(path, BYTES)
+}
+fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     if !fs::metadata(path)
         .map_err(|e| format!("{} · {e}", path.display()))?
@@ -98,16 +106,16 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Expected a regular file".into());
     }
-    f.take(BYTES as u64 + 1)
+    f.take(limit as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(|e| e.to_string())?;
-    if buf.len() > BYTES {
-        return Err("File exceeds 8 MiB".into());
+    if buf.len() > limit {
+        return Err(format!("File exceeds {} MiB", limit / (1024 * 1024)));
     }
     Ok(buf)
 }
 pub fn load(path: &Path) -> Result<Session> {
-    Session::decode(&read(path)?)
+    Session::decode(&document(path)?)
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -415,7 +423,7 @@ pub fn snapshot(
         }
     }
     let data = serde_json::to_vec_pretty(t).map_err(|e| e.to_string())?;
-    if data.len() > BYTES {
+    if data.len() > AUX_BYTES {
         return Err("Snapshot exceeds 8 MiB".into());
     }
     publish(&path, &data, previous.is_some(), previous.is_none(), |_| {
@@ -441,6 +449,51 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(self.0.parent().unwrap());
         }
+    }
+    #[cfg(feature = "studio")]
+    #[test]
+    fn large_save_failure_keeps_verified_document_and_sidecar_limit() {
+        use shoal::plugins::{Snapshot, seal_streams};
+        let tmp = Temp::path();
+        let initial = super::super::effect_session();
+        let mut editor = Editor::create(tmp.0.clone(), initial.clone()).unwrap();
+        let mut draft = initial.clone();
+        let p = &mut draft.chains.as_mut().unwrap()[0].processors[0];
+        let mut state = p.state.clone();
+        let prop = state.get_mut("component").unwrap();
+        prop.kind = "bytes-v1".into();
+        prop.value = serde_json::json!("00".repeat(446_100));
+        seal_streams(&mut state);
+        for n in 0..10 {
+            p.presets.insert(
+                n.to_string(),
+                Snapshot {
+                    controls: p.controls.clone(),
+                    state: state.clone(),
+                },
+            );
+        }
+        editor.stage(&draft).unwrap();
+        assert!(read(&tmp.0).is_err());
+        assert_eq!(load(&tmp.0).unwrap(), editor.base);
+        assert_eq!(load(&previous(&tmp.0)).unwrap(), initial);
+        let mut next = editor.base.clone();
+        next.chains.as_mut().unwrap()[0].processors[0]
+            .presets
+            .remove("0");
+        assert!(
+            editor
+                .commit(&next, true, |at| if at == Stage::Sync {
+                    Err(std::io::Error::from_raw_os_error(28))
+                } else {
+                    Ok(())
+                })
+                .is_err()
+        );
+        assert_eq!(load(&tmp.0).unwrap(), editor.base);
+        assert_eq!(load(&previous(&tmp.0)).unwrap(), initial);
+        editor.stage(&next).unwrap();
+        assert_eq!(load(&tmp.0).unwrap(), editor.base);
     }
     fn session() -> Session {
         Session::decode(include_bytes!("../../tests/m2/sessions/v1.json")).unwrap()
@@ -499,7 +552,7 @@ mod tests {
         let backup = previous(&tmp.0);
         fs::write(&backup, b"previous").unwrap();
         checkpoint(&side, b"old").unwrap();
-        assert!(checkpoint(&side, &vec![0; BYTES + 1]).is_err());
+        assert!(checkpoint(&side, &vec![0; AUX_BYTES + 1]).is_err());
         for failure in [Stage::Write, Stage::Sync, Stage::Publish, Stage::Directory] {
             let result = publish(&side, b"new", false, false, |at| {
                 if at == failure {
@@ -632,7 +685,7 @@ pub(crate) fn pins_path() -> Result<PathBuf> {
 
 #[cfg(feature = "studio")]
 pub(crate) fn save_pins(path: &Path, data: &[u8]) -> Result<()> {
-    if data.len() > BYTES {
+    if data.len() > AUX_BYTES {
         return Err("Parameter preferences are too large".into());
     }
     directory(path.parent().unwrap())?;

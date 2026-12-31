@@ -69,7 +69,7 @@ static string hex(const void *data, size_t n) {
   return s;
 }
 // Match plugins.rs. Streams are hex encoded alongside the parameter bank.
-static constexpr int limit = 384 * 1024;
+static constexpr int limit = 512 * 1024;
 static constexpr int editorBytes = 2 * 1024 * 1024 + 4096;
 static void editorBuffer(int fd) {
   int size = editorBytes + 4096;
@@ -111,7 +111,7 @@ struct Blob {
     return true;
   }
   void save(Json o, const char *key) {
-    check(!overflow, "Plugin state exceeds 384 KiB per stream");
+    check(!overflow, "Plugin state exceeds 512 KiB per stream");
     auto v = json_object_new_object();
     str(v, "kind", "bytes-v1");
     str(v, "value", hex(data.data(), data.size()));

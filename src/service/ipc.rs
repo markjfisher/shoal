@@ -90,6 +90,73 @@ pub fn frame(value: &Value) -> Arc<Vec<u8>> {
     bytes.push(b'\n');
     Arc::new(bytes)
 }
+// A removed processor can return via undo with its entire preset bank.
+// One bounded graph upload at a time, on one socket, with one queue entry.
+// Keep normal requests single-frame and reuse the ordinary ticket checks.
+const GRAPH_CHUNK: usize = FRAME / 3;
+const GRAPH_UPLOAD: &str = "rack-plugin-parts";
+static UPLOAD: Mutex<()> = Mutex::new(());
+
+fn receive_graph(reader: &mut impl BufRead, msg: &mut Message) -> Result<()> {
+    let n = msg
+        .argument
+        .as_deref()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| (GRAPH_CHUNK..=session::BYTES).contains(n))
+        .ok_or("Invalid graph upload size")?;
+    if !msg.edit || msg.expect.is_none() || msg.release {
+        return Err("Missing graph edit authority".into());
+    }
+    let mut data = String::with_capacity(n);
+    while data.len() < n {
+        let chunk: String = serde_json::from_slice(&read(reader)?).map_err(|e| e.to_string())?;
+        let expected = (n - data.len()).min(GRAPH_CHUNK);
+        if chunk.len() > expected
+            || (chunk.len() != expected && (expected != GRAPH_CHUNK || chunk.len() + 3 < expected))
+        {
+            return Err("Invalid graph upload chunk".into());
+        }
+        data.push_str(&chunk);
+    }
+    if !data.starts_with(r#"{"modular_refs":"#) {
+        return Err("Expected modular graph edit".into());
+    }
+    msg.argument = Some(data);
+    msg.op = "rack-plugin".into();
+    Ok(())
+}
+
+fn send_graph(writer: &mut impl Write, msg: &Message, arg: &str) -> Result<()> {
+    if arg.len() > session::BYTES {
+        return Err("Graph edit exceeds document budget".into());
+    }
+    let header = Message {
+        op: GRAPH_UPLOAD.into(),
+        argument: Some(arg.len().to_string()),
+        version: msg.version,
+        remote: msg.remote.clone(),
+        session: msg.session.clone(),
+        expect: msg.expect.clone(),
+        edit: msg.edit,
+        release: msg.release,
+    };
+    let mut line = |mut bytes: Vec<u8>| {
+        if bytes.len() >= FRAME {
+            return Err("Graph upload frame too large".to_string());
+        }
+        bytes.push(b'\n');
+        writer.write_all(&bytes).map_err(|e| e.to_string())
+    };
+    line(serde_json::to_vec(&header).map_err(|e| e.to_string())?)?;
+    let mut rest = arg;
+    while !rest.is_empty() {
+        let (chunk, next) = rest.split_at(rest.floor_char_boundary(GRAPH_CHUNK));
+        line(serde_json::to_vec(chunk).unwrap())?;
+        rest = next;
+    }
+    Ok(())
+}
+
 fn connection(
     mut stream: UnixStream,
     tx: SyncSender<(Message, Reply)>,
@@ -99,9 +166,21 @@ fn connection(
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
         return;
     }
-    let request = peer(&stream)
-        .and_then(|_| read(&mut BufReader::new(&stream)))
-        .and_then(|bytes| serde_json::from_slice::<Message>(&bytes).map_err(|e| e.to_string()));
+    let mut upload = None;
+    let request = peer(&stream).and_then(|_| {
+        let mut reader = BufReader::new(&stream);
+        let mut msg: Message =
+            serde_json::from_slice(&read(&mut reader)?).map_err(|e| e.to_string())?;
+        if msg.version == 1 && msg.op == GRAPH_UPLOAD {
+            upload = Some(
+                UPLOAD
+                    .try_lock()
+                    .map_err(|_| "Another large graph edit is pending")?,
+            );
+            receive_graph(&mut reader, &mut msg)?;
+        }
+        Ok(msg)
+    });
     let msg = match request {
         Ok(m) if m.version == 1 => m,
         other => {
@@ -273,13 +352,21 @@ fn connect(msg: &Message) -> Result<BufReader<UnixStream>> {
             })))
             .map_err(|e| e.to_string())?;
     }
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| e.to_string())?;
+    if msg.op == "rack-plugin"
+        && let Some(arg) = &msg.argument
+        && arg.len() >= GRAPH_CHUNK
+        && arg.starts_with(r#"{"modular_refs":"#)
+    {
+        send_graph(&mut stream, msg, arg)?;
+        return Ok(BufReader::new(stream));
+    }
     let data = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
     if data.len() >= FRAME {
         return Err("Request exceeds IPC frame limit".into());
     }
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|e| e.to_string())?;
     stream
         .write_all(&data)
         .and_then(|_| stream.write_all(b"\n"))
@@ -411,4 +498,35 @@ mod tests {
         assert!(super::verify_uid(101, 100).is_err());
         assert!(super::verify_uid(100, 100).is_ok());
     }
+}
+
+#[test]
+fn large_graph_is_one_bounded_request_or_nothing() {
+    let arg = format!(r#"{{"modular_refs":"{}"}}"#, "🎹".repeat(FRAME / 4 + 1));
+    let msg = Message {
+        version: 1,
+        session: "test".into(),
+        remote: "test".into(),
+        op: "rack-plugin".into(),
+        argument: None,
+        edit: true,
+        expect: Some("ticket".into()),
+        release: false,
+    };
+    let mut data = vec![];
+    send_graph(&mut data, &msg, &arg).unwrap();
+    let mut reader = &data[..];
+    let header: Message = serde_json::from_slice(&read(&mut reader).unwrap()).unwrap();
+    assert_eq!(header.op, GRAPH_UPLOAD);
+    let mut partial = &reader[..reader.len() - 1];
+    assert!(receive_graph(&mut partial, &mut header.clone()).is_err());
+    let mut oversized = header.clone();
+    oversized.argument = Some((session::BYTES + 1).to_string());
+    assert!(receive_graph(&mut reader, &mut oversized).is_err());
+    let mut restored = header;
+    receive_graph(&mut reader, &mut restored).unwrap();
+    assert_eq!(restored.op, msg.op);
+    assert_eq!(restored.expect, msg.expect);
+    assert_eq!(restored.argument.unwrap(), arg);
+    assert!(reader.is_empty());
 }

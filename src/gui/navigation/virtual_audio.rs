@@ -768,7 +768,7 @@ mod tests {
     fn device_tables_align_and_share_resized_width() {
         let row = json!({"uuid":"a","name":"test_bus","class":"Audio/Sink","label":"Test Bus","enabled":false,"imported":true});
         let state = State {
-            doc: crate::session::Session::new().unwrap(),
+            doc: crate::session::Session::new().unwrap().into(),
             volumes: Default::default(),
             racks: None,
             data: json!({"virtual_devices":{"devices":[row]}}),
