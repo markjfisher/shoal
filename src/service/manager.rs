@@ -1877,7 +1877,14 @@ impl Manager {
             } else if parameter {
                 self.muted_parameter(&msg, reply)
             } else {
-                self.muted_edit(&msg)
+                #[cfg(feature = "production")]
+                {
+                    self.port_edit(&msg, reply)
+                }
+                #[cfg(not(feature = "production"))]
+                {
+                    self.muted_edit(&msg)
+                }
             }
         } else if rack {
             self.model_edit(&msg, reply, &ticket)
@@ -1885,7 +1892,10 @@ impl Manager {
             self.edit(&msg, &ticket)
         };
         #[cfg(feature = "production")]
-        if plugin && result.is_ok() && self.studio.as_ref().is_some_and(|s| s.waiting(&msg)) {
+        if (plugin || definition)
+            && result.is_ok()
+            && self.studio.as_ref().is_some_and(|s| s.waiting(&msg))
+        {
             self.refresh();
             return Value::Null;
         }

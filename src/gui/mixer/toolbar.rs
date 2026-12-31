@@ -112,7 +112,7 @@ pub(super) fn midi(
             vec2(arrow.width(), 0.),
             Stroke::new(1.5, VIOLET),
         );
-        let destination = if thru { "MIDI Out" } else { "plugins" };
+        let destination = if thru { "plugins + Thru" } else { "plugins" };
         ui.add(Label::new(RichText::new(destination).color(VIOLET)).extend());
         divider(ui);
         ui.add(Label::new(listen).extend());
@@ -120,14 +120,7 @@ pub(super) fn midi(
         ui.add(Label::new(format!("·  {transpose:+} st")).extend());
         ui.add_space(4.);
         clicked = ui
-            .add_enabled(
-                enabled,
-                Button::new(if thru {
-                    "MIDI settings…"
-                } else {
-                    "MIDI & audio ports…"
-                }),
-            )
+            .add_enabled(enabled, Button::new("Manage ports…"))
             .clicked();
     });
     clicked
@@ -164,7 +157,7 @@ mod tests {
                     assert_eq!(labels[0].0, "MIDI In");
                     assert_eq!(
                         labels[1],
-                        (if thru { "MIDI Out" } else { "plugins" }, labels[0].1)
+                        (if thru { "plugins + Thru" } else { "plugins" }, labels[0].1)
                     );
                     if width > 900. {
                         assert!(

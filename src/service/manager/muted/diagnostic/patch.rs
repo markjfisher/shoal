@@ -98,14 +98,7 @@ impl Patch {
         };
         if r.program == 0
             || v["identity"] != format!("{}:{}", p.id, p.plugin.sha256)
-            || p.plugin.format != "VST3"
-            || !p
-                .plugin
-                .metadata
-                .as_ref()
-                .is_some_and(|m| m.editor == Some(true) && m.midi)
-            || !job.plan.midi.as_ref().is_some_and(|m| m.instrument)
-            || job.network.is_none()
+            || !shoal::plugins::live_instrument(job.plan.midi.is_some(), job.network.is_some(), p)
         {
             return Err("Unconfirmed live program owner".into());
         }

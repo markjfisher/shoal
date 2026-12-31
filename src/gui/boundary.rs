@@ -14,6 +14,9 @@ use crate::{
 use eframe::egui::*;
 use shoal::dsp::{Id as Key, Inlet, MAX_PORTS, Outlet, Port, Rack};
 
+mod universal;
+#[cfg(feature = "studio")]
+pub(in crate::gui) use universal::rows;
 fn fresh() -> Result<Key> {
     serde_json::from_value(serde_json::Value::String(session::uuid()?)).map_err(|e| e.to_string())
 }
@@ -37,6 +40,11 @@ fn port(output: bool, n: usize, stereo: bool) -> Result<Port> {
 
 #[derive(Default)]
 struct Form {
+    original: std::collections::HashSet<Key>,
+    wiring: universal::Wiring,
+    orphans: std::collections::HashSet<Key>,
+    midi: Option<shoal::dsp::Midi>,
+    thru: Option<Port>,
     preset: Preset,
     advanced: bool,
     focused: bool,
@@ -64,7 +72,7 @@ fn midi_bus(instrument: bool, through: bool) -> Result<shoal::dsp::Midi> {
     };
     Ok(shoal::dsp::Midi {
         input: event("MIDI In")?,
-        output: through.then(|| event("MIDI Out")).transpose()?,
+        output: through.then(|| event("MIDI Thru")).transpose()?,
         instrument,
         audio_inputs: false,
         listen: 0,
@@ -102,7 +110,7 @@ fn midi_settings(ui: &mut Ui, m: &mut shoal::dsp::Midi) {
     ui.colored_label(
         DIM,
         if m.output.is_some() {
-            "Routes notes and channel messages to MIDI Out. Connect it to an instrument rack."
+            "MIDI In feeds MIDI-capable plugins and the filtered MIDI Thru output."
         } else {
             "MIDI In feeds every MIDI-capable plugin in this rack."
         },
@@ -112,6 +120,7 @@ fn midi_settings(ui: &mut Ui, m: &mut shoal::dsp::Midi) {
 fn blank(id: Key, preset: Preset) -> Result<Rack> {
     let stereo = !matches!(preset, Preset::Mono | Preset::Custom);
     let mut r = Rack {
+        returns: None,
         midi: matches!(preset, Preset::Instrument | Preset::Processor)
             .then(|| midi_bus(true, preset == Preset::Processor))
             .transpose()?,
@@ -158,6 +167,7 @@ impl Form {
                 {
                     let next = match self.drafts[preset as usize].take() {
                         Some(d) => d,
+                        None if r.returns.is_some() => universal::template(r.id, preset)?,
                         None => blank(r.id, preset)?,
                     };
                     self.drafts[self.preset as usize] = Some(std::mem::replace(r, next));
@@ -168,7 +178,7 @@ impl Form {
             Ok(())
         })
         .inner?;
-        if self.preset == Preset::Custom {
+        if self.preset == Preset::Custom && r.returns.is_none() {
             ui.horizontal_wrapped(|ui| -> Result<()> {
                 for out in [false, true] {
                     let len = if out { r.outputs.len() } else { r.inputs.len() };
@@ -273,6 +283,8 @@ fn summary(ui: &mut Ui, r: &Rack) {
 
 pub struct Dialog {
     pub(super) anchor: Option<Pos2>,
+    undo: bool,
+    validated: Option<(Definition, Option<String>)>,
     stopping_for_removal: bool,
     form: Form,
     token: String,
@@ -284,18 +296,37 @@ pub struct Dialog {
 }
 impl Dialog {
     pub fn new(s: &State, op: &'static str, d: Option<&Definition>) -> Result<Self> {
+        let universal = s.data["live_studio"].is_object();
         let draft = match op {
             "rack-create" => Some(Definition {
                 name: String::new(),
-                plan: blank(fresh()?, Preset::Stereo)?,
+                plan: if universal {
+                    universal::template(fresh()?, Preset::Stereo)?
+                } else {
+                    blank(fresh()?, Preset::Stereo)?
+                },
             }),
+            "rack-edit" if universal => d.map(racks::ports::expanded),
             "rack-edit" => d.cloned(),
             _ => None,
         };
         Ok(Self {
             anchor: None,
+            undo: false,
+            validated: None,
             stopping_for_removal: false,
-            form: Form::default(),
+            form: Form {
+                wiring: d
+                    .filter(|_| universal)
+                    .map(|old| universal::Wiring::new(&s.doc, old))
+                    .unwrap_or_default(),
+                original: d
+                    .into_iter()
+                    .flat_map(|d| d.plan.outputs.iter().map(|o| o.port.id))
+                    .collect(),
+                advanced: universal,
+                ..Default::default()
+            },
             token: s.token(),
             op,
             key: d.or(draft.as_ref()).map(|d| d.plan.id),
@@ -428,6 +459,9 @@ fn fields(
         form.presets(ui, p, r)?;
     }
     ui.separator();
+    if r.returns.is_some() {
+        return universal::fields(ui, r, form);
+    }
     summary(ui, r);
     if r.midi.as_ref().is_none_or(|m| !m.instrument) {
         let mut enabled = r.midi.is_some();
@@ -595,7 +629,7 @@ impl Patchbay {
         let Some(s) = self.managed.as_ref().and_then(|a| a.state.clone()) else {
             return;
         };
-        if !self.enabled || s.racks.is_none() {
+        if (!self.enabled && dialog.op != "rack-edit") || s.racks.is_none() {
             return;
         }
         // Stop and remove use distinct service tickets. Never queue deletion
@@ -669,7 +703,15 @@ impl Patchbay {
                 .iter()
                 .any(|w| Some(w.id) == dialog.key && w.binding.is_some());
         let stale = s.token() != dialog.token;
-        let mut ready = !stale && !self.status.pending;
+        let mut ready = self.enabled && !stale && !self.status.pending;
+        if dialog.op == "rack-edit" {
+            dialog.error = None;
+        }
+        #[cfg(feature = "lv2")]
+        if dialog.op == "rack-edit" && dialog.key.is_some_and(|k| self.native.graph_busy(k)) {
+            ui.label("Waiting for native editor changes…");
+            ready = false;
+        }
         let title = match dialog.op {
             "activate" => "Activate session",
             "rack-create" => "Create rack",
@@ -683,7 +725,7 @@ impl Patchbay {
             ui.heading(if dialog.op == "rack-create" {
                 "New rack"
             } else if dialog.draft.is_some() {
-                "External ports"
+                "Manage ports"
             } else {
                 title
             });
@@ -719,7 +761,17 @@ impl Patchbay {
         let create = dialog.op == "rack-create";
         let remove = dialog.op == "rack-remove";
         scroll.show(ui, |ui| {
-            proposed = self.review_boundary(ui, g, s, dialog);
+            if !self.enabled{ui.colored_label(Color32::LIGHT_YELLOW,"Enable Managed Edit to change ports.");}
+            if dialog.op=="rack-edit" && self.enabled && dialog.key.is_some_and(|id|s.data["undo_ports"]==id.to_string()){
+                ui.checkbox(&mut dialog.undo,"Undo last port edit instead");
+            }
+            if dialog.undo{
+                ui.label("Restore the preceding port list, graph wiring and mixer settings. This can restart the rack, end held notes and disconnect external links.");
+                dependencies(ui,s,dialog.key,false);
+                if let Some(b)=s.racks.as_ref().unwrap().workers.iter().find(|w|Some(w.id)==dialog.key).and_then(|w|w.binding.as_ref()){self.incident(ui,g,b.node)}
+            }else{
+            proposed=ui.add_enabled_ui(self.enabled,|ui|self.review_boundary(ui,g,s,dialog)).inner;
+            }
         });
         ready &= dialog.form.shrink.is_none();
         if dialog.op == "rack-edit"
@@ -733,7 +785,21 @@ impl Patchbay {
             && (remove || proposed.is_some())
             && let Some(key) = dialog.key
         {
-            racks::configure(&s.doc, key, proposed.clone(), create).err()
+            if let Some(d) = proposed.as_ref() {
+                if dialog.validated.as_ref().is_none_or(|(old, _)| old != d) {
+                    dialog.validated = Some((
+                        d.clone(),
+                        if d.name.trim().is_empty() {
+                            Some("Enter a rack name".into())
+                        } else {
+                            racks::configure(&s.doc, key, proposed.clone(), create).err()
+                        },
+                    ));
+                }
+                dialog.validated.as_ref().unwrap().1.clone()
+            } else {
+                racks::configure(&s.doc, key, None, false).err()
+            }
         } else {
             None
         };
@@ -760,7 +826,9 @@ impl Patchbay {
                 close = true;
             }
             if action(ui, self, "apply_boundary", title, ready) && !close {
-                let arg = if let Some(d) = &proposed {
+                let arg = if dialog.undo {
+                    format!("undo:{}", dialog.key.unwrap())
+                } else if let Some(d) = &proposed {
                     serde_json::to_string(d).expect("validated definition")
                 } else {
                     dialog.key.map(|k| k.to_string()).unwrap_or_default()
@@ -811,9 +879,25 @@ impl Patchbay {
                 if let Err(e) = renew_channels(old, &mut next, &mut dialog.replacements) {
                     dialog.error = Some(e);
                 }
+                if next.plan.returns.is_some() {
+                    dialog.form.wiring.review(ui, &next.plan);
+                    if old.plan.returns.is_none() && next.plan == racks::ports::expanded(old).plan {
+                        next.plan.clone_from(&old.plan);
+                    }
+                    if next
+                        .plan
+                        .outputs
+                        .iter()
+                        .any(|o| dialog.replacements.values().any(|k| *k == o.port.id))
+                    {
+                        ui.label("Changing a channel replaces the port. Replacement outputs start muted.");
+                    }
+                }
                 changes(ui, old, &next);
             } else {
-                if next.plan.midi.as_ref().is_some_and(|m| m.output.is_some()) {
+                if next.plan.returns.is_some() {
+                    ui.label("New strips start muted. Review the mappings above.");
+                } else if next.plan.midi.as_ref().is_some_and(|m| m.output.is_some()) {
                     ui.label("MIDI processing starts when connected.");
                 } else if let Some(sources) = next.plan.default_returns() {
                     ui.label(if sources.len() == 2 && next.plan.inputs.len() == 1 {
@@ -824,6 +908,9 @@ impl Patchbay {
                 } else {
                     ui.colored_label(Color32::LIGHT_YELLOW, "Outputs start muted and unmapped. Choose sends in Mixer → Edit output map.");
                 }
+            }
+            if next.plan.returns.is_some() && s.doc.schema < 8 {
+                ui.colored_label(Color32::LIGHT_YELLOW,"Saving upgrades this session to schema 8. Export a copy first for older versions. The previous save is retained.");
             }
             proposed = Some(next);
         } else if let Some(d) = old {
@@ -859,9 +946,22 @@ impl Patchbay {
         }
         let replace = s.data["live_studio"].is_object()
             && dialog.op == "rack-edit"
-            && worker.is_some_and(|w| w.binding.is_some());
+            && worker.is_some_and(|w| w.binding.is_some())
+            && old
+                .zip(proposed.as_ref())
+                .is_some_and(|(a, b)| racks::disruptive(&a.plan, &b.plan));
+        if replace
+            && let (Some(old), Some(next), Some(b)) = (
+                old,
+                proposed.as_ref(),
+                worker.and_then(|w| w.binding.as_ref()),
+            )
+            && let Err(reason) = racks::check_removed_links(&old.plan, &next.plan, &b.ports, g)
+        {
+            dialog.error = Some(reason);
+        }
         if replace {
-            ui.colored_label(Color32::LIGHT_YELLOW,"Changing port count, order or channels interrupts this rack. External and temporary links will be lost. Enabled saved routes will be restored.");
+            ui.colored_label(Color32::LIGHT_YELLOW,"This change restarts this rack and ends held notes. External and temporary links will be lost. Enabled saved routes will be restored.");
         }
         if (stop || replace)
             && let Some(b) = worker.and_then(|w| w.binding.as_ref())
@@ -919,12 +1019,77 @@ fn renew_channels(
             pin.id = ids[&pin.id];
         }
     }
+    if after.plan.returns.is_some() {
+        for o in &mut after.plan.outputs {
+            if ids.values().any(|k| *k == o.port.id) {
+                o.mute = true;
+            }
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_template_accepts_the_same_instrument_and_thru_configuration() {
+        let base = session::Session::decode(include_bytes!("../../tests/m4/empty.json")).unwrap();
+        let id = fresh().unwrap();
+        let mut target = universal::template(id, Preset::Instrument).unwrap();
+        target.midi = Some(midi_bus(false, true).unwrap());
+        for preset in [
+            Preset::Mono,
+            Preset::Stereo,
+            Preset::Custom,
+            Preset::Instrument,
+            Preset::Processor,
+        ] {
+            let mut d = Definition {
+                name: "Rack".into(),
+                plan: universal::template(id, preset).unwrap(),
+            };
+            let (mut session, _) = racks::configure(&base, id, Some(d.clone()), true).unwrap();
+            d.plan = target.clone();
+            if matches!(preset, Preset::Mono | Preset::Stereo) {
+                assert!(racks::configure(&session, id, Some(d.clone()), false).is_err());
+                session.chains.as_mut().unwrap()[0]
+                    .network
+                    .as_mut()
+                    .unwrap()
+                    .cables
+                    .clear();
+            }
+            let (result, _) = racks::configure(&session, id, Some(d), false).unwrap();
+            assert_eq!(result.racks.unwrap()[0].plan, target);
+        }
+    }
+
+    #[test]
+    fn midi_and_audio_limits_are_independent_of_return_count() {
+        let mut r = universal::template(fresh().unwrap(), Preset::Processor).unwrap();
+        let inlet = |i| Inlet {
+            port: port(false, i, false).unwrap(),
+            gain_db: 0.,
+        };
+        r.inputs = (0..63).map(inlet).collect();
+        r.outputs = (0..63)
+            .map(|i| Outlet::muted(port(true, i, false).unwrap()))
+            .collect();
+        r.returns = Some((0..64).map(inlet).collect());
+        let valid = |r: &Rack| shoal::dsp::prepare(r, 48000).is_ok();
+        assert!(valid(&r));
+        r.inputs.push(inlet(63));
+        assert!(!valid(&r));
+        r.inputs.pop();
+        r.outputs
+            .push(Outlet::muted(port(true, 63, false).unwrap()));
+        assert!(!valid(&r));
+        r.outputs.pop();
+        r.returns.as_mut().unwrap().push(inlet(64));
+        assert!(!valid(&r));
+    }
 
     #[test]
     fn instrument_stereo_inputs_preserve_midi_returns_and_connected_pins() {

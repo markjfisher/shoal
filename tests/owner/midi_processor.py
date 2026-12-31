@@ -1,6 +1,6 @@
 """Exercise the MIDI-only rack via the staged service on a private graph."""
 
-import signal, time
+import signal, sys, time
 from repatch import ExitStack, Repatch, REMOTE, studio, deepcopy
 
 
@@ -18,6 +18,11 @@ def setup(doc, plan):
         send=2,
         transpose=12,
     )
+    if "--explicit" in sys.argv:
+        plan["midi"]["instrument"] = False
+        plan.update(inputs=[], returns=[], outputs=[], stages=[])
+        graph = dict(id=rid, inputs=[], outputs=[], nodes=[], cables=[])
+        doc.update(schema=8, chains=[dict(rack=rid, processors=[], network=graph)])
     doc["nodes"].append(
         dict(
             key="player",

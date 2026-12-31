@@ -199,7 +199,7 @@ impl Session {
     pub fn validate(&self) -> Result<()> {
         if !matches!(
             (self.schema, &self.racks, &self.chains),
-            (1, None, None) | (2, Some(_), None) | (3..=7, Some(_), Some(_))
+            (1, None, None) | (2, Some(_), None) | (3..=8, Some(_), Some(_))
         ) {
             return Err(format!(
                 "Unsupported session schema or invalid racks field for version {}",
@@ -358,6 +358,11 @@ impl Session {
                 if !processors.insert(i.id)
                     || plan.id == i.id
                     || racks::ports(plan).any(|(_, p)| p.id == i.id)
+                    || plan
+                        .inputs
+                        .iter()
+                        .chain(plan.returns())
+                        .any(|p| p.port.id == i.id)
                     || plan.stages.iter().any(|p| p.id == i.id)
                 {
                     return Err("Duplicate processor identity".into());

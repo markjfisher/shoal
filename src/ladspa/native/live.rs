@@ -20,11 +20,7 @@ impl Owner {
             return None;
         };
         if !self.trial.enabled
-            || j.network.is_none()
-            || !j.plan.midi.as_ref()?.instrument
-            || p.plugin.format != "VST3"
-            || !p.plugin.metadata.as_ref()?.midi
-            || p.plugin.metadata.as_ref()?.editor != Some(true)
+            || !shoal::plugins::live_instrument(j.plan.midi.is_some(), j.network.is_some(), p)
         {
             return None;
         }

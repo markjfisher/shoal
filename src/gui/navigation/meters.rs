@@ -276,9 +276,12 @@ impl Navigation {
         };
         let rack = state.racks.as_ref().and_then(|r| r.worker(k));
         if rack.is_some_and(|w| {
-            state.doc.racks.iter().flatten().any(|d| {
-                d.plan.id == w.id && d.plan.midi.as_ref().is_some_and(|m| m.output.is_some())
-            })
+            state
+                .doc
+                .racks
+                .iter()
+                .flatten()
+                .any(|d| d.plan.id == w.id && !d.plan.external(true).any(|p| !d.plan.is_midi(p)))
         }) {
             return false;
         }

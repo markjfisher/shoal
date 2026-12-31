@@ -24,11 +24,11 @@ fn entries(r: &Rack, s: &Sources, focus: Focus) -> Vec<Entry> {
     };
     match focus {
         Focus::Source(id) => {
-            if let Some(i) = r.inputs.iter().find(|i| i.port.id == id) {
+            if let Some(i) = r.returns().iter().find(|i| i.port.id == id) {
                 add(
                     id,
                     Parameter::Gain,
-                    "Input gain".into(),
+                    "Return gain".into(),
                     Value::Number(i.gain_db),
                 )
             } else if let Some(p) = r.stages.iter().find(|p| p.id == id) {
@@ -460,7 +460,7 @@ impl Editor {
                 .iter()
                 .find(|o| o.port.id == entry.address.processor)
                 .unwrap();
-            let source = o.dry_input.map(|id| s.name(id)).unwrap_or("Silence");
+            let source = dry_name(r, o.dry_input);
             ui.colored_label(
                 GOLD,
                 format!("Dry source · {source}. Bypasses gain, wet stages and trim. Output mute and safety mute still win."),

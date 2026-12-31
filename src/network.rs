@@ -370,6 +370,56 @@ impl Network {
     }
     /// Rewrite both sides by UUID. A reordered pin must not steal
     /// cables from the port previously occupying its slot.
+    /// Translate every use of the old signature before changing either side.
+    /// The caller operates on a private candidate, never a published graph.
+    fn translate(
+        &mut self,
+        key: Id,
+        sources: &[Option<usize>],
+        sinks: &[Option<usize>],
+    ) -> Result<()> {
+        use crate::latency::{Join, Rule};
+        let patch = |pin: &mut Pin, map: &[Option<usize>], kind: &str| -> Result<()> {
+            if pin.0 == key {
+                pin.1 = map.get(pin.1).copied().flatten().ok_or_else(|| {
+                    format!(
+                        "Disconnect {kind} at pin {} in rack {} before removal",
+                        pin.1 + 1,
+                        self.id
+                    )
+                })?;
+            }
+            Ok(())
+        };
+        for e in &mut self.cables {
+            patch(&mut e.from, sources, "source cable")?;
+            patch(&mut e.to, sinks, "destination cable")?;
+        }
+        for rule in &mut self.timing {
+            if let Rule::Off(Join::Cable(to)) | Rule::Delay(Join::Cable(to), ..) = rule {
+                patch(to, sinks, "timing override")?;
+            }
+            if let Rule::Delay(Join::Cable(_), from, _) = rule {
+                patch(from, sources, "delay override")?;
+            }
+        }
+        Ok(())
+    }
+    fn indices(old: &[Port], new: &[Port]) -> Vec<Option<usize>> {
+        old.iter()
+            .map(|p| new.iter().position(|q| q.id == p.id))
+            .collect()
+    }
+    pub fn reshape(&mut self, inputs: Vec<Port>, outputs: Vec<Port>) -> Result<()> {
+        let left = Self::indices(&self.inputs, &inputs);
+        let right = Self::indices(&self.outputs, &outputs);
+        let mut next = self.clone();
+        next.translate(self.id, &left, &right)?;
+        next.inputs = inputs;
+        next.outputs = outputs;
+        *self = next;
+        Ok(())
+    }
     pub fn boundary(&mut self, key: Id, inputs: Vec<Port>, outputs: Vec<Port>) -> Result<()> {
         let Some(Node {
             kind: Kind::Rack(prev),
@@ -378,37 +428,12 @@ impl Network {
         else {
             return Err("Unknown child".into());
         };
-        let remap = |old: &[Port], new: &[Port]| {
-            old.iter()
-                .map(|p| new.iter().position(|q| q.id == p.id))
-                .collect::<Vec<_>>()
-        };
-        let left = remap(&prev.inputs, &inputs);
-        let right = remap(&prev.outputs, &outputs);
-        let patch = |edges: &mut [Cable], a: &[Option<usize>], b: &[Option<usize>]| -> Result<()> {
-            for e in edges {
-                for (pin, table) in [(&mut e.from, a), (&mut e.to, b)] {
-                    if pin.0 == key {
-                        pin.1 = table[pin.1]
-                            .ok_or("Disconnect affected pins on both sides before removing them")?
-                    }
-                }
-            }
-            Ok(())
-        };
-        let mut outside = self.cables.clone();
-        let mut within = prev.cables.clone();
-        patch(&mut outside, &right, &left)?;
-        patch(&mut within, &left, &right)?;
-        let child = self.scope_mut(key).unwrap();
-        child.remap_sources(key, |i| left.get(i).copied().flatten().map(|j| Pin(key, j)));
-        child.inputs = inputs;
-        child.outputs = outputs;
-        child.cables = within;
-        self.remap_sources(key, |i| {
-            right.get(i).copied().flatten().map(|j| Pin(key, j))
-        });
-        self.cables = outside;
+        let left = Self::indices(&prev.inputs, &inputs);
+        let right = Self::indices(&prev.outputs, &outputs);
+        let mut next = self.clone();
+        next.translate(key, &right, &left)?;
+        next.scope_mut(key).unwrap().reshape(inputs, outputs)?;
+        *self = next;
         Ok(())
     }
     fn remap_sources(&mut self, key: Id, map: impl Fn(usize) -> Option<Pin>) {
@@ -552,6 +577,7 @@ impl Template {
 }
 enum Step {
     Sum {
+        scope: Id,
         to: Pin,
         sources: Vec<Pin>,
         terms: Vec<(usize, f32)>,
@@ -697,7 +723,7 @@ impl Compiler {
             let mut values = Vec::with_capacity(ni);
             for n in 0..ni {
                 let gain = if let Kind::Gain(x) = node.kind { x } else { 1. };
-                values.push(self.sum(feeds.get(&Pin(node.id, n)), &slots, gain));
+                values.push(self.sum(g.id, feeds.get(&Pin(node.id, n)), &slots, gain));
             }
             let outputs = match &node.kind {
                 Kind::Rack(child) => self.scope(child, units, &values, depth + 1)?,
@@ -720,11 +746,12 @@ impl Compiler {
             }
         }
         Ok((0..g.outputs.len())
-            .map(|i| self.sum(feeds.get(&Pin(g.id, i)), &slots, 1.))
+            .map(|i| self.sum(g.id, feeds.get(&Pin(g.id, i)), &slots, 1.))
             .collect())
     }
     fn sum(
         &mut self,
+        scope: Id,
         edges: Option<&Vec<&Cable>>,
         slots: &HashMap<Pin, usize>,
         gain: f32,
@@ -737,6 +764,7 @@ impl Compiler {
         self.planes += 1;
         let terms = edges.iter().map(|e| (slots[&e.from], e.weight)).collect();
         self.steps.push(Step::Sum {
+            scope,
             to: edges[0].to,
             sources: edges.iter().map(|e| e.from).collect(),
             terms,
@@ -747,6 +775,7 @@ impl Compiler {
     }
 }
 pub struct Schedule {
+    inputs: usize,
     steps: Vec<Step>,
     returns: Vec<usize>,
     planes: usize,
@@ -756,7 +785,7 @@ impl Network {
     pub fn compile(&self, r: &Rack, units: &[Instance]) -> Result<Schedule> {
         if self.id != r.id
             || !self.inputs.iter().eq(r.inputs.iter().map(|i| &i.port))
-            || self.inputs != self.outputs
+            || !self.outputs.iter().eq(r.returns().iter().map(|i| &i.port))
             || units.len() > MAX_INSTANCES
         {
             return Err("Wet boundary changed or plugin limit exceeded".into());
@@ -771,6 +800,8 @@ impl Network {
                 .iter()
                 .map(|b| b.port.id)
                 .chain(r.outputs.iter().map(|o| o.port.id))
+                .chain(r.returns.iter().flatten().map(|i| i.port.id))
+                .chain(r.midi_ports().map(|p| p.id))
                 .chain(r.stages.iter().map(|s| s.id)),
         );
         let mut ids = HashSet::new();
@@ -786,6 +817,7 @@ impl Network {
             return Err("Unused plugin or scratch limit exceeded".into());
         }
         Ok(Schedule {
+            inputs: self.inputs.len(),
             steps: compiler.steps,
             returns,
             planes: compiler.planes,
@@ -801,6 +833,7 @@ pub struct Program {
 impl Schedule {
     pub(crate) fn timing(
         &self,
+        root: &Network,
         t: &mut crate::latency::Plan,
         ps: &[Instance],
         wet: &[crate::latency::Age],
@@ -811,6 +844,7 @@ impl Schedule {
         for step in &self.steps {
             let lines = match step {
                 Step::Sum {
+                    scope,
                     to,
                     sources,
                     terms,
@@ -822,7 +856,7 @@ impl Schedule {
                         .zip(sources)
                         .map(|(&(s, _), &p)| (p, ages[s]))
                         .collect();
-                    let (age, lines) = t.join(Join::Cable(*to), &inputs);
+                    let (age, lines) = t.join_in(root.scope(*scope), Join::Cable(*to), &inputs);
                     ages[*dst] = age;
                     lines
                 }
@@ -868,6 +902,48 @@ impl Program {
         &mut self,
         lanes: &mut [Vec<f32>],
         n: usize,
+        timing: Option<&mut crate::latency::Plan>,
+        mut call: impl FnMut(usize, &mut [Vec<f32>]) -> std::result::Result<u64, &'static str>,
+    ) -> std::result::Result<u64, &'static str> {
+        self.load(lanes, 0, n)?;
+        self.run(lanes, n, timing, &mut call)
+    }
+    fn load(
+        &mut self,
+        inputs: &[Vec<f32>],
+        pos: usize,
+        n: usize,
+    ) -> std::result::Result<(), &'static str> {
+        if inputs.len() != self.code.inputs
+            || n == 0
+            || n > MAX_FRAMES
+            || inputs.iter().any(|p| p.len() < pos.saturating_add(n))
+        {
+            return Err("Incorrect input shape");
+        }
+        for (plane, src) in self.planes[1..].iter_mut().zip(inputs) {
+            for (dst, x) in plane[..n].iter_mut().zip(&src[pos..pos + n]) {
+                *dst = if x.is_finite() { *x } else { 0. };
+            }
+        }
+        Ok(())
+    }
+    pub fn process_into(
+        &mut self,
+        inputs: &[Vec<f32>],
+        pos: usize,
+        returns: &mut [Vec<f32>],
+        n: usize,
+        timing: Option<&mut crate::latency::Plan>,
+        call: impl FnMut(usize, &mut [Vec<f32>]) -> std::result::Result<u64, &'static str>,
+    ) -> std::result::Result<u64, &'static str> {
+        self.load(inputs, pos, n)?;
+        self.run(returns, n, timing, call)
+    }
+    fn run(
+        &mut self,
+        lanes: &mut [Vec<f32>],
+        n: usize,
         mut timing: Option<&mut crate::latency::Plan>,
         mut call: impl FnMut(usize, &mut [Vec<f32>]) -> std::result::Result<u64, &'static str>,
     ) -> std::result::Result<u64, &'static str> {
@@ -879,9 +955,6 @@ impl Program {
             return Err("Incorrect block shape");
         }
         let mut ns = 0;
-        for (i, lane) in lanes.iter().enumerate() {
-            self.planes[i + 1][..n].copy_from_slice(&lane[..n]);
-        }
         for (step_i, step) in self.code.steps.iter().enumerate() {
             match step {
                 Step::Sum {

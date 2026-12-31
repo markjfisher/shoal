@@ -64,6 +64,7 @@ pub(super) struct Engine {
     params: Box<[Ramp]>,
     slots: Box<[f64]>,
     inputs: usize,
+    returns: usize,
 }
 impl Engine {
     pub(super) fn bytes(program: &Program, params: usize, inputs: usize) -> usize {
@@ -76,14 +77,15 @@ impl Engine {
             + (inputs + program.stages.len()) * size_of::<f64>()
     }
 
-    pub fn new(program: Program, catalog: &Catalog, inputs: usize) -> Self {
+    pub fn new(program: Program, catalog: &Catalog, inputs: usize, returns: usize) -> Self {
         let params = catalog.linear().iter().copied().map(Ramp::new).collect();
-        let slots = vec![0.; inputs + program.stages.len()].into_boxed_slice();
+        let slots = vec![0.; returns + program.stages.len()].into_boxed_slice();
         Self {
             program,
             params,
             slots,
             inputs,
+            returns,
         }
     }
     fn sum(&self, s: &Sum, mut timing: Option<&mut Plan>) -> f64 {
@@ -100,15 +102,15 @@ impl Engine {
         }
         y
     }
-    fn tick(&mut self, raw: &[f64], mut timing: Option<&mut Plan>) {
+    fn tick(&mut self, wet: &[f64], mut timing: Option<&mut Plan>) {
         for p in &mut self.params {
             p.tick()
         }
-        for ((x, s), p) in raw.iter().zip(&mut self.slots).zip(&self.params) {
+        for ((x, s), p) in wet.iter().zip(&mut self.slots).zip(&self.params) {
             *s = x * p.current;
         }
         for (i, op) in self.program.stages.iter().enumerate() {
-            self.slots[self.inputs + i] = match op {
+            self.slots[self.returns + i] = match op {
                 Instruction::Gain(t) => self.slots[t.slot] * self.params[t.gain].current,
                 Instruction::Mix(s) => self.sum(s, timing.as_deref_mut()),
             }
@@ -286,8 +288,27 @@ impl Renderer {
         continuous: bool,
         ins: &[Input],
         outs: &mut [Output],
+        timing: Option<&mut Plan>,
+    ) -> Result<(), Error> {
+        self.render_returns(rate, n, continuous, ins, None, outs, timing)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_returns(
+        &mut self,
+        rate: u32,
+        n: usize,
+        continuous: bool,
+        ins: &[Input],
+        returns: Option<&[Vec<f32>]>,
+        outs: &mut [Output],
         mut timing: Option<&mut Plan>,
     ) -> Result<(), Error> {
+        if returns.map_or(ins.len(), |v| v.len()) != self.active.returns
+            || returns.is_some_and(|v| v.iter().any(|p| p.len() < n))
+        {
+            self.silence(n, outs);
+            return Err(Error::InvalidBlock);
+        }
         if let Err(e) = self.check(rate, n, continuous, ins, outs) {
             self.silence(n, outs);
             return Err(e);
@@ -295,7 +316,6 @@ impl Renderer {
         self.boundary();
         let mut raw = [0.; MAX_PORTS];
         let raw = &mut raw[..ins.len()];
-        #[cfg(feature = "studio")]
         let mut wet = [0.; MAX_PORTS];
         let mut bad_inputs = 0;
         let mut bad_outputs = 0;
@@ -315,7 +335,7 @@ impl Renderer {
                 };
                 self.meter.sample(i, raw[i]);
                 #[cfg(feature = "studio")]
-                {
+                if returns.is_none() {
                     wet[i] = match input {
                         Input::Processed(_, b) if b[frame].is_finite() => f64::from(b[frame]),
                         Input::Processed(_, _) => {
@@ -327,10 +347,20 @@ impl Renderer {
                 }
             }
             self.start.tick();
-            #[cfg(not(feature = "studio"))]
-            let wet = &*raw;
-            #[cfg(feature = "studio")]
-            let wet = &wet[..raw.len()];
+            if let Some(planes) = returns {
+                for (target, p) in wet.iter_mut().zip(planes) {
+                    *target = if p[frame].is_finite() {
+                        p[frame] as f64
+                    } else {
+                        bad_inputs += 1;
+                        0.
+                    };
+                }
+            } else {
+                #[cfg(not(feature = "studio"))]
+                wet[..raw.len()].copy_from_slice(raw);
+            }
+            let wet = &wet[..self.active.returns];
             self.active.tick(wet, timing.as_deref_mut());
             if let Some(old) = &mut self.previous {
                 old.tick(wet, None)

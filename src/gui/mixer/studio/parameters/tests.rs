@@ -59,6 +59,7 @@ fn fixture(plugin: Descriptor) -> (State, Rack) {
         inputs: vec![],
         stages: vec![],
         outputs: vec![],
+        returns: None,
         midi: None,
     };
     let t = Instance {

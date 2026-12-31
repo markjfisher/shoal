@@ -174,32 +174,63 @@ potential MIDI feedback, including returns through the same bridge.
    **Master In FL/FR**. Start with a low trim and unmute **Keys**.
 5. Play and release a note. Enable the rack meter to check its stereo levels.
 
-To feed an instrument such as Pigments from an external audio source,
-open **MIDI & audio ports** inside the rack or **Name and ports** in the
-system graph. Enable **Stereo audio inputs** and choose **Save configuration**.
-This option is also available when creating an Instrument rack. Connect the
-source to the rack’s **Left** and **Right** inputs on the system graph. Inside
-the rack, wire **Inputs** to **Sidechain L** and **Sidechain R**. This adds no cables to a modular graph.
-On older linear racks, check the existing input mix before connecting a source. The patch determines how it uses the sidechain.
-Disconnect those cables and any saved input routes before hiding the pair.
+To feed Pigments from an external audio source, open **Manage ports…**
+from the rack toolbar, Inspector or System Graph rack menu. Choose **Audio
+inputs → + Stereo** and **Save configuration**. Connect the source to the
+rack's Left and Right inputs on the system graph. Inside the rack, wire
+**Inputs** to **Sidechain L** and **Sidechain R**. The patch determines how
+it uses the sidechain. Adding inputs leaves the mixer and dry paths alone.
+Disconnect internal cables, external links and saved routes before removing the pair.
 
-For an existing audio rack, choose **Name and ports → MIDI input** and
-patch the plugin's audio outputs yourself. All supported instruments on
-that rack receive the same events. Use separate racks for separate parts.
+For an existing audio rack, enable **Manage ports… → MIDI input** and
+check the instrument's output connections. All supported instruments in the
+rack and its children receive the same events. Use separate racks for separate parts.
 
-Choose **MIDI processor** to put a channel filter or transposer between
-the keyboard and another MIDI input. Set **Receive** to accept a single
-channel or all channels, **Send** to preserve or remap the channel and
-**Transpose** to shift notes by up to 48 semitones either way. Notes outside
-0–127 are dropped. Use **MIDI settings** on MIDI processors or **MIDI & audio ports** on instruments.
-Release held keys before saving. Changing these settings replaces that
-rack's worker and restores eligible saved routes. Temporary wires can close.
+Choose **MIDI processor** or enable **MIDI input** and **MIDI Thru** on any
+rack to put a channel filter or transposer between the keyboard and another
+MIDI input. Set **Receive** to accept a single channel or all channels,
+**Send** to preserve or remap the channel and **Transpose** to shift notes by
+up to 48 semitones either way. Notes outside 0–127 are dropped. MIDI Thru
+publishes the filtered input events.
+
+## Managing rack ports
+
+Creation templates only set starting values. Use **Manage ports…** in Managed
+Edit to add mono or stereo ports, change names and channels or move rows.
+In View mode you can inspect the configuration. A rack without external
+endpoints stays stopped. A rack can have just MIDI, just audio or both.
+
+Each new audio output starts muted. Review its proposed unity send from a
+matching new return where capacity permits. Choose another return or **Unmapped**
+to change it. Expand **Mixer returns** to manage returns independently.
+Removing an output keeps its returns. Choose **Also remove return** to drop
+an unused one. Use **Mixer → Edit output map…** for existing sends and dry
+bypass. Return gain applies after processing. Meters on inputs read raw audio.
+
+Right-click a child rack or either boundary card to manage its ports.
+Inside a child graph choose **Manage child ports…**. These pins appear on
+the child in its immediate parent. Wire them explicitly to pass audio farther.
+The System Graph and PipeWire see only the outer rack's published ports.
+
+Before saving, release held notes and review the affected connections.
+Changing a channel replaces the port identity. Replacement outputs start muted.
+Changes to published ports or MIDI settings can restart that worker, close its
+editors and end temporary or external links. Eligible saved routes reconnect.
+Previously stopped racks stay stopped. Resolve pending patch recovery before
+editing. For an immediate reversal, reopen **Manage ports…** and choose
+**Undo last port edit instead** while the saved revision still matches.
+After a failed restart check the rack fault and the restored ports before
+choosing **Restart**.
+
+Export a copy before the first schema 8 save if you need to downgrade.
+New racks and independent port edits use schema 8. Other racks keep their
+existing signal paths. Older builds require the pre-upgrade document.
 
 ## Rack connections
 
 Start a cable at either port. Shoal always routes audio from output to input. For example, dragging a mono rack input to **Voice → Out FL** makes the same single connection as dragging from **Out FL** to that input.
 
-A new rack starts muted. Shoal connects mono to mono, duplicates a mono return to both stereo outputs and matches named channels even when their order differs. Each send starts at unity. A custom pair of unlabelled outputs with a single input also gets the mono signal on both sides. Ambiguous layouts stay unmapped.
+The Mono and Stereo templates start muted with their inputs connected to matching returns and unity sends. For mono duplication, select the same mono return on the second output. Custom starts empty. Instrument starts with MIDI and a stereo return pair feeding muted outputs.
 
 A cable to **Mixer returns** brings the processed signal into the mixer. The output sends select which returns reach each output. If the graph reports **No mixer sends**, choose **Open Mixer → Edit output map…**, select each destination and add the desired source under **Wet sum**. Review and save the map. Check the output level before unmuting. Existing racks keep their saved mix, including deliberately empty outputs.
 
@@ -217,7 +248,7 @@ For a stereo node with matching levels, **Link FL and FR** starts on. Uncheck it
 
 For **Master** or another running mono or linked stereo rack, enable editing and drag the dB readout horizontally on the system graph. Double-click the dB value to reset it to **0.0 dB** and save immediately. Click **M** to mute or unmute. Select the rack for **Output volume**, a **0 dB** reset and separate or linked FL and FR controls. The fader previews as you drag and saves the output trim once on release. Mute saves immediately. These controls use the existing mixer outputs. Any Gain processors in the rack still contribute their own gain.
 
-For explicit audition and cancellation, open **Master → Mixer**, select **To / Out FL** and **Trim**, then check **Link FL and FR**. Choose **Set temporary** to audition, then **Cancel** to revert or **Save target** to keep both values. Input gain and output mute have their own link toggles. Mute is a saved switch. Rack percentages describe linear signal amplitude, so use dB to compare with desktop volume.
+For explicit audition and cancellation, open **Master → Mixer**, select **To / Out FL** and **Trim**, then check **Link FL and FR**. Choose **Set temporary** to audition, then **Cancel** to revert or **Save target** to keep both values. Return gain and output mute have their own link toggles. Mute is a saved switch. Rack percentages describe linear signal amplitude, so use dB to compare with desktop volume.
 
 When simplifying a mix, pause playback and move each stereo feed off the old path before connecting it to Master. Parallel paths can double the signal. Account for gain on any bypassed buses and keep independent monitoring sends intact.
 
@@ -292,7 +323,7 @@ Right-click empty space for **New rack…** or **New virtual device…**, even w
 
 New racks and virtual devices appear near the right-click, or near the centre of the visible graph when created from a panel. Shoal looks for room nearby and leaves the other cards in place. Press **Ctrl+S** to save positions.
 
-Right-click a rack for **Open rack**, **Name and ports…**, and **Duplicate rack** where supported. A duplicate starts muted. Right-click a Shoal virtual device to rename it. Hardware and external applications cannot be removed here.
+Right-click a rack for **Open rack**, **Manage ports…**, and **Duplicate rack** where supported. A duplicate starts muted. Right-click a Shoal virtual device to rename it. Hardware and external applications cannot be removed here.
 
 **Remove “name”…** only appears when you right-click that card directly. Other selected cards and wires are never deletion targets. Check the review for connections affected by removing the card. For a running rack, **Stop and review removal** stops audio and releases its live connections. Confirm **Remove rack** separately to delete the saved rack. Cancelling at this point leaves the rack stopped. Right-click the dashed card to restart it.
 

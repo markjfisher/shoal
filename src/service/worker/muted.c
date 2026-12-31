@@ -111,7 +111,7 @@ int d5_worker(int argc, char **argv, void *state) {
 #else
 int main(int argc, char **argv) {
 #endif
-  if (argc < 12 || (argc - 6) % 3 || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
+  if (argc < 9 || (argc - 6) % 3 || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
       getppid() != atoi(argv[1]) || getppid() == 1)
     return 2;
   const char *dir = getenv("PIPEWIRE_CONFIG_DIR");
@@ -217,13 +217,7 @@ int main(int argc, char **argv) {
 #endif
     } else ports[d][count[d]++] = p;
   }
-#ifdef SHOAL_PRIVATE_D5
-  // Instruments retain two internal return lanes with no external audio feed.
-  if (midi_in && !count[0]) count[0] = 2;
-  if (midi_out && !count[1]) count[1] = 2;
-#endif
-  if (!count[0] || !count[1] ||
-      pw_filter_connect(filter, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) < 0)
+  if (pw_filter_connect(filter, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) < 0)
     return 4;
   struct spa_source *timer = pw_loop_add_timer(l, heartbeat, NULL);
   struct timespec period = {.tv_nsec = 50000000};

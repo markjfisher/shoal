@@ -273,7 +273,7 @@ pub fn replacement(
         }
         return Ok(next);
     }
-    next.schema = 7;
+    next.schema = next.schema.max(7);
     for leg in &member.plan.legs {
         let output = endpoint(&mut next, g, &index, leg.pair.0, true, &mut key)?;
         let input = endpoint(&mut next, g, &index, leg.pair.1, false, &mut key)?;

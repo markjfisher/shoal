@@ -137,11 +137,20 @@ pub struct Rack {
     pub midi: Option<Midi>,
     pub id: Id,
     pub inputs: Vec<Inlet>,
+    /// Schema 8. Legacy racks use the input IDs and gains as wet sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns: Option<Vec<Inlet>>,
     pub stages: Vec<Processor>,
     pub outputs: Vec<Outlet>,
 }
 
 impl Rack {
+    pub fn returns(&self) -> &[Inlet] {
+        self.returns.as_deref().unwrap_or(&self.inputs)
+    }
+    pub fn portless(&self) -> bool {
+        self.inputs.is_empty() && self.outputs.is_empty() && self.midi.is_none()
+    }
     pub fn midi_ports(&self) -> impl Iterator<Item = &Port> {
         self.midi
             .iter()
@@ -151,9 +160,11 @@ impl Rack {
         self.midi_ports().any(|m| m.id == p.id)
     }
     pub fn has_audio_inputs(&self) -> bool {
-        self.midi
-            .as_ref()
-            .is_none_or(|m| !m.instrument || m.audio_inputs)
+        self.returns.is_some()
+            || self
+                .midi
+                .as_ref()
+                .is_none_or(|m| !m.instrument || m.audio_inputs)
     }
     pub fn external(&self, out: bool) -> impl Iterator<Item = &Port> {
         let event = self.midi.as_ref().and_then(|m| {
@@ -164,7 +175,7 @@ impl Rack {
             }
         });
         let audio = if out {
-            self.midi.as_ref().is_none_or(|m| m.output.is_none())
+            self.returns.is_some() || self.midi.as_ref().is_none_or(|m| m.output.is_none())
         } else {
             self.has_audio_inputs()
         };
@@ -183,7 +194,8 @@ impl Rack {
     /// One wet return per output, in output order. Never guess an anonymous
     /// multichannel order or overwrite even a partial hand-built mix.
     pub fn default_returns(&self) -> Option<Vec<Id>> {
-        if !self.stages.is_empty()
+        if self.returns.is_some()
+            || !self.stages.is_empty()
             || self.outputs.is_empty()
             || self
                 .outputs
@@ -263,7 +275,12 @@ impl Rack {
                 .coefficient = x;
             Ok(())
         };
-        if let Some(input) = self.inputs.iter_mut().find(|i| i.port.id == id)
+        if let Some(input) = self
+            .returns
+            .as_mut()
+            .unwrap_or(&mut self.inputs)
+            .iter_mut()
+            .find(|i| i.port.id == id)
             && let (Key::Gain, Value::Number(x)) = (address.key, value)
         {
             input.gain_db = x;
@@ -303,7 +320,7 @@ impl Rack {
         Ok(render::Engine::bytes(
             &program,
             catalog.metadata.len(),
-            self.inputs.len(),
+            self.returns().len(),
         ))
     }
 }
@@ -317,7 +334,7 @@ pub enum Key {
     Mute,
     Bypass,
 }
-/// Input gain and output strip processors use their port's stable ID.
+/// Return gain and output strip processors use their port's stable ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Address {
@@ -413,7 +430,11 @@ pub fn same_layout(a: &Rack, b: &Rack) -> bool {
     {
         return false;
     }
-    a.stages.len() == b.stages.len()
+    a.returns()
+        .iter()
+        .map(|x| x.port.id)
+        .eq(b.returns().iter().map(|x| x.port.id))
+        && a.stages.len() == b.stages.len()
         && a.stages.iter().zip(&b.stages).all(|(x, y)| {
             x.id == y.id
                 && match (&x.stage, &y.stage) {
@@ -500,6 +521,7 @@ mod mapping_tests {
             channel: (!channel.is_empty()).then(|| channel.into()),
         };
         Rack {
+            returns: None,
             midi: None,
             id: Id(500),
             stages: vec![],

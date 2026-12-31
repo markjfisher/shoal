@@ -208,7 +208,6 @@ impl Navigation {
                 &send,
                 m.transpose,
                 current
-                    && patch.enabled
                     && !patch.status.pending
                     && !page
                         .studio
@@ -216,15 +215,6 @@ impl Navigation {
                         .is_some_and(studio::Panel::adjusting_parameter),
             ) {
                 patch.open_boundary(state, "rack-edit", Some(d), main.ctx());
-            }
-            if m.output.is_some() {
-                main.label("Connect MIDI In to a keyboard and MIDI Out to an instrument on the system graph.");
-                if back {
-                    patch.managed.as_mut().unwrap().hold = None;
-                } else {
-                    self.mixer = Some(page);
-                }
-                return;
             }
         }
         #[cfg(feature = "studio")]
@@ -303,6 +293,17 @@ impl Navigation {
                     st.modular.graph = true;
                     st.modular.matrix = true
                 }
+                if plan.midi.is_none()
+                    && !st.mixer
+                    && ui
+                        .add_enabled(
+                            current && !adjusting && !patch.status.pending,
+                            Button::new("Manage ports…"),
+                        )
+                        .clicked()
+                {
+                    patch.open_boundary(state, "rack-edit", Some(d), ui.ctx())
+                }
                 toolbar::divider(ui);
                 if state.diagnostic()
                     && let Some(fault) = &worker.fault
@@ -340,17 +341,17 @@ impl Navigation {
             ui.colored_label(
                 DIM,
                 format!(
-                    "{} inputs   /   {} outputs",
-                    plan.inputs.len(),
+                    "{} audio inputs   /   {} returns   /   {} outputs",
+                    plan.external(false).filter(|p| !plan.is_midi(p)).count(),
+                    plan.returns().len(),
                     plan.outputs.len()
                 ),
             );
             if current
-                && patch.enabled
                 && patch.clicked(
                     ui.add_enabled(
                         !patch.status.pending && !page.controls.busy(),
-                        Button::new("External ports…"),
+                        Button::new("Manage ports…"),
                     ),
                     "mixer_ports",
                 )
@@ -373,6 +374,15 @@ impl Navigation {
         #[cfg(feature = "service-qa")]
         if let Some(panel) = &mut page.offline {
             panel.show(&mut main, state, worker, plan, current);
+        }
+        if plan.outputs.is_empty() {
+            main.label("No audio outputs · use Manage ports to add an output.");
+            if back {
+                patch.managed.as_mut().unwrap().hold = None;
+            } else {
+                self.mixer = Some(page);
+            }
+            return;
         }
         let mut focus = page.focus.unwrap_or(Focus::Output(plan.outputs[0].port.id));
         let before = focus;
@@ -509,18 +519,24 @@ struct Source {
     gain: String,
 }
 struct Sources(Vec<Source>);
+fn dry_name(r: &Rack, k: Option<KeyId>) -> &str {
+    r.inputs
+        .iter()
+        .find(|x| Some(x.port.id) == k)
+        .map_or("Silence", |x| x.port.label.as_str())
+}
 impl Sources {
     fn new(r: &Rack) -> Self {
-        let inputs = r.inputs.iter().enumerate().map(|(i, x)| Source {
+        let inputs = r.returns().iter().enumerate().map(|(i, x)| Source {
             id: x.port.id,
             name: if r
-                .inputs
+                .returns()
                 .iter()
                 .filter(|p| p.port.label == x.port.label)
                 .count()
                 > 1
             {
-                format!("{} (input {})", x.port.label, i + 1)
+                format!("{} (return {})", x.port.label, i + 1)
             } else {
                 x.port.label.clone()
             },
@@ -593,8 +609,8 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
     let key = match focus {
         Focus::Source(id) => {
             ui.heading(s.name(id));
-            if let Some(input) = r.inputs.iter().find(|x| x.port.id == id) {
-                ui.label(format!("Input gain   {} dB", input.gain_db));
+            if let Some(input) = r.returns().iter().find(|x| x.port.id == id) {
+                ui.label(format!("Return gain   {} dB", input.gain_db));
                 ui.label(format!(
                     "Channel   {}",
                     input.port.channel.as_deref().unwrap_or("None")
@@ -636,10 +652,7 @@ fn inspect(ui: &mut Ui, r: &Rack, s: &Sources, focus: Focus) {
             ui.colored_label(MINT, "Wet sum");
             ui.label(s.sum(&o.sends));
             ui.label(format!("Trim   {} dB", o.trim_db));
-            ui.label(format!(
-                "Dry source   {}",
-                o.dry_input.map(|k| s.name(k)).unwrap_or("Silence")
-            ));
+            ui.label(format!("Dry source   {}", dry_name(r, o.dry_input)));
             ui.label(if o.bypass {
                 "Bypass on · skips gain, sum and trim"
             } else {
@@ -677,7 +690,7 @@ fn matrix(ui: &mut Ui, patch: &mut Patchbay, r: &Rack, s: &Sources, focus: &mut 
         .with_min_y(area.top() + row);
     let mut grid = pane(ui, body, "cells");
     let mut target = None;
-    if !patch.busy() && !ui.ctx().egui_wants_keyboard_input() {
+    if !s.0.is_empty() && !patch.busy() && !ui.ctx().egui_wants_keyboard_input() {
         ui.input(|i| {
             let mut y =
                 s.0.iter()

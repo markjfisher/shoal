@@ -276,7 +276,7 @@ impl Navigation {
             }
             false
         };
-        if boundary("rack-edit", "Name and ports…".into()) {
+        if boundary("rack-edit", "Manage ports…".into()) {
             return true;
         }
         if !direct {
@@ -357,13 +357,16 @@ impl Navigation {
                 jump = Some(Target::node(b.node));
             }
         });
+        if !self.patch.enabled && ui.button("Manage ports…").clicked() {
+            self.patch.open_boundary(s, "rack-edit", Some(d), ui.ctx());
+        }
         if self.patch.enabled {
             let ready = !self.patch.status.pending && !self.patch.busy() && w.state != "starting";
             ui.horizontal_wrapped(|ui| {
                 let buttons = if live.is_some() {
-                    [("rack-edit", "Name and ports…"), ("rack-stop", "Stop…")]
+                    [("rack-edit", "Manage ports…"), ("rack-stop", "Stop…")]
                 } else {
-                    [("rack-edit", "Name and ports…"), ("rack-remove", "Remove…")]
+                    [("rack-edit", "Manage ports…"), ("rack-remove", "Remove…")]
                 };
                 for (op, title) in buttons {
                     if self

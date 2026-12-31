@@ -1,6 +1,8 @@
 # Universal rack ports
 
-**Proposal for owner review · 31 December 2026**
+**Approved design · 31 December 2026** · [Steps 1 and 2 delivery and acceptance evidence](../delivered/018-universal-racks.md)
+
+The source review below describes the starting point before implementation.
 
 R03, R04, R06, R08–R10, R12 · [Roadmap](../roadmap.md) · [Instrument delivery](../delivered/011-instruments.md) · [Studio capacity](../delivered/016-session-capacity.md)
 

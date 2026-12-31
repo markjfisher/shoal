@@ -146,7 +146,14 @@ fn layout(g: &Network, c: &Chain, v: &mut View) -> Vec<Card> {
         let mut inside = None;
         let (name, tag) = match n {
             None => (
-                (if i == 0 { "Inputs" } else { "Mixer returns" }).into(),
+                (if i == 0 {
+                    "Inputs"
+                } else if g.id != c.rack {
+                    "Outputs"
+                } else {
+                    "Mixer returns"
+                })
+                .into(),
                 "BOUNDARY".into(),
             ),
             Some(n) => (
@@ -312,7 +319,9 @@ impl Editor {
         paint.rect_filled(area, 8, BG);
         let mut cards = layout(g, c, v);
         // Keep legacy cables visible even when the external pair is hidden.
-        if r.id == g.id && !r.has_audio_inputs() && !g.cables.iter().any(|e| e.from.0 == g.id) {
+        if g.inputs.is_empty()
+            || r.id == g.id && !r.has_audio_inputs() && !g.cables.iter().any(|e| e.from.0 == g.id)
+        {
             cards.remove(0);
         }
         let bounds = cards.iter().fold(Rect::NOTHING, |a, b| a.union(b.rect));
@@ -635,6 +644,9 @@ impl Editor {
                 }
             }
         }
+        if response.secondary_clicked() {
+            self.menu_target = hit.filter(|k| g.scope(*k).is_some());
+        }
         for b in cards {
             let selected = v.chosen.contains(&b.id);
             let strong = selected
@@ -749,6 +761,12 @@ impl Editor {
             );
         }
         response.context_menu(|ui| {
+            if let Some(id) = self.menu_target
+                && ui.button("Manage ports…").clicked()
+            {
+                self.manage = Some(id);
+                ui.close()
+            }
             if ui.button("Fit").clicked() {
                 fit(v);
                 ui.close()

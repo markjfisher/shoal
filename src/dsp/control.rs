@@ -111,7 +111,7 @@ pub fn prepare(r: &Rack, rate: u32) -> Result<(Control, Renderer), Error> {
     let (tx, rx) = RingBuffer::new(QUEUE);
     let (retire, returned) = RingBuffer::new(RETIRE);
     let shared = Arc::new(Shared::default());
-    let engine = Engine::new(program, &catalog, r.inputs.len());
+    let engine = Engine::new(program, &catalog, r.inputs.len(), r.returns().len());
     let renderer = Renderer::new(rate, engine, rx, retire, shared.clone());
     let control = Control {
         boundary,
@@ -269,7 +269,7 @@ impl Control {
             return Err(Error::BoundaryChanged);
         }
         self.reserve()?;
-        let engine = Engine::new(program, &catalog, r.inputs.len());
+        let engine = Engine::new(program, &catalog, r.inputs.len(), r.returns().len());
         self.staged.resize(catalog.metadata.len(), false);
         self.catalog = catalog;
         Ok(self.publish(Update::Replace(engine)))

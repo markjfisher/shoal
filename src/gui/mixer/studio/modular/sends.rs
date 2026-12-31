@@ -107,6 +107,7 @@ fn controls(
             .or_else(|| {
                 r.inputs
                     .iter()
+                    .chain(r.returns())
                     .find(|o| o.port.id == id)
                     .map(|o| o.port.label.clone())
             })

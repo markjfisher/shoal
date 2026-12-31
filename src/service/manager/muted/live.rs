@@ -5,6 +5,8 @@ type Discovery = std::thread::JoinHandle<Result<(i32, Option<desktop::Server>)>>
 
 #[derive(Default)]
 pub(super) struct Gate {
+    pub(super) undo: Option<(Id, session::racks::ports::Inverse)>,
+    pub(super) replacing: HashMap<Id, session::racks::ports::Inverse>,
     pub(super) discovery: Option<Discovery>,
     pub(super) generations: HashMap<Id, u64>,
 }
@@ -44,6 +46,9 @@ impl Manager {
     // Only enabled definitions can auto-bind. A failed launch, explicit
     // stop or lost authority cannot become a restart loop.
     pub(in crate::service::manager) fn bind_new(&mut self) {
+        if self.active && self.live() && self.pending.is_none() && self.fault.is_none() {
+            self.finish_ports();
+        }
         let Some(sup) = self.muted.as_ref().filter(|s| s.production()) else {
             return;
         };
@@ -56,7 +61,8 @@ impl Manager {
         let s = &self.editor.base;
         let Some(d) = s.racks.iter().flatten().find(|d| {
             let id = d.plan.id;
-            !sup.held.contains(&id)
+            !d.plan.portless()
+                && !sup.held.contains(&id)
                 && !sup.workers.contains_key(&id)
                 && !sup.failures.contains_key(&id)
                 && named(g, &name(&s.uuid, id)).is_empty()
@@ -129,5 +135,75 @@ impl Manager {
                 self.sequence = published + 1;
             }
         }
+    }
+}
+
+impl Manager {
+    fn finish_ports(&mut self) {
+        let Some(sup) = self.muted.as_mut().filter(|s| s.production()) else {
+            return;
+        };
+        let gate = sup.live_gate.as_mut().unwrap();
+        let mut done = None;
+        gate.replacing.retain(|id, _| {
+            if sup.failures.contains_key(id) {
+                return true;
+            }
+            if sup.held.contains(id) {
+                return false;
+            }
+            if sup.workers.get(id).is_some_and(|w| {
+                w.binding.is_some()
+                    && w.native.as_ref().is_some_and(|n| {
+                        n.sent > 0
+                            && n.feedback["received"] == n.sent
+                            && (!w.running || n.feedback["applied"] == n.sent)
+                    })
+            }) {
+                done = Some(*id);
+            }
+            true
+        });
+        if let Some(id) = done {
+            gate.undo = gate.replacing.remove(&id).map(|u| (id, u));
+            self.dirty = true;
+        }
+        let Some(id) = gate
+            .replacing
+            .keys()
+            .copied()
+            .find(|id| sup.failures.contains_key(id))
+        else {
+            return;
+        };
+        let inverse = gate.replacing.remove(&id).unwrap();
+        let pending = sup.recovery.pending(id);
+        let result = (|| -> Result<()> {
+            if pending {
+                return Err("Review pending native recovery".into());
+            }
+            let (old, _) = inverse.apply(&self.editor.base)?;
+            self.preflight(&old)?;
+            self.editor.stage(&old)
+        })();
+        let sup = self.muted.as_mut().unwrap();
+        // Never clear a watchdog hold or repeatedly retry a faulty worker.
+        let reason = sup.failures.get_mut(&id).unwrap();
+        match result {
+            Ok(()) => {
+                reason.push_str(" · previous ports restored · Restart to retry");
+                if !sup.local_faults.contains(&id) && !sup.held.contains(&id) {
+                    sup.failures.remove(&id);
+                }
+            }
+            Err(e) => reason.push_str(&format!(
+                " · rollback refused ({e}) · review the previous save before Restart"
+            )),
+        }
+        if sup.failures.contains_key(&id) {
+            sup.local_faults.insert(id);
+        }
+        self.sequence += 1;
+        self.dirty = true;
     }
 }

@@ -1,7 +1,7 @@
 """Private server only. Exercise the staged worker with a local Surge XT install."""
 
 from repatch import ExitStack, Repatch, REMOTE, studio, deepcopy
-import sys, subprocess, hashlib, json, os, tempfile, time
+import uuid, sys, subprocess, hashlib, json, os, tempfile, time
 from pathlib import Path
 
 # --editor runs the same live test on an isolated display using Pillow and libXtst.
@@ -310,8 +310,14 @@ with ExitStack() as stack:
         # Publish the same internal lanes, keeping the instrument, its saved
         # patch and the managed MIDI endpoint through the worker replacement.
         before = json.loads(f.session.read_bytes())
-        definition = before["racks"][0]
-        definition["plan"]["midi"]["audio_inputs"] = True
+        definition = deepcopy(before["racks"][0])
+        plan = definition["plan"]
+        plan["midi"]["instrument"] = False
+        plan["returns"] = deepcopy(plan["inputs"])
+        for raw, wet, out in zip(plan["inputs"], plan["returns"], plan["outputs"]):
+            raw["gain_db"] = 0
+            wet["port"]["id"] = str(uuid.UUID(int=uuid.UUID(raw["port"]["id"]).int ^ (1 << 127)))
+            out["sends"][0]["source"] = wet["port"]["id"]
         f.edit("rack-edit", json.dumps(definition), "--release")
         worker = f.wait(
             lambda s: s["muted_workers"][0]["state"] == "bound"
@@ -320,7 +326,8 @@ with ExitStack() as stack:
         )["muted_workers"][0]
         f.pid = worker["pid"]
         after = json.loads(f.session.read_bytes())
-        assert after["chains"] == before["chains"] and after["routes"] == before["routes"]
+        assert after["schema"] == 8 and after["routes"] == before["routes"]
+        assert after["chains"][0]["processors"] == before["chains"][0]["processors"]
         assert after["racks"][0] == definition
         inputs = [line for line in f.run("pw-link", "-r", REMOTE, "-i").splitlines()
                   if f.rack in line]
@@ -346,16 +353,53 @@ with ExitStack() as stack:
 
         assert json.loads(f.session.read_bytes())["chains"][0]["network"] == wired["network"]
         print("PASS published stereo inputs and routed both to Surge XT alongside MIDI")
+        publish(dict(modular=dict(chain=after["chains"][0], unity=False)))
+        plan["inputs"] = []
+        refusal = f.edit("rack-edit", json.dumps(definition), "--release", allow=(1, 2, 3, 4))
+        assert "Disconnect" in json.dumps(refusal), refusal
+        assert f.wait()["muted_workers"][0]["pid"] == f.pid
+        for i, inlet in enumerate(after["racks"][0]["plan"]["inputs"]):
+            port = "port-" + inlet["port"]["id"].replace("-", "")
+            target = next(line.strip() for line in inputs if port in line)
+            f.run("pw-link", "-r", REMOTE, "-d", f"tone:lane-{i}", target)
+        time.sleep(.12)
+        f.edit("rack-edit", json.dumps(definition), "--release")
+        worker = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound"
+                        and s["muted_workers"][0]["pid"] != f.pid
+                        and (s["muted_workers"][0]["native"] or {}).get("received"))["muted_workers"][0]
+        f.pid = worker["pid"]
+        restored = json.loads(f.session.read_bytes())
+        assert restored["racks"][0] == definition and restored["routes"] == before["routes"]
+        assert restored["chains"][0]["processors"] == before["chains"][0]["processors"]
+        assert not restored["chains"][0]["network"]["inputs"]
+        assert "pw-midiplay:output_1" in links()
+        print("PASS explicit zero inputs after sidechain removal")
+
+    def restart():
+        f.p = f.start(*f.base, "serve-live", str(f.server.pid),
+                      hashlib.sha256(f.session.read_bytes()).hexdigest())
+        f.wait(lambda s: not s["studio"]["scanning"], timeout=15)
+        f.edit("activate")
+        f.pid = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound")["muted_workers"][0]["pid"]
+
+    if not display:
+        player.terminate()
+        player.wait(timeout=5)
+        time.sleep(.2)
+        f.stop()
+        restart()
+        f.run("pw-link", "-r", REMOTE, pin, "receiver:lane-0")
+        f.start(*player.args)
+        def sounding(s):
+            w = s["muted_workers"][0]
+            return w["pid"] == f.pid and w["native"] and w["native"]["meters"] and min(
+                (o["peak"] for o in w["native"]["meters"]["outputs"]), default=0
+            ) > 0.001
+        f.wait(sounding, timeout=6)
+        print("PASS post-migration restart, saved MIDI route and stereo audio")
     if display:
-        # The transient MIDI player disconnects after note release. Wait for
-        # that topology change before requesting a revision-checked save.
+        # Wait for the transient MIDI player to disconnect before a reviewed save.
         player.wait(timeout=8)
-        def restart():
-            f.p = f.start(*f.base, "serve-live", str(f.server.pid),
-                          hashlib.sha256(f.session.read_bytes()).hexdigest())
-            f.wait(lambda s: not s["studio"]["scanning"], timeout=15)
-            f.edit("activate")
-            f.pid = f.wait(lambda s: s["muted_workers"][0]["state"] == "bound")["muted_workers"][0]["pid"]
         # Optional deterministic audio check on the stock XT 1.3.4 Templates
         # bank. The rack transposes MIDI 48 up one octave to middle C.
         wave = os.getenv("SHOAL_TEST_WAVE")

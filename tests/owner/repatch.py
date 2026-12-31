@@ -15,13 +15,13 @@ from lab import Lab, REMOTE
 
 class Repatch(Fixture):
     def __init__(
-        self, stack, setup=None, *, runtime_info=False, vst3=None, display=None
+        self, stack, setup=None, *, runtime_info=False, vst3=None, display=None, kit="target/studio-kit"
     ):
         self.__dict__.update(vars(Lab(stack)))
         self.socket = self.root / REMOTE
         self.session = self.root / "studio.json"
         self.base = [
-            "target/studio-kit/shoal-engine",
+            str(Path(kit) / "shoal-engine"),
             "--remote",
             self.socket,
             "--session",

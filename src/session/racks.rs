@@ -39,7 +39,11 @@ pub fn stereo_peer(r: &Rack, address: shoal::dsp::Address) -> Option<shoal::dsp:
         _ => return None,
     };
     let unique = |channel: &str| {
-        let mut ids = ports(r)
+        let mut ids = r
+            .returns()
+            .iter()
+            .map(|i| (false, &i.port))
+            .chain(r.outputs.iter().map(|o| (true, &o.port)))
             .filter(|(out, p)| *out == output && p.channel.as_deref() == Some(channel))
             .map(|(_, p)| p.id);
         let id = ids.next()?;
@@ -63,6 +67,7 @@ pub fn stereo_peer(r: &Rack, address: shoal::dsp::Address) -> Option<shoal::dsp:
 struct Budget {
     ports: usize,
     bytes: usize,
+    return_bytes: usize,
 }
 impl Budget {
     fn charge(&mut self, ports: usize, bytes: usize) -> Result<()> {
@@ -91,9 +96,24 @@ pub fn validate(s: &Session) -> Result<()> {
         if plans.insert(r.id, r).is_some() {
             return Err(format!("Duplicate rack {}", r.id));
         }
+        if r.returns.is_some()
+            && (s.schema < 8
+                || !s
+                    .chains
+                    .iter()
+                    .flatten()
+                    .any(|c| c.rack == r.id && c.network.is_some()))
+        {
+            return Err("Independent mixer returns require a schema 8 modular graph".into());
+        }
         let bytes = r
             .plan_bytes()
             .map_err(|e| format!("Rack {} · {e:?}", r.id))?;
+        budget.return_bytes +=
+            r.returns.iter().flatten().count() * shoal::dsp::MAX_FRAMES * size_of::<f32>();
+        if budget.return_bytes > PORTS * shoal::dsp::MAX_FRAMES * size_of::<f32>() {
+            return Err("Session exceeds rack return buffer budget".into());
+        }
         budget.charge(ports(r).count(), bytes)?;
     }
     let mut pins = HashMap::new();
@@ -247,8 +267,11 @@ pub fn describe(s: &Session) -> Vec<String> {
                 ));
             }
         }
-        for input in &r.inputs {
-            lines.push(format!("  {} · gain {} dB", input.port.id, input.gain_db));
+        for input in r.returns() {
+            lines.push(format!(
+                "  {} · return gain {} dB",
+                input.port.id, input.gain_db
+            ));
         }
         for stage in &r.stages {
             match &stage.stage {
@@ -315,9 +338,43 @@ fn boundary(r: &Rack) -> Vec<(Id, bool, &Option<String>)> {
     ports(r).map(|(out, p)| (p.id, out, &p.channel)).collect()
 }
 
+pub fn check_removed_links(
+    old: &Rack,
+    next: &Rack,
+    binding: &[(Id, crate::model::Token, u64)],
+    graph: &crate::graph::Graph,
+) -> Result<()> {
+    for (_, p) in ports(old) {
+        if !ports(next).any(|(_, q)| q.id == p.id)
+            && let Some((_, token, _)) = binding.iter().find(|(id, ..)| *id == p.id)
+            && graph
+                .wires
+                .iter()
+                .any(|l| l.from.1 == *token || l.to.1 == *token)
+        {
+            return Err(format!(
+                "Disconnect {} before removing or replacing this port",
+                p.label
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn disruptive(a: &Rack, b: &Rack) -> bool {
+    let midi = |r: &Rack| r.midi.as_ref().map(|m| (m.listen, m.send, m.transpose));
+    boundary(a) != boundary(b)
+        || a.inputs.len() != b.inputs.len()
+        || a.outputs.len() != b.outputs.len()
+        || midi(a) != midi(b)
+        || ports(a)
+            .zip(ports(b))
+            .any(|((_, p), (_, q))| a.is_midi(p) != b.is_midi(q))
+}
+
 pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
     if old.schema < 2
-        || new.schema != old.schema
+        || (new.schema != old.schema && !(old.schema >= 3 && new.schema == 8))
         || old.uuid != new.uuid
         || old.revision != new.revision
     {
@@ -335,7 +392,7 @@ pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
         let key = id.to_string();
         let replacement = next.remove(&id);
         if let Some(after) = replacement {
-            if boundary(&d.plan) == boundary(&after.plan) && d.plan.midi == after.plan.midi {
+            if !disruptive(&d.plan, &after.plan) {
                 if d != after {
                     lines.push(format!("Edit {id} · stable boundary"))
                 }
@@ -392,6 +449,9 @@ pub fn diff(old: &Session, new: &Session) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+#[cfg(feature = "service")]
+pub mod ports;
+
 // D2 may re-order surviving ports and change display text, but cannot use a
 // definition edit to send control changes or rewrite a processing stage.
 #[cfg(feature = "service")]
@@ -401,6 +461,16 @@ pub(crate) fn configure(
     replacement: Option<Definition>,
     create: bool,
 ) -> Result<(Session, bool)> {
+    if let Some(d) = &replacement
+        && (d.plan.returns.is_some()
+            || base
+                .racks
+                .iter()
+                .flatten()
+                .any(|r| r.plan.id == id && r.plan.returns.is_some()))
+    {
+        return ports::configure(base, id, d.clone(), create);
+    }
     let mut draft = base.clone();
     let defs = draft.racks.as_mut().ok_or("Upgrade first")?;
     let at = defs.iter().position(|d| d.plan.id == id);
@@ -429,7 +499,7 @@ pub(crate) fn configure(
                 .and_then(|r| r.inputs.iter().find(|x| x.port.id == i.port.id))
                 .map_or(0., |x| x.gain_db);
             if gain != i.gain_db {
-                return Err("Input gain cannot be changed here".into());
+                return Err("Return gain cannot be changed here".into());
             }
         }
         for o in &d.plan.outputs {
@@ -456,21 +526,7 @@ pub(crate) fn configure(
                 return Err("Disconnect the rack’s Inputs cables in Graph before hiding stereo audio inputs".into());
             }
             let next: Vec<_> = d.plan.inputs.iter().map(|b| b.port.clone()).collect();
-            // The outer wet returns follow the stable inlet IDs. New pins
-            // start silent. An occupied pin cannot disappear as a side effect.
-            for e in &mut g.cables {
-                for pin in [&mut e.from, &mut e.to] {
-                    if pin.0 == id {
-                        let prev = g.inputs[pin.1].id;
-                        pin.1 = next
-                            .iter()
-                            .position(|b| b.id == prev)
-                            .ok_or("Disconnect the affected graph pin before removing it")?;
-                    }
-                }
-            }
-            g.inputs.clone_from(&next);
-            g.outputs = next;
+            g.reshape(next.clone(), next)?;
         }
         // Apply once, after checking the blank boundary. Never infer intent
         // from an empty send list on edits, reloads or recovery.
@@ -532,6 +588,7 @@ mod tests {
         let d = Definition {
             name: "Split".into(),
             plan: Rack {
+                returns: None,
                 midi: None,
                 id,
                 inputs: vec![Inlet {
@@ -816,7 +873,14 @@ pub fn duplicate(doc: &mut Session, source: Id) -> Result<Id> {
         remap.insert(a.port.id, b.id);
         a.port.id = b.id;
     }
-    g.outputs.clone_from(&g.inputs);
+    if let Some(wet) = &mut r.returns {
+        for (a, b) in wet.iter_mut().zip(&g.outputs) {
+            remap.insert(a.port.id, b.id);
+            a.port.id = b.id;
+        }
+    } else {
+        g.outputs.clone_from(&g.inputs);
+    }
     for stage in &mut r.stages {
         let id = fresh()?;
         remap.insert(stage.id, id);

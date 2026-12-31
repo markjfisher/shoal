@@ -120,79 +120,95 @@ impl Editor {
         a: &mut Option<Action>,
     ) {
         let b = self.boundary.as_mut().unwrap();
-        ui.heading("Named boundaries");
-        ui.label("Retained pins keep their IDs. Disconnect pins before removing them.");
-        let preset = ui
-            .horizontal(|ui| {
-                if ui.button("Mono").clicked() {
-                    Some(1)
-                } else if ui.button("Stereo").clicked() {
-                    Some(2)
-                } else {
-                    None
-                }
-            })
-            .inner;
-        for (src, list) in [(false, &mut b.inputs), (true, &mut b.outputs)] {
-            let name = if src { "Out" } else { "In" };
-            ui.strong(name);
-            let mut n = preset.unwrap_or(list.len());
-            ui.add(DragValue::new(&mut n).range(0..=64));
-            list.truncate(n);
-            while list.len() < n {
-                let Ok(id) = fresh() else { return };
-                list.push(shoal::dsp::Port {
-                    id,
-                    label: format!("{name} {}", list.len() + 1),
-                    channel: None,
-                });
-            }
-            let mut up = None;
-            for (i, port) in list.iter_mut().enumerate() {
-                if let Some(n) = preset {
-                    port.channel = (n == 2).then(|| if i == 0 { "FL" } else { "FR" }.into())
-                }
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(i > 0, Button::new("Up"))
-                        .on_hover_text("Move this port up")
-                        .clicked()
-                    {
-                        up = Some(i)
-                    }
-                    let channel = 100.;
-                    let label =
-                        (ui.available_width() - channel - ui.spacing().item_spacing.x - 20.)
-                            .max(60.);
-                    ui.add(TextEdit::singleline(&mut port.label).desired_width(label));
-                    let mut s = port.channel.clone().unwrap_or_default();
-                    if ui
-                        .add(
-                            TextEdit::singleline(&mut s)
-                                .hint_text("Channel")
-                                .desired_width(channel),
-                        )
-                        .changed()
-                    {
-                        port.channel = (!s.is_empty()).then_some(s)
-                    }
-                });
-            }
-            if let Some(i) = up {
-                list.swap(i - 1, i)
+        ui.heading(format!(
+            "{} / Manage ports",
+            g.node(b.id).map_or("Rack", |n| n.name.as_str())
+        ));
+        ui.label("Parent rack only · inherits MIDI. Disconnect pins before removing them.");
+        for (title, list) in [
+            ("Audio inputs", &mut b.inputs),
+            ("Audio outputs", &mut b.outputs),
+        ] {
+            if let Err(e) = ui
+                .add_enabled_ui(edit, |ui| {
+                    crate::gui::boundary::rows(ui, title, list, |p| p, |p| p)
+                })
+                .inner
+            {
+                ui.colored_label(GOLD, e);
+                return;
             }
         }
-        ui.strong("Parent connections");
-        for e in &g.cables {
-            if e.to.0 == b.id || e.from.0 == b.id {
-                ui.label(format!(
-                    "{} to {}",
-                    title(g, e.from, true),
-                    title(g, e.to, false)
-                ));
+        if !edit {
+            ui.label("Enable Managed Edit and finish pending changes to edit ports.");
+        }
+        let mut ready = edit;
+        if let Some(child) = g.scope(b.id) {
+            ui.strong("Internal connections");
+            for e in &child.cables {
+                if e.to.0 == b.id || e.from.0 == b.id {
+                    ui.label(format!(
+                        "{} to {}",
+                        title(child, e.from, true),
+                        title(child, e.to, false)
+                    ));
+                }
+            }
+            ui.strong("Parent connections");
+            for e in &g.cables {
+                if e.to.0 == b.id || e.from.0 == b.id {
+                    ui.label(format!(
+                        "{} to {}",
+                        title(g, e.from, true),
+                        title(g, e.to, false)
+                    ));
+                }
+            }
+            for scope in [g, child] {
+                use shoal::latency::{Join, Rule};
+                for t in &scope.timing {
+                    if let Rule::Off(Join::Cable(to)) | Rule::Delay(Join::Cable(to), ..) = t
+                        && to.0 == b.id
+                    {
+                        ui.label(format!("Timing at {}", title(scope, *to, false)));
+                    }
+                    if let Rule::Delay(Join::Cable(_), from, n) = t
+                        && from.0 == b.id
+                    {
+                        ui.label(format!(
+                            "Delay from {} · {n} frames",
+                            title(scope, *from, true)
+                        ));
+                    }
+                }
+            }
+            // Review removals by identity on both sides. The authoritative
+            // graph edit validates timing rules and remaps both scopes.
+            for (input, old, new) in [
+                (true, &child.inputs, &b.inputs),
+                (false, &child.outputs, &b.outputs),
+            ] {
+                for (i, port) in old.iter().enumerate() {
+                    let pin = Pin(b.id, i);
+                    if !new.iter().any(|p| p.id == port.id)
+                        && (child
+                            .cables
+                            .iter()
+                            .any(|e| if input { e.from == pin } else { e.to == pin })
+                            || g.cables
+                                .iter()
+                                .any(|e| if input { e.to == pin } else { e.from == pin }))
+                    {
+                        ui.colored_label(
+                            GOLD,
+                            format!("Disconnect {} before removing it", port.label),
+                        );
+                        ready = false;
+                    }
+                }
             }
         }
-        if click(ui, p, edit, "Apply ports", "apply_ports") {
+        if click(ui, p, ready, "Apply ports", "apply_ports") {
             *a = Some(Action::Boundary(Box::new(self.boundary.take().unwrap())))
         }
         if click(ui, p, true, "Cancel", "cancel_ports") {

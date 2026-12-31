@@ -299,7 +299,7 @@ impl Plan {
         }
         let mut wet = vec![Age::Known(0); r.inputs.len()];
         if let Some(g) = g {
-            wet = g.compile(r, ps)?.timing(&mut t, ps, &wet);
+            wet = g.compile(r, ps)?.timing(g, &mut t, ps, &wet);
         } else {
             for p in ps {
                 let lane = |id| r.inputs.iter().position(|x| x.port.id == id);
@@ -369,8 +369,19 @@ impl Plan {
         (age, by_pin)
     }
     pub(crate) fn join(&mut self, j: Join, xs: &[(Pin, Age)]) -> (Age, Vec<usize>) {
-        let off = self.rules.contains(&Rule::Off(j));
-        let manual = self.rules.iter().any(
+        self.join_in(None, j, xs)
+    }
+    pub(crate) fn join_in(
+        &mut self,
+        scope: Option<&Network>,
+        j: Join,
+        xs: &[(Pin, Age)],
+    ) -> (Age, Vec<usize>) {
+        // Parent and child can address opposite sides of the same node at
+        // index zero. A cable override is local to its owning graph.
+        let rules = scope.map_or(&self.rules, |g| &g.timing);
+        let off = rules.contains(&Rule::Off(j));
+        let manual = rules.iter().any(
             |r| matches!(r,Rule::Delay(k,p,_) if *k==j && xs.iter().any(|(source,_)|source==p)),
         );
         let uncertain = xs
@@ -383,7 +394,7 @@ impl Plan {
                 let delay = if off || a == Age::Empty {
                     0
                 } else if manual {
-                    self.rules
+                    rules
                         .iter()
                         .find_map(|r| match r {
                             Rule::Delay(k, p, v) if *k == j && *p == pin => Some(*v),
@@ -419,7 +430,30 @@ impl Plan {
                 _ => Age::Mixed,
             };
             let i = self.lines.len();
-            self.keys.insert((j, b.from), i);
+            // Delay history follows boundary identities through a swap.
+            // Processor pins retain their verified descriptor index.
+            let key = if let (Some(g), Join::Cable(to)) = (scope, j) {
+                let stable = |pin: Pin, source: bool| {
+                    let ports = if pin.0 == g.id {
+                        if source { &g.inputs } else { &g.outputs }
+                    } else if let Some(crate::network::Kind::Rack(child)) =
+                        g.node(pin.0).map(|n| &n.kind)
+                    {
+                        if source {
+                            &child.outputs
+                        } else {
+                            &child.inputs
+                        }
+                    } else {
+                        return pin;
+                    };
+                    Pin(ports[pin.1].id, 0)
+                };
+                (Join::Cable(stable(to, false)), stable(b.from, true))
+            } else {
+                (j, b.from)
+            };
+            self.keys.insert(key, i);
             let n = b.delay as usize;
             self.used += n;
             self.lines.push(Line {

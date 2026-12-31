@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Boundary {
     rack: Id,
     pub inputs: Vec<(Id, Option<String>)>,
+    pub returns: Vec<Id>,
     pub outputs: Vec<(Id, Option<String>)>,
 }
 
@@ -84,8 +85,11 @@ impl Compiler {
     }
 }
 fn validate(r: &Rack) -> Result<(), Error> {
-    if !(1..=MAX_PORTS).contains(&r.inputs.len())
-        || !(1..=MAX_PORTS).contains(&r.outputs.len())
+    if r.inputs.len() > MAX_PORTS
+        || r.outputs.len() > MAX_PORTS
+        || r.returns().len() > MAX_PORTS
+        || r.returns.is_none() && (r.inputs.is_empty() || r.outputs.is_empty())
+        || r.returns.is_some() && r.inputs.iter().any(|i| i.gain_db != 0.)
         || r.stages.len() > MAX_STAGES
     {
         return Err(Error::Limit);
@@ -110,7 +114,9 @@ fn validate(r: &Rack) -> Result<(), Error> {
             || m.send > 16
             || !(-48..=48).contains(&m.transpose)
             || r.midi_ports().any(|p| p.channel.is_some())
-            || m.output.is_some() && !m.instrument
+            || r.returns.is_some() && (m.instrument || m.audio_inputs)
+            || r.returns.is_none() && m.output.is_some() && !m.instrument
+            || r.external(true).count() > MAX_PORTS
             || m.audio_inputs && (!m.instrument || m.output.is_some())
             || m.instrument && (r.inputs.len() != 2 || r.outputs.len() != 2)
             || r.external(false).count() > MAX_PORTS)
@@ -121,6 +127,7 @@ fn validate(r: &Rack) -> Result<(), Error> {
     for id in std::iter::once(r.id)
         .chain(r.midi_ports().map(|p| p.id))
         .chain(r.inputs.iter().map(|i| i.port.id))
+        .chain(r.returns.iter().flatten().map(|i| i.port.id))
         .chain(r.stages.iter().map(|p| p.id))
         .chain(r.outputs.iter().map(|o| o.port.id))
     {
@@ -132,6 +139,7 @@ fn validate(r: &Rack) -> Result<(), Error> {
         .inputs
         .iter()
         .map(|i| &i.port)
+        .chain(r.returns.iter().flatten().map(|i| &i.port))
         .chain(r.outputs.iter().map(|o| &o.port))
         .chain(r.midi_ports())
     {
@@ -154,8 +162,8 @@ pub(super) fn compile(r: &Rack) -> Result<(Boundary, Catalog, Program), Error> {
         values: vec![],
     };
     // The first N scalar slots and gain parameters always correspond to the
-    // declared input order, regardless of which inputs will be connected.
-    for (i, input) in r.inputs.iter().enumerate() {
+    // declared wet return order, regardless of which inputs will be connected.
+    for (i, input) in r.returns().iter().enumerate() {
         c.slots.insert(input.port.id, i);
         c.parameter(input.port.id, Key::Gain, Value::Number(input.gain_db))?;
     }
@@ -186,16 +194,21 @@ pub(super) fn compile(r: &Rack) -> Result<(Boundary, Catalog, Program), Error> {
             }),
             Stage::Mix(sends) => Instruction::Mix(c.mix(p.id, sends)?),
         };
-        c.slots.insert(p.id, r.inputs.len() + stages.len());
+        c.slots.insert(p.id, r.returns().len() + stages.len());
         stages.push(op);
     }
     let mut outputs = Vec::new();
     for o in &r.outputs {
         let id = o.port.id;
-        let dry = o.dry_input.map(|key| c.slot(key)).transpose()?;
-        if dry.is_some_and(|i| i >= r.inputs.len()) {
-            return Err(Error::MissingSource);
-        }
+        let dry = o
+            .dry_input
+            .map(|key| {
+                r.inputs
+                    .iter()
+                    .position(|i| i.port.id == key)
+                    .ok_or(Error::MissingSource)
+            })
+            .transpose()?;
         outputs.push(Strip {
             wet: c.mix(id, &o.sends)?,
             dry,
@@ -205,6 +218,7 @@ pub(super) fn compile(r: &Rack) -> Result<(Boundary, Catalog, Program), Error> {
         });
     }
     let boundary = Boundary {
+        returns: r.returns().iter().map(|i| i.port.id).collect(),
         rack: r.id,
         inputs: r
             .inputs
@@ -249,6 +263,7 @@ mod ownership {
             channel: None,
         };
         let rack = Rack {
+            returns: None,
             midi: None,
             id: Id(1),
             inputs: vec![Inlet {

@@ -79,6 +79,7 @@ struct Stats {
 }
 mod alignment;
 struct Swap {
+    lanes: Vec<Vec<f32>>,
     timing: alignment::Active,
     // Empty destination capacity, new instances and a bounded move list are
     // prepared together. Old handles travel back in the retired schedule.
@@ -125,7 +126,7 @@ struct Audio {
     next: Arc<Pending>,
     retired: Producer<Box<Swap>>,
     raw: Vec<Vec<f32>>,
-    lanes: Vec<Vec<f32>>,
+
     outs: Vec<Vec<f32>>,
     progress: Progress,
     reports: Producer<Progress>,
@@ -155,6 +156,7 @@ impl Owner {
         let stats = Arc::new(Stats::default());
         let (timing, active) = alignment::pair(&r.job, e.timing, e.latency);
         let schedule = Swap {
+            lanes: vec![vec![0.; MAX_FRAMES]; e.plan.returns().len()],
             timing: active,
             units: e.units,
             prepared: vec![],
@@ -172,7 +174,7 @@ impl Owner {
             active: schedule,
             next: next.clone(),
             retired: back,
-            lanes: raw.clone(),
+
             raw,
             outs: vec![vec![0.; MAX_FRAMES]; e.plan.outputs.len()],
             progress: Progress::default(),
@@ -215,6 +217,9 @@ impl Owner {
             || q.paths.len() != q.processors.len()
             || q.paths.len() > MAX_INSTANCES
             || q.plan.id != old.plan.id
+            || q.plan.inputs.len() != old.plan.inputs.len()
+            || q.plan.outputs.len() != old.plan.outputs.len()
+            || (q.plan.returns.is_some() && q.network.is_none())
         {
             return Err("Invalid native publication".into());
         }
@@ -300,6 +305,7 @@ impl Owner {
             let (timing, active) = alignment::pair(q, plan, values);
             self.timing = timing;
             let swap = Swap {
+                lanes: vec![vec![0.; MAX_FRAMES]; q.plan.returns().len()],
                 timing: active,
                 program,
                 processors: q.processors.clone(),
@@ -409,10 +415,12 @@ impl Audio {
                 return false;
             }
         }
-        for (i, (raw, wet)) in self.raw.iter_mut().zip(&mut self.lanes).enumerate() {
+        for (i, raw) in self.raw.iter_mut().enumerate() {
             raw[..n].copy_from_slice(&b.inputs[i][..n]);
-            for (x, y) in wet[..n].iter_mut().zip(raw) {
-                *x = if y.is_finite() { *y } else { 0. };
+            if self.active.program.is_none() {
+                for (x, y) in self.active.lanes[i][..n].iter_mut().zip(raw) {
+                    *x = if y.is_finite() { *y } else { 0. };
+                }
             }
         }
         self.active.timing.boundary();
@@ -423,7 +431,7 @@ impl Audio {
             &mut self.renderer,
             &self.raw,
             0,
-            &mut self.lanes,
+            &mut self.active.lanes,
             &mut self.outs,
             n,
         ) else {
@@ -543,7 +551,19 @@ impl Handles {
             None => None,
         };
         if let Some(r) = request {
-            if r.job.plan.inputs.len() != ni as usize || r.job.plan.outputs.len() != no as usize {
+            if r.job
+                .plan
+                .external(false)
+                .filter(|p| !r.job.plan.is_midi(p))
+                .count()
+                != ni as usize
+                || r.job
+                    .plan
+                    .external(true)
+                    .filter(|p| !r.job.plan.is_midi(p))
+                    .count()
+                    != no as usize
+            {
                 return Err("Port mismatch".into());
             }
             if let Some(owner) = &mut c.owner {
@@ -812,6 +832,7 @@ fn simple_request(sequence: u64) -> Request {
         channel: None,
     };
     let plan = Rack {
+        returns: None,
         midi: None,
         id: Id(1),
         inputs: vec![Inlet {
@@ -1015,7 +1036,10 @@ fn effect_handover() {
             assert_eq!(d5_render(audio, &mut b, &cycle, 0, 0), 0);
             d5_complete(audio, 0);
             assert_eq!(audit.change(), stats_alloc::Stats::default());
-            audio.lanes[0][..512].iter().map(|x| x.abs()).sum::<f32>()
+            audio.active.lanes[0][..512]
+                .iter()
+                .map(|x| x.abs())
+                .sum::<f32>()
         };
         let before = render(&mut audio);
         assert!(before > 0.);

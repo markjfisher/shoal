@@ -137,12 +137,12 @@ impl Draft {
             ) {
                 row.dry_input = None;
             }
-            for (i, x) in s.0.iter().take(r.inputs.len()).enumerate() {
+            for (i, x) in r.inputs.iter().enumerate() {
                 if p.clicked(
-                    ui.selectable_label(row.dry_input == Some(x.id), &x.name),
+                    ui.selectable_label(row.dry_input == Some(x.port.id), &x.port.label),
                     &format!("dry{i}"),
                 ) {
-                    row.dry_input = Some(x.id);
+                    row.dry_input = Some(x.port.id);
                 }
             }
         });
@@ -213,7 +213,7 @@ impl Draft {
                     if self.review {
                         ui.separator();
                         ui.strong(destination(r, i));
-                        let dry = |id: Option<KeyId>| id.map(|k| s.name(k)).unwrap_or("Silence");
+                        let dry = |id: Option<KeyId>| dry_name(r, id);
                         ui.label(format!(
                             "Before   {}   /   Dry · {}",
                             s.sum(&o.sends),
@@ -269,7 +269,7 @@ impl Draft {
             if let Some(reason) = &self.refusal {
                 ui.colored_label(GOLD, reason);
             }
-            ui.colored_label(GOLD,"Dry bypass skips input gain, wet processing and trim. Output mute and safety silence win.");
+            ui.colored_label(GOLD,"Dry bypass skips return gain, wet processing and trim. Output mute and safety silence win.");
             p.clicked(
                 ui.checkbox(&mut self.dry_checked, "I reviewed the resulting dry paths"),
                 "map_checked",

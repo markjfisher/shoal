@@ -30,19 +30,11 @@ fn context(s: &Session, id: Id) -> Result<(&Chain, String, String)> {
         .flatten()
         .find(|d| d.plan.id == id)
         .and_then(|d| d.plan.midi.as_ref())
-        .filter(|m| m.instrument)
         .ok_or("Missing instrument")?;
     let [p] = c.processors.as_slice() else {
         return Err("Changed chain".into());
     };
-    if c.network.is_none()
-        || p.plugin.format != "VST3"
-        || !p
-            .plugin
-            .metadata
-            .as_ref()
-            .is_some_and(|m| m.editor == Some(true) && m.midi)
-    {
+    if !shoal::plugins::live_instrument(true, c.network.is_some(), p) {
         return Err("Unsupported instrument".into());
     }
     // Bind to the signal path and verified sound. Mixer levels, saved
@@ -123,6 +115,9 @@ pub(in crate::service::manager::muted) struct Recovery {
     damaged: Option<String>,
 }
 impl Recovery {
+    pub(in crate::service::manager::muted) fn pending(&self, id: Id) -> bool {
+        self.error.is_some() || !self.rows[id.to_string()].is_null()
+    }
     pub(in crate::service::manager::muted) fn report(&self, v: &mut Value) {
         if !self.rows.is_null() {
             v["patch_recovery"] = self.rows.clone();
@@ -331,6 +326,15 @@ mod tests {
         s.revision += 1;
         s.racks.as_mut().unwrap()[0].plan.outputs[0].mute = true;
         assert!(c.check(&s, id).is_ok());
+        let mut other = s.clone();
+        other.racks.as_mut().unwrap()[0]
+            .plan
+            .midi
+            .as_mut()
+            .unwrap()
+            .instrument = false;
+        assert!(context(&other, id).is_ok());
+        assert!(c.check(&other, id).is_err());
         let mut other = s.clone();
         other.uuid = session::uuid().unwrap();
         assert!(c.check(&other, id).is_err());

@@ -56,7 +56,14 @@ impl Unit {
             mapped = p.clone();
             let ni = p.plugin.audio(true).count();
             let no = p.plugin.audio(false).count();
-            let sample = local.inputs.first().ok_or("Missing input")?.clone();
+            let sample = dsp::Inlet {
+                port: dsp::Port {
+                    id: dsp::Id(1),
+                    label: "Scratch".into(),
+                    channel: None,
+                },
+                gain_db: 0.,
+            };
             local.inputs.resize(ni.max(no), sample);
             for (i, b) in local.inputs.iter_mut().enumerate() {
                 b.port.id = dsp::Id(i as u128 + 1)
@@ -149,6 +156,9 @@ impl Engine {
     fn load(q: &Job, probe: Probe) -> Result<Self> {
         if q.rate != RATE {
             return Err("Offline plugin studio requires 48 kHz".into());
+        }
+        if q.plan.returns.is_some() && q.network.is_none() {
+            return Err("Independent returns require a graph".into());
         }
         if q.paths.len() != q.processors.len() || q.paths.len() > MAX_INSTANCES {
             return Err("Invalid chain".into());
@@ -284,7 +294,7 @@ impl Engine {
             self.timing = t;
         }
         let count = r.inputs.len();
-        let mut lanes = vec![vec![0.; MAX_FRAMES]; count];
+        let mut lanes = vec![vec![0.; MAX_FRAMES]; r.returns().len()];
         let mut outputs = vec![vec![0.; MAX_FRAMES]; r.outputs.len()];
         let capture = q.samples.is_some();
         let data = q.samples.unwrap_or_else(|| {
@@ -302,7 +312,7 @@ impl Engine {
                 })
                 .collect()
         });
-        let len = data.first().map_or(0, Vec::len);
+        let len = data.first().map_or(4800, Vec::len);
         if !(1..=4800).contains(&len)
             || data.len() != count
             || data
@@ -311,7 +321,7 @@ impl Engine {
         {
             return Err("Invalid input block".into());
         }
-        let mut wet = vec![Vec::new(); count];
+        let mut wet = vec![Vec::new(); lanes.len()];
         let mut final_audio = vec![Vec::new(); r.outputs.len()];
         let mut pos = 0;
         let mut run_ns = 0u128;
@@ -323,8 +333,10 @@ impl Engine {
             let n = (len - pos).min(schedule[self.block % schedule.len()]);
             self.block += 1;
             sizes.push(n);
-            for (plane, source) in lanes.iter_mut().zip(&data) {
-                plane[..n].copy_from_slice(&source[pos..pos + n]);
+            if self.program.is_none() {
+                for (plane, source) in lanes.iter_mut().zip(&data) {
+                    plane[..n].copy_from_slice(&source[pos..pos + n]);
+                }
             }
             #[cfg(test)]
             let audit = stats_alloc::Region::new(ALLOC);
@@ -467,7 +479,7 @@ fn render_block(
     if let Some(program) = program {
         let mut failed = None;
         elapsed += program
-            .process_timed(lanes, n, Some(timing), |i, scratch| {
+            .process_into(raw, pos, lanes, n, Some(timing), |i, scratch| {
                 units[i]
                     .process(scratch, n)
                     .inspect_err(|_| failed = Some(i))
@@ -480,10 +492,7 @@ fn render_block(
             timing.restore_inputs(i, lanes, n);
         }
     }
-    let mut ins = raw
-        .iter()
-        .zip(lanes)
-        .map(|(r, w)| Input::Processed(&r[pos..pos + n], &w[..n]));
+    let mut ins = raw.iter().map(|r| Input::Audio(&r[pos..pos + n]));
     let ins: [_; dsp::MAX_PORTS] =
         std::array::from_fn(|_| ins.next().unwrap_or(Input::Disconnected));
     let count = outputs.len();
@@ -494,11 +503,12 @@ fn render_block(
             .map_or(Output::Disconnected, |p| Output::Audio(&mut p[..n]))
     });
     renderer
-        .render_timed(
+        .render_returns(
             RATE,
             n,
             true,
             &ins[..raw.len()],
+            Some(lanes),
             &mut outs[..count],
             Some(timing),
         )

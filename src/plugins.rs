@@ -781,3 +781,12 @@ pub mod diagnostic {
             })
     }
 }
+
+pub fn live_instrument(midi: bool, modular: bool, p: &Instance) -> bool {
+    midi && modular
+        && p.plugin.format == "VST3"
+        && p.plugin
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.editor == Some(true) && m.midi)
+}

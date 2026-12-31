@@ -34,7 +34,7 @@ impl Strip {
 }
 
 fn outputs(r: &Rack) -> Option<(&Outlet, Option<&Outlet>)> {
-    if r.midi.as_ref().is_some_and(|m| m.output.is_some()) {
+    if r.returns.is_none() && r.midi.as_ref().is_some_and(|m| m.output.is_some()) {
         return None;
     }
     match r.outputs.as_slice() {

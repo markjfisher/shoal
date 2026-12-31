@@ -373,6 +373,14 @@ impl Supervisor {
     pub fn report(&self, s: &Session, v: &mut Value) {
         #[cfg(feature = "production")]
         self.recovery.report(v);
+        #[cfg(feature = "production")]
+        if let Some(gate) = &self.live_gate
+            && let Some((id, undo)) = &gate.undo
+            && undo.revision == s.revision
+            && !gate.replacing.contains_key(id)
+        {
+            v["undo_ports"] = json!(id);
+        }
         let mut rows = vec![];
         for d in s.racks.iter().flatten() {
             let id = d.plan.id;
@@ -879,6 +887,12 @@ impl Manager {
                 sup.workers.remove(&key);
                 return Ok("Stopped and reaped".into());
             }
+            if d.plan.portless() {
+                if id.is_some() {
+                    return Err("Add a port before starting this rack".into());
+                }
+                continue;
+            }
             if sup.workers.contains_key(&key) {
                 if id.is_some() {
                     return Err("Stop before restarting".into());
@@ -1105,7 +1119,13 @@ impl Manager {
         }
         sup.verified_socket(&self.remote)?;
         let arg = msg.argument.as_deref().ok_or("Missing definition")?;
-        let (id, d) = if msg.op == "rack-remove" {
+        let undo = msg.op == "rack-edit" && arg.starts_with("undo:");
+        let (id, d) = if undo {
+            (
+                serde_json::from_value(json!(&arg[5..])).map_err(|_| "Expected undo rack UUID")?,
+                None,
+            )
+        } else if msg.op == "rack-remove" {
             (
                 serde_json::from_value(json!(arg)).map_err(|_| "Expected rack UUID")?,
                 None,
@@ -1118,7 +1138,46 @@ impl Manager {
         if sup.workers.get(&id).is_some_and(|w| w.adjustment.is_some()) {
             return Err("Cancel or save the temporary target first".into());
         }
-        let (draft, disruptive) = session::racks::configure(base, id, d, msg.op == "rack-create")?;
+        #[cfg(feature = "production")]
+        if sup.production() && (sup.recovery.pending(id) || sup.patch_owner(id).is_some()) {
+            return Err("Resolve pending native patch recovery before editing ports".into());
+        }
+        #[cfg(feature = "production")]
+        if sup
+            .live_gate
+            .as_ref()
+            .is_some_and(|g| g.replacing.contains_key(&id))
+        {
+            return Err("Wait for this rack to finish restarting".into());
+        }
+        let (draft, disruptive) = if undo {
+            #[cfg(feature = "production")]
+            {
+                sup.port_inverse(id)?.apply(base)?
+            }
+            #[cfg(not(feature = "production"))]
+            {
+                return Err("Requires live studio".into());
+            }
+        } else {
+            session::racks::configure(base, id, d, msg.op == "rack-create")?
+        };
+        #[cfg(feature = "production")]
+        let inverse = if sup.production() && msg.op == "rack-edit" && draft != *base {
+            session::racks::ports::Inverse::capture(base, id)
+        } else {
+            None
+        };
+        #[cfg(feature = "production")]
+        if sup.production()
+            && let Some(c) = draft.chains.iter().flatten().find(|c| c.rack == id)
+            && let Some(r) = draft.racks.iter().flatten().find(|d| d.plan.id == id)
+        {
+            self.studio
+                .as_ref()
+                .ok_or("Missing studio")?
+                .validate_native(c, &r.plan)?;
+        }
         let g = self.view.graph.as_deref().ok_or("No snapshot")?;
         let named_now = !named(g, &name(&base.uuid, id)).is_empty();
         let replacing = disruptive
@@ -1126,6 +1185,21 @@ impl Manager {
             && msg.op == "rack-edit"
             && msg.release
             && sup.workers.get(&id).is_some_and(|w| w.binding.is_some());
+        if replacing && let Some(binding) = sup.workers.get(&id).and_then(|w| w.binding.as_ref()) {
+            let old = base
+                .racks
+                .iter()
+                .flatten()
+                .find(|d| d.plan.id == id)
+                .ok_or("Rack removed")?;
+            let next = draft
+                .racks
+                .iter()
+                .flatten()
+                .find(|d| d.plan.id == id)
+                .ok_or("Rack removed")?;
+            session::racks::check_removed_links(&old.plan, &next.plan, &binding.ports, g)?;
+        }
         if !replacing && disruptive && (sup.workers.contains_key(&id) || named_now) {
             return Err("Stop the rack and verify the old ports have disappeared first".into());
         }
@@ -1140,10 +1214,31 @@ impl Manager {
             return Err("Wait for a verified binding".into());
         }
         self.preflight(&draft)?;
+        if msg.op == "rack-edit" {
+            let risks = session::resolve::rack_feedback(&draft, g, &self.proofs().index(base, g));
+            if !risks.is_empty() {
+                return Err(risks.join(" / "));
+            }
+        }
         if let Err(e) = self.editor.stage(&draft) {
             self.active = false;
             self.fault = Some(e.clone());
             return Err(e);
+        }
+        #[cfg(feature = "production")]
+        if let Some(inverse) = inverse {
+            let gate = self.muted.as_mut().unwrap().live_gate.as_mut().unwrap();
+            if replacing
+                && draft
+                    .racks
+                    .iter()
+                    .flatten()
+                    .any(|d| d.plan.id == id && !d.plan.portless())
+            {
+                gate.replacing.insert(id, inverse);
+            } else {
+                gate.undo = Some((id, inverse));
+            }
         }
         if replacing {
             self.muted.as_mut().unwrap().workers.remove(&id);
@@ -1377,5 +1472,17 @@ impl Supervisor {
                     .as_ref()
                     .is_some_and(|n| n.sent > 0 && n.feedback["received"] == n.sent)
         }))
+    }
+}
+
+#[cfg(feature = "production")]
+impl Supervisor {
+    pub(super) fn port_inverse(&self, id: Id) -> Result<&session::racks::ports::Inverse> {
+        self.live_gate
+            .as_ref()
+            .and_then(|g| g.undo.as_ref())
+            .filter(|(k, _)| *k == id)
+            .map(|(_, inverse)| inverse)
+            .ok_or_else(|| "No matching port edit".into())
     }
 }

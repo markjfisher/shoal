@@ -102,7 +102,7 @@ impl Windows {
     pub(super) fn in_rack(&self, rack: KeyId) -> bool {
         self.open.iter().any(|(r, _)| *r == rack)
     }
-    pub(super) fn graph_busy(&self, rack: KeyId) -> bool {
+    pub(in crate::gui) fn graph_busy(&self, rack: KeyId) -> bool {
         self.open.iter().any(|(r, e)| {
             *r == rack && (e.syncing() || e.waiting.is_some() || !e.queued.is_empty())
         })

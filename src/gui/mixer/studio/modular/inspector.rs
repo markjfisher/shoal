@@ -131,10 +131,7 @@ impl Editor {
                 if click(ui, p, true, "Open rack", "child_open") {
                     *action = Some(Action::Open(n.id))
                 }
-                if ui
-                    .add_enabled(edit, Button::new("Configure ports…"))
-                    .clicked()
-                {
+                if ui.button("Manage ports…").clicked() {
                     self.boundary = Some(*child.clone())
                 }
                 if click(

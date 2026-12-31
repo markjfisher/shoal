@@ -291,3 +291,134 @@ fn complete_large_bank_reconnects_and_reuses_only_validated_views() {
         assert!(cache.resolve(changed, "test", |_| panic!()).is_err());
     }
 }
+
+/// Studio-scale management exercise. Synthetic state, no plugin or device I/O.
+#[cfg(feature = "production")]
+#[test]
+#[ignore = "run in release mode to measure session reconstruction"]
+fn universal_studio_capacity() {
+    use crate::session::racks::{
+        self,
+        ports::{Inverse, expanded},
+    };
+    use shoal::{
+        network::{Kind, Node},
+        plugins,
+    };
+    use std::time::Instant;
+    let mut s = session::effect_session();
+    s.routes.clear();
+    s.nodes
+        .retain(|n| n.key == s.racks.as_ref().unwrap()[0].plan.id.to_string());
+    s.racks.as_mut().unwrap().truncate(1);
+    let d = expanded(&s.racks.as_ref().unwrap()[0]);
+    let id = d.plan.id;
+    s = racks::configure(&s, id, Some(d), false).unwrap().0;
+
+    for _ in 1..6 {
+        racks::duplicate(&mut s, id).unwrap();
+    }
+    for (i, c) in s.chains.as_mut().unwrap().iter_mut().enumerate() {
+        let g = c.network.as_mut().unwrap();
+        if i < 4 {
+            let mut fx = c.processors[1].clone();
+            fx.id = Id(4000 + i as u128);
+            g.insert(
+                Node {
+                    id: fx.id,
+                    name: "Extra effect".into(),
+                    kind: Kind::Plugin,
+                },
+                Some(1),
+            )
+            .unwrap();
+            c.processors.push(fx);
+        }
+        let p = &mut c.processors[0];
+        p.plugin.name = format!("Instrument {i}");
+        let meta = p.plugin.metadata.as_mut().unwrap();
+        meta.midi = true;
+        for j in 0..if i < 4 { 2442 } else { 600 } {
+            p.plugin.ports.push(plugins::Port {
+                name: format!("Parameter {j}"),
+                input: true,
+                audio: false,
+                min: Some(0.),
+                max: Some(1.),
+                default: 0.5,
+                toggle: false,
+                integer: false,
+                logarithmic: false,
+            });
+            meta.pins.push(plugins::Pin {
+                key: format!("param-{j}"),
+                kind: "control".into(),
+                ..Default::default()
+            });
+        }
+        p.controls = Instance::defaults(&p.plugin);
+        p.presets.clear();
+        for n in 0..=10 {
+            let mut state = State::new();
+            let bytes = if i < 4 { 146589 } else { 446100 };
+            let stream = Property {
+                kind: "bytes-v1".into(),
+                value: json!(format!("{i:02x}{n:02x}{}", "ab".repeat(bytes - 2))),
+            };
+            state.insert("component".into(), stream.clone());
+            if i < 4 {
+                state.insert("controller".into(), stream);
+            }
+            plugins::seal_streams(&mut state);
+            if n == 0 {
+                p.state = state
+            } else {
+                p.presets.insert(
+                    format!("Patch {n}"),
+                    Snapshot {
+                        state,
+                        controls: p.controls.clone(),
+                    },
+                );
+            }
+        }
+    }
+    let mut d = s.racks.as_ref().unwrap()[0].clone();
+    let inverse = Inverse::capture(&s, id).unwrap();
+    for k in [51, 52] {
+        let mut input = d.plan.inputs[0].clone();
+        input.port.id = Id(k);
+        d.plan.inputs.push(input);
+    }
+    let request = serde_json::to_vec(&d).unwrap().len();
+    let now = Instant::now();
+    let (mut next, _) = racks::configure(&s, id, Some(d), false).unwrap();
+    next.revision += 1;
+    let edit = now.elapsed();
+    let projection = view(&next);
+    let status = ipc::frame(&projection).len();
+    assert!(status < ipc::FRAME);
+    let mut largest = 0;
+    let at = Instant::now();
+    let got = Subscription::default()
+        .resolve(projection, "test", |q| {
+            let v = reply(&next, q)?;
+            largest = largest.max(ipc::frame(&v).len());
+            Ok(v)
+        })
+        .unwrap()
+        .unwrap();
+    let attach = at.elapsed();
+    assert_eq!(*got, next);
+    let (mut back, _) = inverse.apply(&got).unwrap();
+    back.revision = s.revision;
+    assert_eq!(back, s);
+    racks::duplicate(&mut back, id).unwrap();
+    let bytes = back.encode().unwrap();
+    assert_eq!(Session::decode(&bytes).unwrap(), back);
+    eprintln!(
+        "six={} copy={} edit={edit:?} attach={attach:?} request={request} canvas={status} largest={largest}",
+        s.encode().unwrap().len(),
+        bytes.len()
+    );
+}

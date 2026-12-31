@@ -52,6 +52,8 @@ pub(in crate::gui::mixer) struct Editor {
     library: Option<Vec<Template>>,
     replace: Option<Template>,
     boundary: Option<Network>,
+    menu_target: Option<KeyId>,
+    manage: Option<KeyId>,
     insert: Option<usize>,
     insert_base: Option<Chain>,
     revision: Option<u64>,
@@ -230,14 +232,15 @@ impl Editor {
         let no = t.plugin.audio(false).count();
         let connect = t.plugin.midi()
             && id == r.id
-            && r.midi.as_ref().is_some_and(|m| m.instrument)
+            && r.midi.is_some()
+            && g.outputs.len() == 2
             && g.nodes.is_empty()
             && g.timing.is_empty()
             && g.cables.is_empty()
             && no >= 1;
         if t.plugin.midi() {
             if r.midi.is_none() {
-                ui.colored_label(GOLD, "Enable MIDI input in Name and ports or create an Instrument rack to play from a keyboard.");
+                ui.colored_label(GOLD, "Enable MIDI input in Manage ports or create an Instrument rack to play from a keyboard.");
             } else {
                 ui.colored_label(MINT, "Receives the rack’s MIDI input automatically.");
             }
@@ -422,6 +425,21 @@ impl Editor {
             self.boundary = None;
             self.rename.clear();
         }
+        if let Some(id) = self.manage.take() {
+            if id == r.id {
+                if let Some(d) = state.doc.racks.iter().flatten().find(|d| d.plan.id == id) {
+                    p.open_boundary(state, "rack-edit", Some(d), ui.ctx())
+                }
+            } else if let Some(child) = g.scope(id) {
+                self.boundary = Some(child.clone());
+                if id == scope {
+                    self.path.pop();
+                    self.views.insert(scope, view);
+                    ui.ctx().request_repaint();
+                    return;
+                }
+            }
+        }
         self.source = self.source.filter(|k| k.1 < pins(g, c, k.0, true).len());
         self.sink = self.sink.filter(|k| k.1 < pins(g, c, k.0, false).len());
         let mut save_layout = false;
@@ -446,6 +464,9 @@ impl Editor {
             }
             if scope != r.id && click(ui, p, true, "‹ Back", "parent_scope") {
                 self.path.pop();
+            }
+            if scope != r.id && ui.button("Manage child ports…").clicked() {
+                self.manage = Some(scope)
             }
             toolbar::divider(ui);
             if p.clicked(

@@ -535,14 +535,13 @@ impl Manager {
                     return Err("Another graph edit is pending".into());
                 }
                 st.handoff = Some(handoff::Pending {
+                    target: handoff::Target::Graph { chain, unity },
                     owner,
                     sent: None,
                     started: Instant::now(),
                     base: c.clone(),
                     session: draft.uuid.clone(),
                     plan: plan.clone(),
-                    chain,
-                    unity,
                     ticket: ticket.to_owned(),
                     reply: Reply {
                         client: reply.client.clone(),
