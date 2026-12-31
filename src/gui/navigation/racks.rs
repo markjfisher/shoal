@@ -198,6 +198,113 @@ impl Navigation {
             ui.separator();
         }
     }
+    #[cfg(feature = "studio")]
+    fn duplicate_rack(&mut self, ui: &mut Ui, s: &State, w: &Worker, key: &str) -> bool {
+        if self.patch.enabled
+            && s.doc
+                .chains
+                .iter()
+                .flatten()
+                .any(|c| c.rack == w.id && c.network.is_some())
+            && self.patch.clicked(
+                ui.add_enabled(
+                    self.patch.available(),
+                    Button::new("Duplicate rack").shortcut_text("muted"),
+                ),
+                key,
+            )
+        {
+            self.patch
+                .managed
+                .as_mut()
+                .unwrap()
+                .pins
+                .duplicate_rack(&s.doc, w.id);
+            self.patch.managed.as_mut().unwrap().action = Some((
+                "rack-plugin",
+                serde_json::to_string(&shoal::plugins::Edit::Duplicate { rack: w.id }).unwrap(),
+                false,
+            ));
+            return true;
+        }
+
+        false
+    }
+    pub(super) fn rack_menu(
+        &mut self,
+        ui: &mut Ui,
+        id: shoal::dsp::Id,
+        direct: bool,
+        declaration: bool,
+    ) -> bool {
+        let Some(s) = self.patch.managed.as_ref().and_then(|a| a.state.clone()) else {
+            return false;
+        };
+        let Some(w) = s
+            .racks
+            .as_ref()
+            .and_then(|r| r.workers.iter().find(|w| w.id == id))
+        else {
+            return false;
+        };
+        let Some(d) = s.doc.racks.iter().flatten().find(|d| d.plan.id == w.id) else {
+            return false;
+        };
+        if declaration {
+            if w.binding.is_some() {
+                return true;
+            }
+            ui.colored_label(MINT, &d.name);
+            if ui.button("Inspect rack").clicked() {
+                self.rack_detail = Some(id);
+                self.rack_list = false;
+                self.search = false;
+                self.inspector = false;
+                return true;
+            }
+        }
+        if self.patch.clicked(ui.button("Open rack"), "menu_open") {
+            self.enter_rack(ui.ctx(), w.id);
+            return true;
+        }
+        #[cfg(feature = "studio")]
+        if self.duplicate_rack(ui, &s, w, "menu_duplicate") {
+            return true;
+        }
+        let mut boundary = |op, title: String| {
+            if ui
+                .add_enabled(
+                    self.patch.available() && w.state != "starting",
+                    Button::new(title),
+                )
+                .on_disabled_hover_text("Requires Managed Edit and no pending operation")
+                .clicked()
+            {
+                self.patch.open_boundary(&s, op, Some(d), ui.ctx());
+                return true;
+            }
+            false
+        };
+        if boundary("rack-edit", "Name and ports…".into()) {
+            return true;
+        }
+        if !direct {
+            return false;
+        }
+        if declaration && s.active() {
+            let label = if w.restart_required {
+                "Restart…"
+            } else {
+                "Start…"
+            };
+            if boundary("rack-restart", label.into()) {
+                return true;
+            }
+        } else if !declaration && boundary("rack-stop", format!("Stop “{}”…", d.name)) {
+            return true;
+        }
+        boundary("rack-remove", format!("Remove “{}”…", d.name))
+    }
     fn rack_info(
         &mut self,
         ui: &mut Ui,
@@ -252,32 +359,7 @@ impl Navigation {
                 self.enter_rack(ui.ctx(), d.plan.id);
             }
             #[cfg(feature = "studio")]
-            if self.patch.enabled
-                && s.doc
-                    .chains
-                    .iter()
-                    .flatten()
-                    .any(|c| c.rack == w.id && c.network.is_some())
-                && self.patch.clicked(
-                    ui.add_enabled(
-                        !self.patch.status.pending,
-                        Button::new("Duplicate rack").shortcut_text("muted"),
-                    ),
-                    "duplicate_rack",
-                )
-            {
-                self.patch
-                    .managed
-                    .as_mut()
-                    .unwrap()
-                    .pins
-                    .duplicate_rack(&s.doc, w.id);
-                self.patch.managed.as_mut().unwrap().action = Some((
-                    "rack-plugin",
-                    serde_json::to_string(&shoal::plugins::Edit::Duplicate { rack: w.id }).unwrap(),
-                    false,
-                ));
-            }
+            self.duplicate_rack(ui, s, w, "duplicate_rack");
             if let Some(b) = live
                 && ui.button("Centre node").clicked()
             {

@@ -131,6 +131,10 @@ impl Navigation {
         }
     }
     pub(in crate::gui) fn definition_input(&mut self, ui: &Ui, clip: Rect) -> bool {
+        if self.menu.is_some() || self.patch.busy() {
+            self.defs.drag = None;
+            return true;
+        }
         let mouse = ui.input(|i| i.pointer.clone());
         let Some(pos) = mouse.interact_pos() else {
             self.defs.drag = None;
@@ -171,7 +175,9 @@ impl Navigation {
         self.cancel_press();
         self.hover = None;
         self.patch.hovered = None;
-        if mouse.primary_pressed() {
+        if mouse.button_clicked(PointerButton::Secondary) {
+            self.declaration_menu(pos, id);
+        } else if mouse.primary_pressed() {
             self.clear();
             self.search = false;
             self.rack_detail = Some(id);

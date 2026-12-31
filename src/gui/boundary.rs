@@ -271,6 +271,7 @@ fn summary(ui: &mut Ui, r: &Rack) {
 }
 
 pub struct Dialog {
+    stopping_for_removal: bool,
     form: Form,
     token: String,
     op: &'static str,
@@ -290,6 +291,7 @@ impl Dialog {
             _ => None,
         };
         Ok(Self {
+            stopping_for_removal: false,
             form: Form::default(),
             token: s.token(),
             op,
@@ -579,9 +581,40 @@ impl Patchbay {
         if !self.enabled || s.racks.is_none() {
             return;
         }
+        // Stop and remove use distinct service tickets. Never queue deletion
+        // from the stop response. Review the stopped definition afresh.
+        if dialog.stopping_for_removal && !self.status.pending {
+            if self.status.failed {
+                dialog.error =
+                    Some("Could not stop this rack. Check the operation details.".into());
+            } else if let Some(key) = dialog.key {
+                let stopped = s
+                    .racks
+                    .as_ref()
+                    .unwrap()
+                    .workers
+                    .iter()
+                    .any(|w| w.id == key && w.state == "stopped" && w.restart_required);
+                let name = format!("shoal-{}-{}", s.doc.uuid, key);
+                let published = g.cards.iter().any(|c| {
+                    matches!(
+                        &c.node.record.facts, crate::model::Facts::Node{name:Some(n),..} if n==&name
+                    )
+                });
+                if stopped && !published {
+                    dialog.stopping_for_removal = false;
+                    dialog.token = s.token();
+                }
+            }
+        }
         let mut close = false;
-        let modal = Modal::new(Id::unique(("rack-boundary", dialog.op, dialog.key)))
-            .frame(Frame::new().fill(PANEL).inner_margin(22.).corner_radius(10));
+        let modal = Modal::new(Id::unique((
+            "rack-boundary",
+            dialog.op,
+            dialog.key,
+            dialog.stopping_for_removal,
+        )))
+        .frame(Frame::new().fill(PANEL).inner_margin(22.).corner_radius(10));
         modal.show(ctx, |ui| {
             close = self.boundary_body(ui, g, &s, &mut dialog);
         });
@@ -597,6 +630,27 @@ impl Patchbay {
         ui.spacing_mut().item_spacing = vec2(9., 9.);
         ui.spacing_mut().button_padding = vec2(10., 5.);
         ui.visuals_mut().override_text_color = Some(TEXT);
+        if dialog.stopping_for_removal {
+            ui.heading("Stop before removing");
+            ui.label(
+                dialog
+                    .error
+                    .as_deref()
+                    .unwrap_or("Waiting for the rack and its ports to stop…"),
+            );
+            ui.label(
+                "Closing this review keeps the rack definition. It does not undo the stop request.",
+            );
+            return action(ui, self, "cancel_boundary", "Close", true)
+                || ui.input(|i| i.key_pressed(eframe::egui::Key::Escape));
+        }
+        let stop_first = dialog.op == "rack-remove"
+            && s.racks
+                .as_ref()
+                .unwrap()
+                .workers
+                .iter()
+                .any(|w| Some(w.id) == dialog.key && w.binding.is_some());
         let stale = s.token() != dialog.token;
         let mut ready = !stale && !self.status.pending;
         let title = match dialog.op {
@@ -605,6 +659,7 @@ impl Patchbay {
             "rack-edit" => "Save configuration",
             "rack-stop" => "Stop rack",
             "rack-restart" => "Start rack",
+            _ if stop_first => "Stop and review removal",
             _ => "Remove rack",
         };
         ui.horizontal(|ui| {
@@ -696,6 +751,11 @@ impl Patchbay {
                 if create {
                     self.created = dialog.key;
                 }
+                if stop_first {
+                    self.managed.as_mut().unwrap().action = Some(("rack-stop", arg, true));
+                    dialog.stopping_for_removal = true;
+                    return;
+                }
                 self.managed.as_mut().unwrap().action = Some((
                     dialog.op,
                     arg,
@@ -718,9 +778,10 @@ impl Patchbay {
         let i = racks.workers.iter().position(|w| Some(w.id) == dialog.key);
         let old = i.map(|i| &s.doc.racks.as_ref().unwrap()[i]);
         let worker = i.map(|i| &racks.workers[i]);
-        let stop = dialog.op == "rack-stop";
-        let create = dialog.op == "rack-create";
         let remove = dialog.op == "rack-remove";
+        let stop =
+            dialog.op == "rack-stop" || (remove && worker.is_some_and(|w| w.binding.is_some()));
+        let create = dialog.op == "rack-create";
         if let Some(d) = &mut dialog.draft {
             let locked =
                 !s.data["live_studio"].is_object() && worker.is_some_and(|w| w.pid.is_some());
@@ -750,7 +811,9 @@ impl Patchbay {
             proposed = Some(next);
         } else if let Some(d) = old {
             ui.heading(&d.name);
-            if remove {
+            if remove && stop {
+                ui.label("Stop this rack first. You’ll confirm deletion separately. Cancelling after the stop leaves the rack stopped.");
+            } else if remove {
                 ui.label("Delete this definition, its processing plan and its saved position. This cannot be undone.");
                 for (out, p) in racks::ports(&d.plan) {
                     let side = if out { "Output" } else { "Input" };

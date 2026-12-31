@@ -4,7 +4,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Devices {
     pub open: bool,
-    audio: super::virtual_audio::Panel,
+    pub(super) audio: super::virtual_audio::Panel,
     query: String,
     hide_empty: bool,
 }

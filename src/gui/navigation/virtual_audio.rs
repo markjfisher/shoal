@@ -427,6 +427,76 @@ impl Panel {
         self.form = Form::List;
         self.notice = None;
     }
+    fn create(&mut self) {
+        self.tab = Tab::Audio;
+        self.label.clear();
+        self.name.clear();
+        self.custom = false;
+        self.mic = false;
+        self.notice = None;
+        self.form = Form::Create;
+    }
+    fn rename(&mut self, id: &str, label: &str) {
+        self.tab = Tab::Audio;
+        self.notice = None;
+        self.label = label.into();
+        self.form = Form::Rename(id.into());
+    }
+    fn idle(&self, s: &State) -> bool {
+        matches!(self.form, Form::List)
+            && self.result.is_none()
+            && self.browser.is_none()
+            && s.data["virtual_devices"]["busy"] != true
+    }
+    pub(super) fn new_from_menu(&mut self, ui: &mut Ui, s: &State, edit: bool) -> bool {
+        if ui
+            .add_enabled(edit && self.idle(s), Button::new("New virtual device…"))
+            .on_disabled_hover_text("Requires Managed Edit and no pending device operation")
+            .clicked()
+        {
+            self.create();
+            return true;
+        }
+        false
+    }
+    pub(super) fn card_menu(
+        &mut self,
+        ui: &mut Ui,
+        s: &State,
+        c: &Card,
+        direct: bool,
+        edit: bool,
+    ) -> bool {
+        let data = &s.data["virtual_devices"];
+        let Some(d) = data["devices"]
+            .as_array()
+            .and_then(|ds| ds.iter().find(|d| owned(&c.node.record, d, data)))
+        else {
+            return false;
+        };
+        let id = d["uuid"].as_str().unwrap();
+        let label = d["label"].as_str().unwrap();
+        let ready = edit && self.idle(s) && !data["removing"][id].is_u64();
+        if ui
+            .add_enabled(ready, Button::new("Rename device…"))
+            .on_disabled_hover_text("Requires Managed Edit and no pending device operation")
+            .clicked()
+        {
+            self.rename(id, label);
+            return true;
+        }
+        if direct
+            && ui
+                .add_enabled(ready, Button::new(format!("Remove “{label}”…")))
+                .on_disabled_hover_text("Requires Managed Edit and no pending device operation")
+                .clicked()
+        {
+            self.tab = Tab::Audio;
+            self.review(s, json!({"action":"remove","uuid":id}));
+            return true;
+        }
+        false
+    }
     fn list(
         &mut self,
         ui: &mut Ui,
@@ -440,12 +510,7 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 if self.tab == Tab::Audio && ui.button("+ New device").clicked() {
-                    self.label.clear();
-                    self.name.clear();
-                    self.custom = false;
-                    self.mic = false;
-                    self.notice = None;
-                    self.form = Form::Create;
+                    self.create();
                 }
 
                 if ui.button("Import from file…").clicked() {
@@ -661,8 +726,7 @@ impl Panel {
                     ui.disable();
                 }
                 if ui.button("Rename…").clicked() {
-                    self.label = label.into();
-                    self.form = Form::Rename(id.into());
+                    self.rename(id, label);
                 }
                 if ui
                     .button(if c.is_some() {

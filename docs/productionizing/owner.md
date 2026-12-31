@@ -277,6 +277,14 @@ With the transparent recovery build, use **shoal start** as usual after verifyin
 - **Racks** shows stopped and faulted workers. Inspect the affected rack and use Restart in edit mode when appropriate. Existing holds from earlier versions remain in force because they cannot reliably be distinguished from deliberate stops.
 - A corrupt or mismatched marker or holds file needs inspection against the matching session and backup. Do not delete these files to bypass validation. The optional offline `shoal recover --apply` clears only a verified interruption marker on this build. Earlier builds including the original daily installation use blanket holds with that command.
 
+## System graph shortcuts
+
+Right-click empty space for **New rack…** or **New virtual device…**, even with a selection or no existing racks. In View mode choose **Enable editing** first. The **Native racks** toolbar button also opens the rack list with **+ New rack**.
+
+Right-click a rack for **Open rack**, **Name and ports…**, and **Duplicate rack** where supported. A duplicate starts muted. Right-click a Shoal virtual device to rename it. Hardware and external applications cannot be removed here.
+
+**Remove “name”…** only appears when you right-click that card directly. Other selected cards and wires are never deletion targets. Check the review for connections affected by removing the card. For a running rack, **Stop and review removal** stops audio and releases its live connections. Confirm **Remove rack** separately to delete the saved rack. Cancelling at this point leaves the rack stopped. Right-click the dashed card to restart it.
+
 ## Disconnect selected wires
 
 In **Managed · edit**, click one wire and Shift-click the other, or drag a box across both. Select wires only. Press **Delete** or right-click and choose **Disconnect selected links**. For example, select the two World of Warcraft → Null Audio wires to leave the remembered Games Audio pair alone. PipeWire can attach Null again on the next launch.
