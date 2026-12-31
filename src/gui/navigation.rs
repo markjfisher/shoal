@@ -29,6 +29,9 @@ use menu::Menu;
 
 #[derive(Default)]
 pub struct Navigation {
+    // Presentation only. A replacement stream can reuse the same numeric node ID.
+    aliases: std::collections::HashMap<Token, String>,
+    focus_alias: Option<Token>,
     volume: volume::Volume,
     meters: meters::Meters,
     performance: performance::Performance,
@@ -85,6 +88,8 @@ impl Navigation {
     }
     pub fn reset_session(&mut self, restore: bool) {
         self.cancel_press();
+        self.aliases.clear();
+        self.focus_alias = None;
         self.volume = Default::default();
         self.clear();
         self.search = false;
@@ -120,11 +125,15 @@ impl Navigation {
         self.origin = body.min + vec2(34., 56.);
         self.size = [(body.width() - 68.).max(1.), (body.height() - 76.).max(1.)];
         if !live {
+            self.aliases.clear();
+            self.focus_alias = None;
             self.cancel_press();
             self.menu = None;
             self.hover = None;
         }
         if self.revision != Some(revision) {
+            self.aliases
+                .retain(|key, _| graph.cards.iter().any(|c| c.node.key == *key));
             self.cancel_stale(graph);
             self.menu = None;
             self.ws.sync(graph, self.size);
@@ -134,6 +143,65 @@ impl Navigation {
             }
             self.revision = Some(revision);
         }
+    }
+
+    pub(super) fn card_title(&self, graph: &Graph, card: &Card) -> String {
+        let key = card.node.key;
+        self.patch
+            .rack_name(key)
+            .or_else(|| {
+                self.aliases
+                    .get(&key)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| friendly(graph, card))
+    }
+
+    fn audio_stream(card: &Card) -> bool {
+        matches!(&card.node.record.facts, Facts::Node { class: Some(class), .. }
+            if matches!(class.as_str(), "Stream/Output/Audio" | "Stream/Input/Audio"))
+    }
+
+    pub(super) fn edit_alias(&mut self, key: Token) {
+        self.ws.select(Target::node(key), false);
+        self.rack_detail = None;
+        self.rack_list = false;
+        self.search = false;
+        self.inspector = true;
+        self.focus_alias = Some(key);
+    }
+
+    fn alias_field(&mut self, ui: &mut Ui, key: Token) {
+        let mut name = self.aliases.get(&key).cloned().unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label("Card alias");
+            let field = ui.add(
+                TextEdit::singleline(&mut name)
+                    .hint_text("This stream only")
+                    .char_limit(60)
+                    .desired_width((ui.available_width() - 65.).max(60.)),
+            );
+            if self.focus_alias.take() == Some(key) {
+                field.request_focus();
+                field.scroll_to_me(None);
+            }
+            if ui
+                .add_enabled(!name.is_empty(), Button::new("Clear"))
+                .clicked()
+            {
+                self.aliases.remove(&key);
+            } else if field.changed() {
+                name.retain(|ch| !ch.is_control());
+                if name.is_empty() {
+                    self.aliases.remove(&key);
+                } else {
+                    self.aliases.insert(key, name);
+                }
+            }
+        });
+        ui.small("This window only · routing rules use the original name.");
     }
 
     pub fn area(&self, body: Rect) -> Rect {
@@ -348,7 +416,7 @@ impl Navigation {
                 self.focus_search = false;
             }
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let matches = results(graph, &self.query, &self.patch);
+            let matches = results(graph, &self.query, self);
             let q = self.query.to_lowercase();
             let offline: Vec<_> = self
                 .patch
@@ -410,6 +478,9 @@ impl Navigation {
         {
             ScrollArea::vertical().id_salt(target.node).show(ui, |ui| {
                 super::copyable(ui, friendly(graph, card));
+                if Self::audio_stream(card) {
+                    self.alias_field(ui, card.node.key);
+                }
                 if ui.button("Centre node").clicked() {
                     jump = Some(target);
                 }
@@ -545,7 +616,7 @@ fn port_name(card: &Card, key: Token) -> &str {
         .unwrap_or("Unnamed")
 }
 
-fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec<(Target, String)> {
+fn results(graph: &Graph, query: &str, nav: &Navigation) -> Vec<(Target, String)> {
     let needle = query.trim().to_lowercase();
     let mut hits = vec![];
     for card in &graph.cards {
@@ -558,10 +629,7 @@ fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec
         else {
             unreachable!()
         };
-        let title = patch
-            .rack_name(card.node.key)
-            .map(str::to_owned)
-            .unwrap_or_else(|| friendly(graph, card));
+        let title = nav.card_title(graph, card);
         let id = card.node.record.id;
         let label = format!("{title}  #{id}");
         let mut keywords = format!(
@@ -585,7 +653,7 @@ fn results(graph: &Graph, query: &str, patch: &super::patchbay::Patchbay) -> Vec
         }
         for port in card.inputs.iter().chain(&card.outputs) {
             let raw = port_name(card, port.key);
-            let mut text = patch.rack_name(port.key).unwrap_or(raw).to_owned();
+            let mut text = nav.patch.rack_name(port.key).unwrap_or(raw).to_owned();
             if let Facts::Port {
                 channel: Some(ch), ..
             } = &port.record.facts

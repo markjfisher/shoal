@@ -230,11 +230,7 @@ impl Navigation {
             let Facts::Link { state, error, .. } = &wire.link.record.facts else {
                 continue;
             };
-            let name = self
-                .patch
-                .rack_name(other.0)
-                .map(str::to_owned)
-                .unwrap_or_else(|| friendly(g, peer));
+            let name = self.card_title(g, peer);
             groups
                 .entry((out, name, other.0.id))
                 .or_default()

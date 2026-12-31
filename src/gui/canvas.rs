@@ -4,7 +4,7 @@ use crate::{
     feed::{Phase, View},
     graph::{CARD_WIDTH, Card, FIRST_PIN, Graph, Item, ROW_STEP},
     model::{Facts, Media, Token},
-    workspace::{MIN_PIN_SCALE, Target, friendly, pin_reach},
+    workspace::{MIN_PIN_SCALE, Target, pin_reach},
 };
 use eframe::egui::*;
 use std::{collections::HashMap, path::Path};
@@ -377,13 +377,8 @@ impl<'a> Scene<'a> {
         let mut cards = vec![];
         let mut colors = HashMap::new();
         for card in nav.ws.ordered(graph) {
-            self.titles.insert(
-                card.node.key,
-                nav.patch
-                    .rack_name(card.node.key)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| friendly(graph, card)),
-            );
+            self.titles
+                .insert(card.node.key, nav.card_title(graph, card));
             let r = Rect::from_min_size(
                 nav.origin + Vec2::from(camera.screen(nav.ws.positions[&card.node.key])),
                 vec2(CARD_WIDTH * s, crate::graph::height(card) * s),
@@ -869,7 +864,7 @@ impl<'a> Scene<'a> {
                 )
                 .on_hover_text(format!(
                     "{}   /   {display}   #{}\n{dir}   ·   {}   ·   {}\n{wires}",
-                    nav.patch.rack_name(card.node.key).unwrap_or(title),
+                    self.titles[&card.node.key],
                     port.key.id,
                     if *media == Some(Media::Midi) {
                         "All channels"
@@ -1089,6 +1084,55 @@ mod tests {
         assert_eq!((all.cards.len(), all.wires.len()), (4, 1));
         layout.reconcile(&all, &mut ws, size);
         assert_eq!(ws.positions[&inv.token(1)], [880., 390.]);
+    }
+
+    #[test]
+    fn stream_alias_is_local_to_one_live_card() {
+        let mut inv = Inventory::new(1);
+        let mut stream = node();
+        if let Facts::Node { name, class, .. } = &mut stream {
+            *name = Some("Chromium".into());
+            *class = Some("Stream/Output/Audio".into());
+        }
+        add(&mut inv, 1, stream.clone());
+        add(&mut inv, 2, stream.clone());
+        let graph = project(&inv);
+        let body = Rect::from_min_size(Pos2::ZERO, vec2(1280., 900.));
+        let ctx = Context::default();
+        let mut nav = Navigation::default();
+        nav.sync(&graph, 1, body, true);
+        nav.edit_alias(inv.token(1));
+        for events in [vec![], vec![Event::Text("Radio".into())]] {
+            let mut output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(body),
+                    events,
+                    ..Default::default()
+                },
+                |ui| nav.panel(ui, body, &graph),
+            );
+            output.textures_delta.clear();
+        }
+        for card in &graph.cards {
+            assert_eq!(
+                nav.card_title(&graph, card),
+                if card.node.key.id == 1 {
+                    "Radio"
+                } else {
+                    "Chromium"
+                }
+            );
+            assert_eq!(crate::workspace::friendly(&graph, card), "Chromium");
+        }
+        inv.remove(1);
+        add(&mut inv, 1, stream);
+        let next = project(&inv);
+        nav.sync(&next, 2, body, true);
+        assert!(
+            next.cards
+                .iter()
+                .all(|c| nav.card_title(&next, c) == "Chromium")
+        );
     }
 
     #[test]

@@ -306,7 +306,10 @@ impl Navigation {
             ui.colored_label(MINT, "Select and raise");
             for &k in &menu.overlap {
                 let c = g.cards.iter().find(|c| c.node.key == k).unwrap();
-                if ui.button(format!("{} #{}", friendly(g, c), k.id)).clicked() {
+                if ui
+                    .button(format!("{} #{}", self.card_title(g, c), k.id))
+                    .clicked()
+                {
                     self.pick(Member::Node(k), false);
                     self.ws.raise(k);
                     return false;
@@ -334,20 +337,17 @@ impl Navigation {
         }
         if let Some(Member::Node(k)) = set.primary() {
             let c = g.cards.iter().find(|c| c.node.key == k).unwrap();
-            ui.label(format!(
-                "{} #{}",
-                self.patch
-                    .rack_name(k)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| friendly(g, c)),
-                k.id
-            ));
+            ui.label(format!("{} #{}", self.card_title(g, c), k.id));
             if self.meter_toggle(ui, g, k) {
                 return false;
             }
             // Promotion preserves a mixed selection. Only a direct card hit
             // authorises offering removal, never the selection's primary alone.
             let direct = menu.direct_card(k);
+            if direct && Self::audio_stream(c) && ui.button("Edit card alias…").clicked() {
+                self.edit_alias(k);
+                return false;
+            }
             let done = if let Some(id) = self.rack_key(k) {
                 self.rack_menu(ui, id, direct, false)
             } else {

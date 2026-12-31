@@ -371,6 +371,12 @@ Disconnecting a cable leaves the live rack available. An input without a buffer 
 Select an application or device node on the system graph. **Live volume** appears in the Inspector when the node reports levels or mute. Enable editing to change writable controls. Release the slider to apply a change, choose **100%** for unity, or toggle mute. Scrolling over the slider leaves the level alone. Amber indicates amplification. Shoal uses the desktop volume scale from 0 to 150% and displays the corresponding dB value. External changes appear here too. The desktop controls persistence of these levels. Shoal never restores them from the studio document.
 
 An application can publish several playback streams with the same name.
+Right-click a card and choose **Edit card alias…**, or type in **Card alias**
+in its Inspector. For example, label two Chromium streams “Radio” and “Meeting”.
+Search finds the alias and **Clear** restores the original title. The label
+lasts only for that stream in this Shoal window. Routing rules still see
+Chromium and continue to connect both streams to Chrome Audio as configured.
+
 Each card controls its own stream. If a level change is unconfirmed, check
 the current value before trying again. A level confirmation timeout leaves
 Managed Edit available and Shoal never automatically repeats the write.
