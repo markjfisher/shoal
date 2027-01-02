@@ -99,12 +99,12 @@ struct Test final : IComponent, IEditController, IAudioProcessor {
   tresult notify(double v) {
     EnterCriticalSection(&lock);
     callback = GetCurrentThreadId();
-    handler->beginEdit(0);
-    handler->performEdit(0, v);
+    auto begin = handler->beginEdit(0);
+    auto edit = handler->performEdit(0, v);
     callback = 0;
     LeaveCriticalSection(&lock);
-    handler->endEdit(0);
-    return value == v ? kResultOk : kResultFalse;
+    auto end = handler->endEdit(0);
+    return !begin && !edit && !end && value == v ? kResultOk : kResultFalse;
   }
   tresult setActive(TBool on) override { return on ? notify(.5) : 0; }
   tresult process(ProcessData &) override {

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
@@ -39,6 +40,12 @@ struct Echo final : IComponentHandler {
     return ctl->setParamNormalized(id, v);
   }
 };
+static void requireEcho(bool ok, const char *stage) {
+  if (!ok) {
+    fprintf(stderr, "FAIL recursive callback (%s)\n", stage);
+    std::_Exit(11);
+  }
+}
 int main(int argc, char **argv) {
   if (argc < 2)
     return 2;
@@ -61,14 +68,17 @@ int main(int argc, char **argv) {
   assert(!c->queryInterface(IAudioProcessor_iid, (void **)&a));
   auto e = echo.ctl;
   assert(!e->setComponentHandler(&echo));
-  assert(!e->setParamNormalized(0, .25));
-  bool ordinary = e->getParamNormalized(0) == .25;
+  auto set = e->setParamNormalized(0, .25);
+  auto read = e->getParamNormalized(0);
+  bool ordinary = set == kResultOk && read == .25;
   fprintf(stderr, "getter on owner %d\n", e->getParamNormalized(1) == 1);
-  fprintf(stderr, "ordinary %d\n", ordinary);
+  fprintf(stderr, "%s ordinary setter (result %d, requested .25, read %.6f)\n",
+          ordinary ? "PASS" : "FAIL", int(set), read);
   ProcessSetup setup{kRealtime, kSample32, 64, 48000};
   assert(!a->setupProcessing(setup));
-  assert(!c->setActive(true));
-  assert(e->getParamNormalized(0) == .5);
+  fprintf(stderr, "Starting owner callback%s\n",
+          echo.end_echo ? " with endEdit echo" : "");
+  requireEcho(!c->setActive(true) && e->getParamNormalized(0) == .5, "owner");
   echo.end_echo = false;
   fprintf(stderr, "owner echo OK\n");
   assert(!a->setProcessing(true));
@@ -78,13 +88,14 @@ int main(int argc, char **argv) {
   bool stall = argc > 2 && !strcmp(argv[2], "stall");
   echo.overlap = argc > 2 && !strcmp(argv[2], "overlap");
   bool overlap = echo.overlap;
+  fprintf(stderr, "Starting process callbacks\n");
   std::thread audio([&] {
     if (stall)
       std::this_thread::sleep_for(milliseconds(50));
     ProcessData data{};
     for (int i = 0; i < 100; i++) {
       auto t = steady_clock::now();
-      assert(!a->process(data));
+      requireEcho(!a->process(data), "process");
       us[i] = duration_cast<microseconds>(steady_clock::now() - t).count();
     }
   });
@@ -92,7 +103,10 @@ int main(int argc, char **argv) {
     while (!echo.entered)
       std::this_thread::yield();
     auto rc = e->setParamNormalized(0, .375);
-    fprintf(stderr, "overlap on owner %d\n", rc == kResultOk);
+    fprintf(stderr, "%s\n",
+            rc == kResultOk
+                ? "Diagnostic: overlapping setter ran on owner"
+                : "KNOWN LIMITATION: overlapping setter missed owner");
     echo.resume = true;
   }
   if (stall)
@@ -103,7 +117,7 @@ int main(int argc, char **argv) {
   std::sort(us, us + 100);
   fprintf(stderr, "setter_ms=%ld callback_us p50=%ld p95=%ld max=%ld\n",
           long(setter), us[49], us[94], us[99]);
-  assert(e->getParamNormalized(0) == .625);
+  requireEcho(e->getParamNormalized(0) == .625, "final readback");
   fprintf(stderr, "audio echo OK\n");
   a->setProcessing(false);
   c->setActive(false);
@@ -115,5 +129,5 @@ int main(int argc, char **argv) {
   f->release();
   ((bool (*)())dlsym(mod, "ModuleExit"))();
   dlclose(mod);
-  return ordinary ? 0 : 1;
+  return ordinary ? 0 : 10;
 }
