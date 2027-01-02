@@ -1348,29 +1348,17 @@ impl Manager {
         let id = change.address.rack;
         let temporary = msg.op == "rack-adjust";
         let base = &self.editor.base;
-        let mut draft = base.clone();
-        let d = draft
+        let index = base
             .racks
-            .iter_mut()
+            .iter()
             .flatten()
-            .find(|d| d.plan.id == id)
+            .position(|d| d.plan.id == id)
             .ok_or("Unknown rack")?;
-        let running = sup.workers.get(&id);
-        change.apply(
-            &mut d.plan,
-            temporary,
-            running.and_then(|w| w.adjustment.as_ref()),
-        )?;
-        self.validate_paths(
-            &draft,
-            id,
-            if temporary {
-                PathEdit::Temporary
-            } else {
-                PathEdit::Mixer
-            },
-        )?;
+        let held = sup.workers.get(&id).and_then(|w| w.adjustment.as_ref());
         if temporary {
+            let mut plan = base.racks.as_ref().unwrap()[index].plan.clone();
+            change.apply(&mut plan, true, held)?;
+            self.validate_paths(base, id, PathEdit::Temporary)?;
             if change.continuation.is_none()
                 && sup
                     .workers
@@ -1388,6 +1376,9 @@ impl Manager {
             w.adjustment = Some(lease);
             return Ok("Temporary target held for up to 30 seconds".into());
         }
+        let mut draft = base.clone();
+        change.apply(&mut draft.racks.as_mut().unwrap()[index].plan, false, held)?;
+        self.validate_paths(&draft, id, PathEdit::Mixer)?;
         let changed = self.publish_plan(&draft)?;
         if let Some(w) = self.muted.as_mut().unwrap().workers.get_mut(&id) {
             w.adjustment = None;
@@ -1431,7 +1422,13 @@ impl Manager {
                 return Err("Restart the rack before making this change".into());
             }
         }
-        self.preflight(draft)?;
+        if matches!(edit, PathEdit::Temporary) {
+            // set_target validates existing scalar slots only. Neither the
+            // compiled topology nor the committed canvas changes for a lease.
+            self.check_canvas(base)?;
+        } else {
+            self.preflight(draft)?;
+        }
         let risks = session::resolve::rack_feedback(draft, g, &index);
         if !risks.is_empty() {
             return Err(risks.join(" / "));

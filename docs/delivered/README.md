@@ -26,5 +26,6 @@
 | [020 · Subrack creation and port editing](020-subrack-ports.md) | Shared rack port dialog and named subrack creation. Desktop review pending. |
 | [021 · Mixer matrix presets](021-matrix-presets.md) | Stereo transforms, whole-matrix actions and a reusable local library. Owner accepted. |
 | [022 · Rack library](022-rack-library.md) | Search, inspect, share, recover and insert independent subrack snapshots. Desktop review pending. |
+| [023 · Temporary adjustments](023-temporary-adjustments.md) | Studio capacity 4A. Reuse the validated session during gestures and retain exact disk checks. Desktop review pending. |
 
 Append one record per delivery in completion order. Use the next free number and a short name, for example `010-short-name.md`. Keep numbers stable when priorities change. Include the date, relevant charter requirements, what changed, evidence, limitations and links to the operating guide or design where useful. Distinguish private checks from desktop observations. Move any remaining work back to the roadmap.

@@ -18,7 +18,16 @@
 - [Subrack creation and port editing](delivered/020-subrack-ports.md) is ready for desktop review. Check creation, cancellation and editing from both parent and child graphs.
 - [Mixer matrix presets](delivered/021-matrix-presets.md) passed desktop acceptance. The expanded graph mixer remains separate.
 - **Desktop review · [Rack library](delivered/022-rack-library.md)** · Inspect Blend, insert a copy, then try sharing and recovering a test snapshot. Tags, folders, linked instances, version browsing and offline editing are deferred.
-- **Now · [Stage 4 responsiveness investigation](design/studio-responsiveness.md)** · Review results before implementation. The six-instrument workload missed the 100 ms unrelated control gate despite continuous rendering. Supported live Pigments edits met one second p95. Remove repeated whole-session work and qualify unrelated edits during publication and recovery. Retest with slow clients, distinct banks, undo history and sustained hardware audio before Stage 5 failure and compatibility checks.
+
+### Stage 4 · Responsiveness and performance
+
+[Stage 4 measurements](design/studio-responsiveness.md) · [Live performance vision](design/live-performance.md) (future direction only)
+
+- **4A · Desktop review** · [Temporary adjustments](delivered/023-temporary-adjustments.md) reuse the validated session. Review sustained movement separately from the final save.
+- **4B · After review** · Durable save efficiency and reuse of validation and compilation.
+- **4C** · Isolate unrelated controls from persistence, recovery and plugin preparation. Test deliberately slow storage. This remains an architectural objective even if earlier steps meet the latency targets.
+- **4D** · GUI revision reconstruction and structural undo memory pressure.
+- **4E** · Sustained qualification and hardware acceptance before Stage 5 failure and compatibility checks.
 - Retain Zstandard-compressed JSON as a future storage option for its size savings, even without faster saves. Bound decompression and preserve recovery.
 - Review live default enablement separately. Retain the capability gate, synchronous fallback and explicit opt-out.
 

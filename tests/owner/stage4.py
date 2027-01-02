@@ -648,24 +648,101 @@ def run(f, doc, stack):
 
     ticket = lambda: f.call("rack-preview")["expect"]
 
+    gestures_only = "--gesture" in sys.argv[4:]
+    hold = []
+
     def gesture():
         times = []
-        hold = []
-        for i in range(30 if case == "six" else 90):
+        commands = []
+        for i in range(90 if gestures_only or case != "six" else 30):
             t = clock()
-            reply = request(f, "rack-plugin-adjust", makeup(i, True), ticket(), hold)
+            token = ticket()
+            start = clock()
+            reply = request(f, "rack-plugin-adjust", makeup(i, True), token, hold)
+            commands.append((clock() - start) * 1000)
             assert not reply["code"], reply.get("message")
             times.append((clock() - t) * 1000)
             while len(hold) > 1:
                 hold.pop(0).close()
             time.sleep(max(0, 0.025 - (clock() - t)))
-        print("gesture", summary(times))
+        print("gesture", summary(times), "command", summary(commands))
+        if not gestures_only:
+            release()  # Preserve the original full-run CPU interval.
+
+    def release():
         start = clock()
         assert not request(f, "rack-plugin", makeup(9), ticket())["code"]
         print("release ms", round((clock() - start) * 1000, 2))
         hold.pop().close()
 
+    if gestures_only:
+        with (f.root / "monitor0").open("rb") as fp:
+            target = mmap.mmap(fp.fileno(), 0, access=mmap.ACCESS_READ)
+        probes = [pcm, target]
+        first = [struct.unpack_from("I", probe)[0] + 1 for probe in probes]
     measure(f, "preview", gesture)
+    if gestures_only:
+        last = [struct.unpack_from("I", probe)[0] for probe in probes]
+        release()
+        for label, probe, lo, hi in zip(["line", "target"], probes, first, last):
+            assert lo < hi < 12000000 // q and not struct.unpack_from("I", probe, 4)[0]
+            levels = []
+            for k in range(lo, hi):
+                samples = struct.unpack_from(f"{q}f", probe, 32 + k * 4 * q)
+                levels.append(math.sqrt(sum(x * x for x in samples) / q))
+            print(
+                label,
+                "blocks",
+                len(levels),
+                "silent",
+                levels.count(0),
+                "RMS",
+                min(levels),
+                max(levels),
+            )
+            assert all(math.isfinite(level) and level > 0 for level in levels)
+        target.close()
+
+    if "--check-preview" in sys.argv[4:]:
+        # Exercise the real service on the private document after publication.
+        path = f.session
+        saved = path.read_bytes()
+        mtime = path.stat().st_mtime_ns
+        changed = json.loads(saved)
+        assert changed["revision"] == 1
+        name = changed["racks"][0]["name"].encode()
+        other = saved.replace(name, b"Z" * len(name), 1)
+        assert other != saved
+        tok = ticket()
+        path.write_bytes(other)
+        os.utime(path, ns=(mtime, mtime))
+        op = "rack-plugin-adjust"
+        preview = makeup(1, True)
+        stale = request(f, op, preview, tok)
+        assert stale["code"] == 3 and "Stale session on disk" in stale["message"], stale
+        path.write_bytes(b"{")
+        assert request(f, op, preview, tok)["code"] == 4
+        path.write_bytes(saved + b" ")
+        assert not request(f, op, preview, tok, hold)["code"]
+        replay = request(f, op, preview, tok)
+        assert replay["code"] and "Stale" in replay["message"], replay
+        bad = makeup(2, True)
+        bad["set"]["key"] = "missing"
+        conflict = request(f, op, bad, ticket())
+        assert "Cancel temporary" in conflict["message"], conflict
+        bad["set"].update(key="p10", value=100000)
+        invalid = request(f, op, bad, ticket())
+        assert invalid["code"] and "Invalid value" in invalid["message"], invalid
+        hold.pop().close()
+        cutoff = clock() + 3
+        while True:
+            unknown = request(f, op, dict(set=dict(bad["set"], key="missing")), ticket())
+            if "Invalid port key" in unknown["message"]:
+                break
+            assert clock() < cutoff, unknown
+            time.sleep(0.02)
+        assert path.read_bytes() == saved + b" "
+        print("preview guards passed")
 
     def saves():
         times = []
@@ -677,7 +754,8 @@ def run(f, doc, stack):
             times.append((clock() - t) * 1000)
         print("saves", summary(times))
 
-    measure(f, "saved", saves)
+    if not gestures_only:
+        measure(f, "saved", saves)
 
     def contest():
         seq = f.call("status")["muted_workers"][1]["applied_sequence"]
@@ -748,11 +826,12 @@ def run(f, doc, stack):
                 summary(observed),
             )
 
-    if kit.name == "profile":
-        Path("/tmp/slow").touch()
-        measure(f, "delayed", saves)
-    else:
-        measure(f, "contest", contest)
+    if not gestures_only:
+        if kit.name == "profile":
+            Path("/tmp/slow").touch()
+            measure(f, "delayed", saves)
+        else:
+            measure(f, "contest", contest)
     status = f.call("status")
     print("limits", status["limits"])
     print(

@@ -1495,6 +1495,9 @@ impl Manager {
     }
     fn preflight(&self, s: &Session) -> Result<()> {
         s.validate()?;
+        self.check_canvas(s)
+    }
+    fn check_canvas(&self, s: &Session) -> Result<()> {
         let g = self.view.graph.as_deref().ok_or("No topology")?;
         let rows = self.planned(s, g);
         let mut canvas = self.canvas(self.snapshot_for(None, s, &rows), s);
@@ -1856,8 +1859,14 @@ impl Manager {
         if !self.live() || self.fault.is_some() {
             return error(4, "Writes frozen · verify connection and storage");
         }
-        match store::load(&store::session_path(&self.name).unwrap()) {
-            Ok(doc) if doc == self.editor.base => {}
+        let path = store::session_path(&self.name).unwrap();
+        let current = if matches!(msg.op.as_str(), "rack-adjust" | "rack-plugin-adjust") {
+            self.editor.current_for_preview(&path)
+        } else {
+            store::load(&path).map(|doc| doc == self.editor.base)
+        };
+        match current {
+            Ok(true) => {}
             Ok(_) => return error(3, "Stale session on disk · restart and review"),
             Err(e) => return error(4, &e),
         }

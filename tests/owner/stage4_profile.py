@@ -7,6 +7,9 @@ dest = Path("target/s4/profile")
 dest.mkdir(exist_ok=True, parents=True)
 for folder in ["src", "vendor"]:
     shutil.copytree(folder, dest / folder, dirs_exist_ok=True)
+(dest / "tests/m0").mkdir(parents=True, exist_ok=True)
+for fixture in ["fixture.conf", "client.conf"]:
+    shutil.copy(Path("tests/m0") / fixture, dest / "tests/m0")
 for name in ["Cargo.toml", "Cargo.lock", "build.rs"]:
     shutil.copy(name, dest / name)
 
@@ -82,6 +85,7 @@ change(
 change(
     "src/session/store.rs",
     [
+        timed("identity", "matches_document(path, &self.validated)?"),
         timed("read", "document(path)?"),
         timed("stale", "load(&self.path)? != self.base"),
         timed("equal2", "draft == &self.base"),

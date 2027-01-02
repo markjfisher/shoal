@@ -91,9 +91,9 @@ impl Manager {
         let d: Definition = serde_json::from_str(input).map_err(|e| e.to_string())?;
         let id = d.plan.id;
         let base = &self.editor.base;
-        let mut draft = base.clone();
-        let defs = draft.racks.as_mut().ok_or("Upgrade first")?;
+        let defs = base.racks.as_ref().ok_or("Upgrade first")?;
         let exists = defs.iter().position(|r| r.plan.id == id);
+        let mut draft = base.clone();
         propose(&mut draft, exists, d);
         self.check_model(&draft)?;
         let mut lines = session::racks::diff(base, &draft)?;
@@ -112,8 +112,7 @@ impl Manager {
         let op = msg.op.as_str();
         let arg = msg.argument.as_deref().ok_or("Missing argument")?;
         let base = &self.editor.base;
-        let mut draft = base.clone();
-        let defs = draft.racks.as_mut().ok_or("Upgrade first")?;
+        let defs = base.racks.as_ref().ok_or("Upgrade first")?;
         let mut change = None;
         let mut definition = None;
         let id = match op {
@@ -148,6 +147,35 @@ impl Manager {
         if worker.lease.is_some() && !matches!(op, "rack-stop" | "rack-cancel" | "rack-commit") {
             return Err("Transient adjustment active · commit or cancel first".into());
         }
+        if op == "rack-adjust" {
+            let c = change.unwrap();
+            c.apply(
+                &mut defs[index.unwrap()].plan.clone(),
+                true,
+                worker.lease.as_ref(),
+            )?;
+            if !running {
+                return Err("Start the model before adjusting".into());
+            }
+            if model.workers.values().filter(|w| w.lease.is_some()).count() >= MAX_LEASES {
+                return Err(
+                    "Adjustment capacity reached · cancel an outstanding adjustment".into(),
+                );
+            }
+            let graph = self.view.graph.as_deref().ok_or("No topology")?;
+            let risks =
+                session::resolve::rack_feedback(base, graph, &session::resolve::Index::new(graph));
+            if !risks.is_empty() {
+                return Err(risks.join(" / "));
+            }
+            self.check_canvas(base)?;
+            let w = self.model.as_mut().unwrap().workers.get_mut(&id).unwrap();
+            w.coalesced += c.values.len() as u64 - 1;
+            w.lease = Some(Lease::new(&c, reply));
+            return Ok("Transient held until cancel, commit or disconnect".into());
+        }
+        let mut draft = base.clone();
+        let defs = draft.racks.as_mut().unwrap();
         match op {
             "rack-stop" | "rack-cancel" => {
                 let w = model.workers.entry(id).or_default();
@@ -196,30 +224,11 @@ impl Manager {
                 }
                 propose(&mut draft, index, definition.unwrap())
             }
-            "rack-commit" | "rack-adjust" => {
-                let c = change.unwrap();
-                let transient = op == "rack-adjust";
-                c.apply(
-                    &mut defs[index.unwrap()].plan,
-                    transient,
-                    worker.lease.as_ref(),
-                )?;
-                if transient {
-                    if !running {
-                        return Err("Start the model before adjusting".into());
-                    }
-                    if model.workers.values().filter(|w| w.lease.is_some()).count() >= MAX_LEASES {
-                        return Err(
-                            "Adjustment capacity reached · cancel an outstanding adjustment".into(),
-                        );
-                    }
-                    self.check_model(&draft)?;
-                    let w = self.model.as_mut().unwrap().workers.get_mut(&id).unwrap();
-                    w.coalesced += c.values.len() as u64 - 1;
-                    w.lease = Some(Lease::new(&c, reply));
-                    return Ok("Transient held until cancel, commit or disconnect".into());
-                }
-            }
+            "rack-commit" => change.unwrap().apply(
+                &mut defs[index.unwrap()].plan,
+                false,
+                worker.lease.as_ref(),
+            )?,
             _ => unreachable!(),
         }
         self.check_model(&draft)?;

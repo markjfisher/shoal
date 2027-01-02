@@ -389,13 +389,21 @@ impl Instance {
             .collect()
     }
     pub fn set(&mut self, key: &str, value: f32) -> Result<()> {
+        self.check_set(key, value)?;
+        *self.controls.get_mut(key).ok_or("Unknown port")? = value;
+        Ok(())
+    }
+    pub fn check_set(&self, key: &str, value: f32) -> Result<()> {
         let i = (0..self.plugin.ports.len())
-            .find(|&i| self.plugin.key(i) == key)
+            .find(|&i| match &self.plugin.metadata {
+                Some(meta) => meta.pins[i].key == key,
+                None => self.plugin.key(i) == key,
+            })
             .ok_or("Invalid port key")?;
         if !self.plugin.editable(i) || !self.plugin.valid(i, value) {
             return Err("Invalid value or read-only control".into());
         }
-        *self.controls.get_mut(key).ok_or("Unknown port")? = value;
+        self.controls.get(key).ok_or("Unknown port")?;
         Ok(())
     }
     pub fn validate(&self, r: &Rack) -> Result<()> {

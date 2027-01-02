@@ -535,6 +535,60 @@ impl Manager {
         {
             return Err("Use live controls for this program".into());
         }
+        if let Some(a) = st.temporary.get(&id)
+            && !matches!(&edit, Edit::Cancel { .. })
+            && !matches!(&edit,Edit::Set{id,key,..}if *id==a.id&&key==&a.key)
+        {
+            return Err("Cancel temporary adjustment first".into());
+        }
+        // A preview only leases a scalar. The published bank and processing
+        // topology remain immutable until the ordinary commit path runs.
+        if let Edit::Set {
+            id: key,
+            key: port,
+            value,
+            temporary: true,
+            ..
+        } = edit
+        {
+            let base = &self.editor.base;
+            if !base.racks.iter().flatten().any(|r| r.plan.id == id) {
+                return Err("Unknown rack".into());
+            }
+            let processor = base
+                .chains
+                .iter()
+                .flatten()
+                .find(|c| c.rack == id)
+                .and_then(|c| c.processors.iter().find(|p| p.id == key))
+                .ok_or("Unknown processor")?;
+            processor.check_set(&port, value)?;
+
+            let available = st.jobs.contains_key(&id);
+            #[cfg(feature = "private-d5")]
+            let available = available || self.muted.as_ref().is_some_and(|s| s.player(id));
+            if !available
+                || (!st.temporary.contains_key(&id) && st.temporary.len() >= parameters::MAX_LEASES)
+            {
+                return Err("Offline target unavailable".into());
+            }
+            st.temporary.insert(
+                id,
+                Adjustment {
+                    id: key,
+                    key: port,
+                    value,
+                    started: Instant::now(),
+                    ticket: ticket.to_owned(),
+                    reply: Reply {
+                        client: reply.client.clone(),
+                        queue: reply.queue.clone(),
+                        canvas: false,
+                    },
+                },
+            );
+            return Ok("Temporary adjustment · 30 seconds".into());
+        }
         let mut draft = self.editor.base.clone();
         let plan = &mut draft
             .racks
@@ -681,12 +735,6 @@ impl Manager {
                 .position(|p| p.id == key)
                 .ok_or("Unknown processor")
         };
-        if let Some(a) = st.temporary.get(&id)
-            && !matches!(&edit, Edit::Cancel { .. })
-            && !matches!(&edit,Edit::Set{id,key,..}if *id==a.id&&key==&a.key)
-        {
-            return Err("Cancel temporary adjustment first".into());
-        }
         let editor_snapshot = matches!(edit, Edit::PluginState { .. });
         let structural = !matches!(edit, Edit::Set { .. } | Edit::SavePreset { .. });
         let prepare = match &edit {
@@ -787,38 +835,10 @@ impl Manager {
                 id: key,
                 key: port,
                 value,
-                temporary,
                 ..
             } => {
                 let i = index(key)?;
                 list[i].set(&port, value)?;
-                if temporary {
-                    let available = st.jobs.contains_key(&id);
-                    #[cfg(feature = "private-d5")]
-                    let available = available || self.muted.as_ref().is_some_and(|s| s.player(id));
-                    if !available
-                        || (!st.temporary.contains_key(&id)
-                            && st.temporary.len() >= parameters::MAX_LEASES)
-                    {
-                        return Err("Offline target unavailable".into());
-                    }
-                    st.temporary.insert(
-                        id,
-                        Adjustment {
-                            id: key,
-                            key: port,
-                            value,
-                            started: Instant::now(),
-                            ticket: ticket.to_owned(),
-                            reply: Reply {
-                                client: reply.client.clone(),
-                                queue: reply.queue.clone(),
-                                canvas: false,
-                            },
-                        },
-                    );
-                    return Ok("Temporary adjustment · 30 seconds".into());
-                }
             }
         }
         let job = if let Some(p) = list.iter().find(|p| {

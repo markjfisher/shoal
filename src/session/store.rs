@@ -95,7 +95,17 @@ pub(crate) fn document(path: &Path) -> Result<Vec<u8>> {
     read_bounded(path, BYTES)
 }
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    let f = regular(path)?;
     let mut buf = Vec::new();
+    f.take(limit as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > limit {
+        return Err(format!("File exceeds {} MiB", limit / (1024 * 1024)));
+    }
+    Ok(buf)
+}
+fn regular(path: &Path) -> Result<File> {
     if !fs::metadata(path)
         .map_err(|e| format!("{} · {e}", path.display()))?
         .is_file()
@@ -106,13 +116,23 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Expected a regular file".into());
     }
-    f.take(limit as u64 + 1)
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    if buf.len() > limit {
-        return Err(format!("File exceeds {} MiB", limit / (1024 * 1024)));
+    Ok(f)
+}
+#[cfg(feature = "service")]
+fn matches_document(path: &Path, mut expected: &[u8]) -> Result<bool> {
+    let mut file = regular(path)?;
+    let mut buf = [0u8; 65536];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(expected.is_empty()),
+            Ok(n) => match expected.strip_prefix(&buf[..n]) {
+                Some(rest) => expected = rest,
+                None => return Ok(false),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+        }
     }
-    Ok(buf)
 }
 pub fn load(path: &Path) -> Result<Session> {
     Session::decode(&document(path)?)
@@ -244,6 +264,9 @@ pub struct Editor {
     _lock: File,
     path: PathBuf,
     pub base: Session,
+    // Exact bytes decoded or successfully published for this base. No
+    // assumption about timestamp precision, atomic external writers or JSON layout.
+    validated: Box<[u8]>,
     uncertain: bool,
 }
 impl Editor {
@@ -262,11 +285,13 @@ impl Editor {
     }
     pub fn open(path: PathBuf, expected: Session) -> Result<Self> {
         let lock = Self::lock(&path)?;
-        if load(&path)? != expected {
+        let bytes = document(&path)?;
+        if Session::decode(&bytes)? != expected {
             return Err("Session changed · preview again".into());
         }
         Ok(Self {
             _lock: lock,
+            validated: bytes.into_boxed_slice(),
             path,
             base: expected,
             uncertain: false,
@@ -274,13 +299,33 @@ impl Editor {
     }
     pub fn create(path: PathBuf, session: Session) -> Result<Self> {
         let lock = Self::lock(&path)?;
-        export(&session, &path)?;
+        let bytes = session.encode()?;
+        publish(&path, &bytes, false, true, |_| Ok(()))?;
         Ok(Self {
             _lock: lock,
+            validated: bytes.into_boxed_slice(),
             path,
             base: session,
             uncertain: false,
         })
+    }
+    /// Temporary edits must see even an in-place rewrite with unchanged
+    /// length and timestamps. Compare directly without materialising a second
+    /// document. Retain semantic equality and validation for external rewrites.
+    #[cfg(feature = "service")]
+    pub fn current_for_preview(&mut self, path: &Path) -> Result<bool> {
+        if self.uncertain {
+            return Err("Reopen to verify storage".into());
+        }
+        if matches_document(path, &self.validated)? {
+            return Ok(true);
+        }
+        let bytes = document(path)?;
+        if Session::decode(&bytes)? != self.base {
+            return Ok(false);
+        }
+        self.validated = bytes.into_boxed_slice();
+        Ok(true)
     }
     pub fn upgrade(&mut self) -> Result<()> {
         self.upgrade_checked(|_| Ok(()))
@@ -382,10 +427,12 @@ impl Editor {
         }
         let mut next = draft.clone();
         next.revision = next.revision.checked_add(1).ok_or("Revision exhausted")?;
-        if let Err(e) = publish(&self.path, &next.encode()?, true, false, check) {
+        let bytes = next.encode()?;
+        if let Err(e) = publish(&self.path, &bytes, true, false, check) {
             self.uncertain = matches!(e, WriteError::Uncertain(_));
             return Err(e.into());
         }
+        self.validated = bytes.into_boxed_slice();
         self.base = next;
         Ok(())
     }
@@ -473,6 +520,64 @@ mod tests {
     }
     fn session() -> Session {
         Session::decode(include_bytes!("../../tests/m2/sessions/v1.json")).unwrap()
+    }
+
+    #[cfg(feature = "service")]
+    #[test]
+    fn preview_checks_exact_bytes_and_tracks_only_validated_revisions() {
+        let tmp = Temp::path();
+        let p = &tmp.0;
+        let original = session();
+        let mut editor = Editor::create(p.clone(), original.clone()).unwrap();
+        assert!(editor.current_for_preview(p).unwrap());
+        // Same inode, length, mtime, UUID and revision. A different valid layout
+        // must still be rejected, even if the changed byte is in a later chunk.
+        let mut draft = original.clone();
+        draft.nodes[0].position = Some([10., 42.]);
+        editor.save(&draft).unwrap();
+        assert!(editor.current_for_preview(p).unwrap());
+        let mut data = document(p).unwrap();
+        data.extend(vec![b' '; 65536]);
+        data.rotate_right(65536);
+        fs::write(p, &data).unwrap();
+        assert!(editor.current_for_preview(p).unwrap());
+        assert_eq!(&*editor.validated, data);
+        let time = fs::metadata(p).unwrap().modified().unwrap();
+        let mut different = editor.base.clone();
+        different.nodes[0].position = Some([11., 42.]);
+        let mut changed = vec![b' '; 65536];
+        changed.extend(different.encode().unwrap());
+        assert_eq!(changed.len(), data.len());
+        fs::write(p, &changed).unwrap();
+        File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        assert!(!editor.current_for_preview(p).unwrap());
+        let replacement = p.with_extension("new");
+        fs::write(&replacement, &changed).unwrap();
+        fs::rename(&replacement, p).unwrap();
+        assert!(!editor.current_for_preview(p).unwrap());
+        data.push(b'!');
+        fs::write(p, &data).unwrap();
+        assert!(editor.current_for_preview(p).is_err());
+        fs::write(p, b"{").unwrap();
+        assert!(editor.current_for_preview(p).is_err());
+        fs::remove_file(p).unwrap();
+        assert!(editor.current_for_preview(p).is_err());
+        data.pop();
+        fs::write(p, &data).unwrap();
+        assert!(editor.current_for_preview(p).unwrap());
+        draft.revision += 1;
+        drop(editor);
+        assert!(
+            Editor::open(p.clone(), draft)
+                .unwrap()
+                .current_for_preview(p)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -574,12 +679,16 @@ mod tests {
                 })
                 .unwrap_err();
             if failure == Stage::Directory {
+                #[cfg(feature = "service")]
+                assert!(editor.current_for_preview(p).is_err());
                 assert!(e.contains("Durability unknown"));
                 assert!(editor.save(&old).is_err());
                 new.revision += 1;
                 assert_eq!(load(p).unwrap(), new);
             } else {
                 assert_eq!(load(p).unwrap(), old);
+                #[cfg(feature = "service")]
+                assert!(editor.current_for_preview(p).unwrap());
                 editor.save(&new).unwrap();
             }
             assert_eq!(load(&previous(p)).unwrap(), old);
