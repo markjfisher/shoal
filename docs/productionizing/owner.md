@@ -35,7 +35,7 @@ shoal status
 
 Confirm `shoal status` reports `Stopped` before replacing the installed version.
 
-**One-time login upgrade**. If the installer reports an existing `default.target` link, run `systemctl --user reenable shoal.service` after daemon-reload and before starting Shoal. This moves automatic startup to the graphical session. Skip this step for a service you keep disabled.
+**One-time login upgrade**. If the installer reports an existing `graphical-session.target` link, run `systemctl --user reenable shoal.service` after daemon-reload and before starting Shoal. This moves automatic startup back to the user manager. Skip this step for a service you keep disabled.
 
 ```bash
 target/studio-kit/install
@@ -123,7 +123,7 @@ On Omarchy press **Super+Space**, type **Shoal** and press **Enter**. The standa
 
 The standard installer publishes `shoal.service` under `$XDG_DATA_HOME/systemd/user` (normally `~/.local/share/systemd/user`). It leaves enablement unchanged. A custom `--prefix` stages the unit under that prefix's `share/systemd/user` instead. The unit follows the stable launcher across upgrades.
 
-The unit starts `shoal foreground` after PipeWire, WirePlumber and `graphical-session.target`. On Omarchy this lets the compositor publish its display environment before Wine and native plugins start. The service stops with the graphical session. It reads the same XDG configuration as `shoal start`. Check `~/.config/shoal/config.toml` for the desired session and leave `service.restore_routes` true for automatic activation. Saved pauses and rack stops still apply. Missing application streams can arrive later. No GUI or terminal is required. Keep Carla and qpwgraph out of login startup while Shoal manages the studio.
+The user manager starts `shoal foreground` after PipeWire, WirePlumber and its default target. Shoal can run without a graphical login. Its lifetime follows the user manager. It reads the same XDG configuration as `shoal start`. Check `~/.config/shoal/config.toml` for the desired session and leave `service.restore_routes` true for automatic activation. Saved pauses and rack stops still apply. Missing application streams can arrive later. No GUI or terminal is required. Keep Carla and qpwgraph out of login startup while Shoal manages the studio.
 
 **First handover from manual startup.** Close the GUI and pause playback. Stop the current instance before installing the new kit. Skip the install command if that kit is already installed.
 
@@ -135,7 +135,11 @@ systemctl --user enable --now shoal.service
 shoal status
 ```
 
-To enable only for future logins, omit `--now`. Desktop autostart requires a session that activates `graphical-session.target`. For a headless session you can still start the unit manually. No lingering or automatic restart loop is required. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
+To enable only for future logins, omit `--now`. For normal login startup no lingering is required. Running before login or after the last logout also requires keeping the user manager and audio services available and arranging access to any audio hardware. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
+
+**Headless operation.** The audio engine does not require a display. Some plugins initialise their graphics toolkit even while restoring audio settings. For sessions containing VST3 or CLAP processors, a supervised launch without `DISPLAY` allows up to four seconds for the user manager to publish a local X11 display. If none appears, Shoal continues headlessly. To skip the check and strip inherited display variables from engine startup, set `Environment=SHOAL_HEADLESS=1` under `[Service]` in a user unit override. No virtual display is started.
+
+Test the intended plugins and patches before relying on unattended playback. A plugin that rejects its saved settings still requires recovery. The native editor handshake can supply the GUI’s display later, but plugins that initialise graphics at load time may need a service restart from a graphical login. Opening the GUI alone cannot repair a failed restore.
 
 **Shutdown and recovery.** A desktop rack or offline helper failure still stops that instance. When the system manager confirms shutdown is already in progress, Shoal leaves the saved restart holds and offline fault list unchanged. Explicit stops and existing faults survive reboot. If the system state cannot be confirmed, normal fault protection applies. For holds saved before this fix, inspect each affected rack in Managed Edit and choose Restart or Recover as appropriate.
 

@@ -1,8 +1,7 @@
 [Unit]
 Description=Shoal audio studio
 Wants=pipewire.service wireplumber.service
-After=pipewire.service wireplumber.service graphical-session.target
-PartOf=graphical-session.target
+After=pipewire.service wireplumber.service default.target
 
 [Service]
 Type=notify
@@ -13,4 +12,4 @@ TimeoutStopSec=12
 Restart=no
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=default.target

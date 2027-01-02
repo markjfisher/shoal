@@ -231,6 +231,49 @@ def check_marker(p, doc):
         )
 
 
+def plugin_display(doc, env, foreground):
+    # Some plugins initialise GUI toolkits even for audio-only restoration.
+    # A desktop may be starting concurrently. Never require it, start it or
+    # import unrelated user-manager variables into the engine.
+    if env.get("SHOAL_HEADLESS") == "1":
+        for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
+            env.pop(key, None)
+        return
+    if PRIVATE or not foreground or env.get("DISPLAY"):
+        return
+    if not any(
+        processor["plugin"].get("format") in ("VST3", "CLAP")
+        for chain in doc.get("chains") or []
+        for processor in chain["processors"]
+    ):
+        return
+    deadline = time.monotonic() + 4
+    while (left := deadline - time.monotonic()) > 0:
+        try:
+            result = subprocess.run(
+                ["/usr/bin/systemctl", "--user", "show-environment"],
+                capture_output=True,
+                timeout=min(0.5, left),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            break
+        if result.returncode:
+            break
+        values = dict(
+            line.split("=", 1)
+            for line in os.fsdecode(result.stdout).splitlines()
+            if line.startswith(("DISPLAY=", "XAUTHORITY="))
+        )
+        match = re.fullmatch(r":([0-9]{1,5})(?:[.][0-9]+)?", values.get("DISPLAY", ""))
+        if match and Path("/tmp/.X11-unix/X" + match[1]).is_socket():
+            env["DISPLAY"] = values["DISPLAY"]
+            if values.get("XAUTHORITY", "").startswith("/"):
+                env["XAUTHORITY"] = values["XAUTHORITY"]
+            return
+        time.sleep(min(0.2, left))
+    print("Starting without X11. Some plugins may require a display.", file=sys.stderr)
+
+
 def launch(conf, foreground=False):
     p = Path(conf["file"])
     data = p.read_bytes()
@@ -248,14 +291,14 @@ def launch(conf, foreground=False):
     log.parent.mkdir(parents=True, exist_ok=True)
     if log.exists() and log.stat().st_size > 1_000_000:
         log.replace(log.with_suffix(".previous"))
+    env = environment(conf)
+    plugin_display(doc, env, foreground)
     with log.open("a") as output:
         if conf["level"] != "error":
             print(time.ctime(), "Starting", p, doc["uuid"], file=output, flush=True)
         proc = subprocess.Popen(
             [*base(conf), "serve-live", str(peer), digest],
-            env=dict(
-                environment(conf), SHOAL_AUTO_ACTIVATE="1" if conf["restore"] else "0"
-            ),
+            env=dict(env, SHOAL_AUTO_ACTIVATE="1" if conf["restore"] else "0"),
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=output,
