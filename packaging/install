@@ -117,3 +117,7 @@ else:
     print("User unit", unit, "· startup settings unchanged")
     if standard:
         print("Reload unit definitions with systemctl --user daemon-reload")
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        legacy = config / "systemd/user/default.target.wants/shoal.service"
+        if legacy.is_symlink() and legacy.resolve() == unit.resolve():
+            print("Move existing login startup to the graphical session with systemctl --user reenable shoal.service")

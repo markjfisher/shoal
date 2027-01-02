@@ -128,6 +128,43 @@ fn desktop(remote: &Path) -> bool {
             ))
 }
 
+// PID 1 starts tearing down audio before the user manager stops Shoal.
+// Probe only on the fault path, never on a render thread or a healthy poll.
+// is-system-running exits nonzero for both "degraded" and "stopping".
+pub(super) fn system_stopping(remote: &Path) -> bool {
+    if !desktop(remote) {
+        return false;
+    }
+    Command::new("/usr/bin/timeout")
+        .env_clear()
+        .args([
+            "-s",
+            "KILL",
+            "0.2",
+            "/usr/bin/systemctl",
+            "--system",
+            "is-system-running",
+        ])
+        .output()
+        .is_ok_and(|result| stopping_reply(result.status.code(), &result.stdout))
+}
+
+fn stopping_reply(code: Option<i32>, reply: &[u8]) -> bool {
+    code == Some(1) && reply == b"stopping\n"
+}
+
+#[test]
+fn only_confirmed_system_shutdown_suppresses_new_fault_holds() {
+    assert!(stopping_reply(Some(1), b"stopping\n"));
+    for state in ["degraded", "running", "starting", "unknown", "offline", ""] {
+        assert!(!stopping_reply(Some(1), format!("{state}\n").as_bytes()));
+    }
+    for code in [None, Some(124), Some(137)] {
+        assert!(!stopping_reply(code, b"stopping\n"));
+    }
+    assert!(!system_stopping(Path::new("/tmp/private/shoal-m0")));
+}
+
 fn socket(remote: &Path, pid: i32) -> Result<UnixStream> {
     let stream = UnixStream::connect(remote).map_err(|e| e.to_string())?;
     let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| e.to_string())?;
@@ -201,7 +238,9 @@ impl Supervisor {
         if self.local_faults.is_empty() {
             return Ok(());
         }
-        if self.production() && self.verified_socket(remote).is_ok() {
+        // Keep the in-memory failure (no retry). Leave explicit stops and
+        // previously persisted failures intact across an orderly poweroff.
+        if self.production() && self.verified_socket(remote).is_ok() && !system_stopping(remote) {
             self.held.extend(self.local_faults.drain());
             self.save_holds(editor)?;
         } else {

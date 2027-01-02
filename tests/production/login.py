@@ -29,7 +29,8 @@ with contextlib.ExitStack() as stack:
     unit = f.root / "data/systemd/user/shoal.service"
     desktop = f.root / "data/applications/shoal.desktop"
     icon = f.root / "data/icons/hicolor/scalable/apps/shoal.svg"
-    wanted = f.root / "systemd/user/default.target.wants/shoal.service"
+    legacy = f.root / "systemd/user/default.target.wants/shoal.service"
+    wanted = f.root / "systemd/user/graphical-session.target.wants/shoal.service"
 
     def run(*args):
         return sp.check_output(args, env=f.env, cwd=f.root, text=True, timeout=45)
@@ -44,7 +45,15 @@ with contextlib.ExitStack() as stack:
         and icon.read_bytes() == (kit / "shoal.svg").read_bytes()
     )
     assert unit.is_file() and not wanted.is_symlink()
-    run(*offline, "enable", unit.name)
+    assert "PartOf=graphical-session.target" in unit.read_text().splitlines()
+    assert any(line.startswith("After=") and "graphical-session.target" in line
+               for line in unit.read_text().splitlines())
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.symlink_to(unit)
+    assert "reenable shoal.service" in run(kit / "install")
+    assert legacy.is_symlink() and not wanted.is_symlink()
+    run(*offline, "reenable", unit.name)
+    assert not legacy.is_symlink()
     run(kit / "install")
     assert wanted.is_symlink() and wanted.resolve() == unit
     run(*offline, "disable", unit.name)

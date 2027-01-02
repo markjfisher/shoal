@@ -35,6 +35,8 @@ shoal status
 
 Confirm `shoal status` reports `Stopped` before replacing the installed version.
 
+**One-time login upgrade**. If the installer reports an existing `default.target` link, run `systemctl --user reenable shoal.service` after daemon-reload and before starting Shoal. This moves automatic startup to the graphical session. Skip this step for a service you keep disabled.
+
 ```bash
 target/studio-kit/install
 systemctl --user daemon-reload
@@ -121,7 +123,7 @@ On Omarchy press **Super+Space**, type **Shoal** and press **Enter**. The standa
 
 The standard installer publishes `shoal.service` under `$XDG_DATA_HOME/systemd/user` (normally `~/.local/share/systemd/user`). It leaves enablement unchanged. A custom `--prefix` stages the unit under that prefix's `share/systemd/user` instead. The unit follows the stable launcher across upgrades.
 
-The unit starts `shoal foreground` after PipeWire and WirePlumber. It reads the same XDG configuration as `shoal start`. Check `~/.config/shoal/config.toml` for the desired session and leave `service.restore_routes` true for automatic activation. Saved pauses and rack stops still apply. Missing application streams can arrive later. No GUI or terminal is required. Keep Carla and qpwgraph out of login startup while Shoal manages the studio.
+The unit starts `shoal foreground` after PipeWire, WirePlumber and `graphical-session.target`. On Omarchy this lets the compositor publish its display environment before Wine and native plugins start. The service stops with the graphical session. It reads the same XDG configuration as `shoal start`. Check `~/.config/shoal/config.toml` for the desired session and leave `service.restore_routes` true for automatic activation. Saved pauses and rack stops still apply. Missing application streams can arrive later. No GUI or terminal is required. Keep Carla and qpwgraph out of login startup while Shoal manages the studio.
 
 **First handover from manual startup.** Close the GUI and pause playback. Stop the current instance before installing the new kit. Skip the install command if that kit is already installed.
 
@@ -133,7 +135,9 @@ systemctl --user enable --now shoal.service
 shoal status
 ```
 
-To enable only for future logins, omit `--now`. The user manager starts enabled units when it starts, normally at first login. No lingering or automatic restart loop is required. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
+To enable only for future logins, omit `--now`. Desktop autostart requires a session that activates `graphical-session.target`. For a headless session you can still start the unit manually. No lingering or automatic restart loop is required. At the next login, check `systemctl --user is-active shoal.service` and `shoal status` before opening the GUI. Run `shoal` to attach and close the window freely.
+
+**Shutdown and recovery.** A desktop rack or offline helper failure still stops that instance. When the system manager confirms shutdown is already in progress, Shoal leaves the saved restart holds and offline fault list unchanged. Explicit stops and existing faults survive reboot. If the system state cannot be confirmed, normal fault protection applies. For holds saved before this fix, inspect each affected rack in Managed Edit and choose Restart or Recover as appropriate.
 
 **While supervised**, use `systemctl --user restart shoal.service` to restart with the configured session. For a new kit, follow [Upgrade under systemd](#upgrade-under-systemd). A direct `shoal start` while the unit is stopped creates a manually managed instance. Stop it before starting the unit.
 

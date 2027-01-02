@@ -338,7 +338,11 @@ impl Manager {
                 changed = true
             }
         }
-        if save && let Err(e) = discovery::persist(&st.holds, &st.faults) {
+        // Offline helpers can also lose the desktop during shutdown.
+        if save
+            && !muted::system_stopping(&self.remote)
+            && let Err(e) = discovery::persist(&st.holds, &st.faults)
+        {
             self.fault = Some(e);
             changed = true
         }
