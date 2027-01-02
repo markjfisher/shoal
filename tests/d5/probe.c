@@ -142,6 +142,9 @@ static void process(void *data, struct spa_io_position *p) {
   uint64_t dt = now() - t;
   if (dt > head->max_ns)
     head->max_ns = dt;
+#ifdef SHOAL_PROBE_TIMESTAMPS
+  memcpy((char *)(samples + n * channels * capacity) + k * sizeof t, &t, sizeof t);
+#endif
   atomic_store(&head->done, k + 1);
 }
 static const struct pw_filter_events events = {PW_VERSION_FILTER_EVENTS,
@@ -190,6 +193,9 @@ int main(int argc, char **argv) {
   int dir = open(root, O_DIRECTORY | O_RDONLY);
   int file = openat(dir, argv[7], O_CREAT | O_RDWR | O_EXCL, 0600);
   size_t bytes = sizeof *head + n * channels * capacity * 4;
+#ifdef SHOAL_PROBE_TIMESTAMPS
+  bytes += capacity * sizeof(uint64_t);
+#endif
 #ifdef SHOAL_OWNER_SIGNAL
   bytes+=sizeof(atomic_uint);
   if(source)signal(SIGUSR2,start_source);
