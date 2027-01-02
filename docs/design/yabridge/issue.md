@@ -1,11 +1,17 @@
-# Draft · VST3 controller setters can return success with stale readback under displayless Wine
+# VST3 setters succeed but Arturia controllers report stale values under displayless Wine
 
-On yabridge 7529c2d6 and Wine Staging 11.23 (Linux x86-64), I can reproduce setParamNormalized returning success while getParamNormalized retains the old value. This breaks restoring saved scalar overrides on JUN-6 V and Rev PLATE-140. Six additional Arturia VST3s also returned stale values after editing. Processor audio can change independently. Omitting createView made no difference.
+Arturia JUN-6 V and Rev PLATE-140 fail to restore saved parameter overrides in Shoal without a display. I tested [yabridge 7529c2d6](https://github.com/robbert-vdh/yabridge/tree/7529c2d67330f7507649e903ce90782b58153a95) on Arch Linux x86-64 with Wine Staging 11.23.
 
-[Steinberg documents both calls as UI-thread operations](https://steinbergmedia.github.io/vst3_doc/vstinterfaces/classSteinberg_1_1Vst_1_1IEditController.html). Outside recursion the Windows setter runs on the request thread. In a direct Wine host, owning-thread setters worked immediately. Off-thread changes converged after pumping Windows messages with X and stayed stale without X.
+**Expected** — Controller readback reflects the successful edit, as it does with X11.
 
-The attached [small Windows plugin](fixture.cpp) and [Linux host](echo.cpp) model this thread dependence without commercial software. Follow the [build instructions](README.md#reproduce-the-upstream-case) and run basic. Stock prints ordinary 0. Expected ordinary 1 and successful owner and audio echoes.
+**Actual** — `setParamNormalized` succeeds, but JUN-6 V Volume stays at 0.33917 instead of 0.31652 and Rev Drive stays at 0 instead of 0.688. Skipping `createView` made no difference.
 
-The [experimental patch](dispatch.patch) gives active non-GUI recursion first refusal, then uses the GUI helper. GUI-only dispatch deadlocks on the process-thread performEdit echo with a recursive lock held. The end case also deadlocks when an owner-thread endEdit triggers a setter unless endEdit uses recursive dispatch, analogous to [#505](https://github.com/robbert-vdh/yabridge/pull/505).
+**Direct Wine test** — With both Windows plugins loaded independently of Shoal and yabridge, setters worked immediately on the creating thread. Off-thread changes took effect after pumping Windows messages with X11 and stayed stale without X11. [Steinberg specifies UI-thread access for both setter and getter](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/vst/ivsteditcontroller.h#L517-L525).
 
-Would this be a reasonable direction? In particular, should we address the existing ambiguity between nested and unrelated calls during active recursion first? The overlap case still finds a non-owner setter. The extra endEdit fork also costs time on callback-heavy process paths. The getter remains unchanged pending separate assessment. I would welcome guidance on those constraints before proposing a merge.
+**Synthetic reproducer** — [Build and run without Shoal or commercial plugins](https://github.com/markjfisher/shoal/blob/37d59c48f368af6babac344ba62ff701c12a9340/docs/design/yabridge/README.md#reproduce-the-upstream-case). The fixture deliberately models thread-sensitive readback. Stock reads 0 after setting 0.25. The [experimental patch](https://github.com/markjfisher/shoal/blob/37d59c48f368af6babac344ba62ff701c12a9340/docs/design/yabridge/dispatch.patch) reads 0.25 and passes the recursive callback checks.
+
+The candidate preserves active non-GUI recursion before dispatching ordinary setters to the owner. GUI-only dispatch deadlocked on a simulated audio-thread `performEdit` echo. An owner-thread `endEdit` echo also needed recursive dispatch. The getter is unchanged.
+
+[Qualification](https://github.com/markjfisher/shoal/blob/37d59c48f368af6babac344ba62ff701c12a9340/docs/design/yabridge/README.md) found that unrelated setters can still inherit an active callback thread and recursive `endEdit` adds measurable overhead. Ardour/Mixbus remain unverified.
+
+Would you favour this approach, or distinguish recursive echoes from unrelated setters first? How would you prefer to protect `endEdit` on callback-heavy audio paths?
