@@ -4,7 +4,7 @@
 
 ## Startup · design review
 
-[Display-independent startup and bridge measurements](design/headless.md) · Review owning-thread VST3 controller delivery and rack-local display readiness before retiring the temporary four-second launcher check. Keep verified restoration and shutdown protection. No virtual display rollout.
+[Display-independent startup and bridge measurements](design/headless.md) · [Bridge qualification and unpublished upstream draft](design/yabridge/README.md) · Review callback overlap and endEdit cost before submission. Retain the four-second workaround, verified restoration and shutdown protection. Immediate core startup, rack-local readiness and late editor availability remain separate follow-ups.
 
 ## High priority · Studio capacity
 

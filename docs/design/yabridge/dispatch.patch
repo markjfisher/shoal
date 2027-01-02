@@ -1,0 +1,30 @@
+diff --git a/src/wine-host/bridges/vst3-impls/component-handler-proxy.cpp b/src/wine-host/bridges/vst3-impls/component-handler-proxy.cpp
+index a134e155..85c04872 100644
+--- a/src/wine-host/bridges/vst3-impls/component-handler-proxy.cpp
++++ b/src/wine-host/bridges/vst3-impls/component-handler-proxy.cpp
+@@ -64,3 +64,3 @@ tresult PLUGIN_API
+ Vst3ComponentHandlerProxyImpl::endEdit(Steinberg::Vst::ParamID id) {
+-    return bridge_.send_message(YaComponentHandler::EndEdit{
++    return bridge_.send_mutually_recursive_message(YaComponentHandler::EndEdit{
+         .owner_instance_id = owner_instance_id(), .id = id});
+diff --git a/src/wine-host/bridges/vst3.cpp b/src/wine-host/bridges/vst3.cpp
+index 0578c25f..be887e75 100644
+--- a/src/wine-host/bridges/vst3.cpp
++++ b/src/wine-host/bridges/vst3.cpp
+@@ -517,3 +517,3 @@ void Vst3Bridge::run() {
+                 //       announced.
+-                return do_mutual_recursion_on_off_thread([&]() -> tresult {
++                auto set_value = [&]() -> tresult {
+                     const auto& [instance, _] =
+@@ -523,3 +523,10 @@ void Vst3Bridge::run() {
+                         ->setParamNormalized(request.id, request.value);
+-                });
++                };
++                // A recursive performEdit may still hold the plugin's mutex
++                // on the audio thread. Keep that thread's callback path first.
++                if (const auto result =
++                        audio_thread_mutual_recursion_.maybe_handle(set_value)) {
++                    return *result;
++                }
++                return do_mutual_recursion_on_gui_thread(set_value);
+             },

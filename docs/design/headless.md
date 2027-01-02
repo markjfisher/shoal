@@ -2,6 +2,8 @@
 
 Investigation at `f718b00b`, following `32d919cf` · proposed for review
 
+[Follow-up bridge qualification and proposed upstream report](yabridge/README.md)
+
 **Keep the service independent of login.** The two reproducible restore failures arise when the bridged controller fails to acknowledge saved scalar changes. Skipping editor construction made no difference. A single change to setter dispatch in an isolated yabridge experiment restored displayless operation for all eight tested Arturia plugins. Pursue that with the bridge first. No production changes, bridge distribution or virtual display service are proposed in this investigation.
 
 ## Failure boundary
