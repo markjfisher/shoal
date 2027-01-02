@@ -52,6 +52,8 @@ Build on [delivery 008 · Rack compensation and path measurement](delivered/008-
 
 ## Ideas and deferred work
 
+- [Distributed studio](design/distributed-studio.md) · Long-term direction only. Explore remote management, network audio and MIDI endpoints, and whole-rack processing agents independently. Keep local operation the default. No change to milestone order.
+
 - **Visualise mixer routing within the rack graph.** Investigate an optional expansion of Mixer Returns so users can trace a signal from an external input through processing, return gain, sends and output mixing to each external output. Show dry bypass paths where active.
   - Keep one-to-one routes compact. Expand custom mixes to show which returns feed each output, with send levels, output trim and mute state.
   - Retain the Mixer tab as an alternative view of the same [rack configuration](design/universal-racks.md). Both views must reflect the same settings without duplicate routing state, additional DSP stages or a separate processing architecture.
