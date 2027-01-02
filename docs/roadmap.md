@@ -2,6 +2,10 @@
 
 [Delivered](delivered/README.md) · [Charter](../PROJECT.md#3-product-requirements) · [Public qualification and PipeWire issues](qualification.md)
 
+## Startup · design review
+
+[Display-independent startup and bridge measurements](design/headless.md) · Review owning-thread VST3 controller delivery and rack-local display readiness before retiring the temporary four-second launcher check. Keep verified restoration and shutdown protection. No virtual display rollout.
+
 ## High priority · Studio capacity
 
 [Approved sequence and measurements](design/studio-capacity.md) · [Original investigation](design/session-capacity.md) · [Surge restoration accepted](design/surge-restore.md)
